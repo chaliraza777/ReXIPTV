@@ -726,7 +726,7 @@ public class PlayerActivity extends Activity {
         if(player!=null&&!isChangingConfigurations()){
             // the call screen covered the player: keep the video going (muted), it is not leaving the app
             if(callMuted&&inCall()){ try{ saveResumeNow(); }catch(Throwable ignored){} return; }
-            if(bgSound){ try{ saveResumeNow(); }catch(Throwable ignored){} return; } // Tools → Background sound
+            if(bgSound){ try{ saveResumeNow(); }catch(Throwable ignored){} BgSound.start(this); return; } // Tools → Background sound: notification with Pause / Close
             try{ saveResumeNow(); player.pause(); }catch(Throwable ignored){}
         }
     }
@@ -1879,7 +1879,10 @@ public class PlayerActivity extends Activity {
             {R.drawable.ic_audio,"Equalizer",eqPreset<0?"Off":eqName(eqPreset),(Runnable)this::pickEq},
             {R.drawable.ic_volume,"Sound boost",boost<=0?"Off":"+"+boost+"%",(Runnable)this::pickBoost},
             {R.drawable.ic_history,"Stop timer",stop,(Runnable)this::pickStop},
-            {R.drawable.ic_playlist,"Background sound",bgSound?"On":"Off",(Runnable)()->{ bgSound=!bgSound; showOverlay(bgSound?"Sound keeps playing when you leave":"Background sound off"); }},
+            {R.drawable.ic_playlist,"Background sound",bgSound?"On":"Off",(Runnable)()->{ bgSound=!bgSound;
+                if(bgSound&&Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
+                    requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},91);
+                showOverlay(bgSound?"Sound keeps playing when you leave: pause or close it from the notification":"Background sound off"); }},
             {R.drawable.ic_aspect,"Aspect",aspectLabel,(Runnable)this::pickAspect},
             {R.drawable.ic_subtitle,"Subtitles",trackSummary(C.TRACK_TYPE_TEXT),(Runnable)()->pickTrack(C.TRACK_TYPE_TEXT,"Subtitles")},
             {R.drawable.ic_pip,"Mini window","",(Runnable)this::enterPip},
@@ -2378,6 +2381,7 @@ public class PlayerActivity extends Activity {
     }
     @Override protected void onResume(){
         super.onResume();
+        BgSound.stop(this);
         leaveByApp=false;
         if(callMuted&&!inCall()){ callEnd(); if(player!=null) player.setVolume(muted?0f:1f); } // call over: sound back
         // Only resume if it was playing before: a manual pause, an error
@@ -2392,7 +2396,7 @@ public class PlayerActivity extends Activity {
         }
     }
     @Override protected void onDestroy(){
-        releaseFx();
+        releaseFx(); BgSound.stop(this);
         try{ if(focusReq!=null) audio.abandonAudioFocusRequest(focusReq); }catch(Throwable ignored){}
         try{ if(screenOffOn) unregisterReceiver(screenOff); }catch(Throwable ignored){}
         try{ if(pipRxOn){ unregisterReceiver(pipRx); pipRxOn=false; } }catch(Throwable ignored){}

@@ -6,6 +6,7 @@
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <!-- Public Download/ReXIPTV on Android 9 and below (MediaStore needs
@@ -50,6 +51,7 @@
             </intent-filter>
         </activity>
         <receiver android:name=".Updater$UpdateReceiver" android:exported="false"/>
+        <service android:name=".BgSound" android:exported="false" android:foregroundServiceType="mediaPlayback"/>
         <service android:name=".Downloads$DownloadService" android:exported="false"
             android:foregroundServiceType="dataSync"/>
         <activity android:name=".MultiViewActivity" android:exported="false"
