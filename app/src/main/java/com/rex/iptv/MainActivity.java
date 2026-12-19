@@ -506,7 +506,8 @@ public class MainActivity extends Activity {
         @Override public void onBindViewHolder(RecyclerView.ViewHolder h,int pos){
             Core.Item it=items.get(pos); View v=h.itemView;
             ((TextView)v.findViewById(1)).setText(String.valueOf(pos+1));
-            ((TextView)v.findViewById(3)).setText(it.name);
+            String rs=resOf(it.name);
+            ((TextView)v.findViewById(3)).setText(rs.isEmpty()?it.name:resText(it.name,rs));
             bindNow(it,v.findViewById(5),v.findViewById(6),v.findViewById(7));
             ImageView logo=v.findViewById(2);
             if((it.logo==null||it.logo.trim().isEmpty())&&adult(it)){ logo.setTag(null); adultPlaceholder(logo); } else loadImage(it.logo,logo,240,R.drawable.ic_tv);
@@ -571,8 +572,8 @@ public class MainActivity extends Activity {
     void itemMenu(Core.Item it){
         boolean fav=favSet().contains(it.key());
         if("live".equals(it.kind)){
-            dialog().setTitle(it.name).setItems(new String[]{"Play",fav?"Remove from Favorites":"Add to Favorites"},(d,w)->{
-                if(w==0) play(it,null,null); else { toggleFav(it); changed(); } }).show();
+            dialog().setTitle(it.name).setItems(new String[]{"Play","Group play (up to 4)",fav?"Remove from Favorites":"Add to Favorites"},(d,w)->{
+                if(w==0) play(it,null,null); else if(w==1) groupPlay(it); else { toggleFav(it); changed(); } }).show();
             return;
         }
         if("series".equals(it.kind)){
@@ -583,11 +584,55 @@ public class MainActivity extends Activity {
         dialog().setTitle(cleanName(it.name)).setItems(new String[]{"Play","Details","Download",fav?"Remove from Favorites":"Add to Favorites"},(d,w)->{
             if(w==0) play(it,null,null); else if(w==1) push(()->showMovie(it)); else if(w==2) download(it,it.name,"movie"); else toggleFav(it); }).show();
     }
+    /** Resolution from the name only (no data spent): 4K / 2K / 1080 / 720 / 480. */
+    static String resOf(String name){
+        if(name==null) return "";
+        String n=name.toUpperCase(Locale.US);
+        if(n.matches(".*(\\b4K\\b|\\bUHD\\b|2160P?|\\b8K\\b).*")) return n.contains("8K")?"8K":"4K";
+        if(n.matches(".*(\\b2K\\b|1440P?|\\bQHD\\b).*")) return "2K";
+        if(n.matches(".*(\\bFHD\\b|1080[PI]?|FULL ?HD).*")) return "1080";
+        if(n.matches(".*(720P?|\\bHD\\b|\\bHQ\\b).*")) return "720";
+        if(n.matches(".*(480P?|576P?|\\bSD\\b|\\bLQ\\b).*")) return "480";
+        return "";
+    }
+    /** 2–4 channels on one screen (landscape); tap a box to hear it, double tap opens it full. */
+    List<Core.Item> groupList;
+    void groupPlay(Core.Item first){
+        List<Core.Item> pool=new ArrayList<>();
+        List<Core.Item> same=itemsFor("live",first.categoryId==null?"__all":first.categoryId);
+        for(Core.Item x:same) if(!x.key().equals(first.key())&&pool.size()<300) pool.add(x);
+        if(pool.isEmpty()){ toast("No other channels in this category"); return; }
+        String[] names=new String[pool.size()]; boolean[] sel=new boolean[pool.size()];
+        for(int i=0;i<names.length;i++) names[i]=pool.get(i).name;
+        dialog().setTitle("Pick 1–3 more channels").setMultiChoiceItems(names,sel,(d,w,c)->{
+                int n=0; for(boolean b:sel) if(b) n++;
+                if(c&&n>3){ sel[w]=false; ((AlertDialog)d).getListView().setItemChecked(w,false); toast("Up to 4 channels"); } })
+            .setPositiveButton("Start",(d,w)->{
+                ArrayList<String> u=new ArrayList<>(), t=new ArrayList<>(); groupList=new ArrayList<>();
+                u.add(first.url); t.add(first.name); groupList.add(first);
+                for(int i=0;i<sel.length;i++) if(sel[i]){ u.add(pool.get(i).url); t.add(pool.get(i).name); groupList.add(pool.get(i)); }
+                if(u.size()<2){ toast("Pick at least one more channel"); return; }
+                Core.MultiHolder.urls=u; Core.MultiHolder.titles=t; Core.MultiHolder.ua=active==null?null:active.ua();
+                ArrayList<String> cu=new ArrayList<>(), ct=new ArrayList<>(); for(Core.Item x:same){ cu.add(x.url); ct.add(x.name); }
+                Core.MultiHolder.choiceUrls=cu; Core.MultiHolder.choiceTitles=ct;
+                try{ startActivityForResult(new Intent(this,MultiViewActivity.class),44); }catch(Throwable e){ toast("Group play could not start"); }
+            }).setNegativeButton("Cancel",null).show();
+    }
     String badgeOf(Core.Item it){
         String n=it.name==null?"":it.name.toUpperCase(Locale.US);
-        if(n.contains("4K")||n.contains("UHD")) return "4K";
+        String r=resOf(it.name); if(!r.isEmpty()&&!r.equals("720")&&!r.equals("480")) return r.equals("1080")?"FHD":r;
         if(it.added>0&&System.currentTimeMillis()/1000-it.added<14L*86400) return "NEW";
-        return "";
+        return r.isEmpty()?"":r.equals("720")?"HD":"SD";
+    }
+    /** Name + a small gold resolution chip. */
+    CharSequence resText(String name,String res){
+        String lbl=res.equals("1080")?"FHD":res.equals("720")?"HD":res.equals("480")?"SD":res;
+        android.text.SpannableStringBuilder b=new android.text.SpannableStringBuilder(name+"  "+lbl);
+        int st=name.length()+2;
+        b.setSpan(new android.text.style.ForegroundColorSpan(GOLD),st,b.length(),android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        b.setSpan(new android.text.style.RelativeSizeSpan(0.75f),st,b.length(),android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        b.setSpan(new android.text.style.StyleSpan(Typeface.BOLD),st,b.length(),android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        return b;
     }
     String subLine(Core.Item it){
         StringBuilder sb=new StringBuilder();
@@ -1032,7 +1077,7 @@ public class MainActivity extends Activity {
         g.addView(setRow(0,"Update link downloader (yt-dlp)","",v->updateYtdl()));
         l.addView(g);
         l.addView(section("PICTURES")); g=group();
-        prefRow(g,"Pictures from the video","frames","On",new String[]{"On","Off"});
+        prefRow(g,"Pictures from the video","frames","Off",new String[]{"On","Off"});
         g.addView(setRow(0,"Clear picture cache","",v->{ mem.evictAll(); failedAt.clear(); imgErr.clear(); frameFailed.clear();
             io.execute(()->{ for(File d:new File[]{imgDir(),frameDir()}){ File[] fs=d.listFiles(); if(fs!=null) for(File f:fs) f.delete(); } });
             toast("Pictures will load again"); }));
@@ -1264,6 +1309,10 @@ public class MainActivity extends Activity {
     String pickedFile=null, pickedName=null; Runnable onPicked;
     @Override protected void onActivityResult(int req,int res,Intent data){
         super.onActivityResult(req,res,data);
+        if(req==44&&res==RESULT_OK&&data!=null&&data.getStringExtra("url")!=null){ // double tap in group play: that channel full screen
+            String u=data.getStringExtra("url"); List<Core.Item> all=data("live");
+            for(Core.Item x:all) if(u.equals(x.url)){ play(x,all,null); return; }
+            return; }
         if(res==RESULT_OK&&data!=null&&data.getData()!=null){ if(req==42){ writeBackup(data.getData()); return; } if(req==43){ readBackup(data.getData()); return; } }
         if(req!=41||res!=RESULT_OK||data==null||data.getData()==null) return;
         Uri u=data.getData();
@@ -1474,6 +1523,7 @@ public class MainActivity extends Activity {
         }catch(Throwable t){ tmp.delete(); }
     }
     static String nz(String v){ return v==null?"":v; }
+    List<Core.Item> data(String kind){ List<Core.Item> l=data.get(kind); return l==null?new ArrayList<>():l; }
     void loadCache(Core.Playlist p){
         File f=listFile(p);
         if(!f.exists()||f.length()<20) return;
@@ -1773,7 +1823,7 @@ public class MainActivity extends Activity {
         col.addView(sv,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout lim=hbox(); lim.setGravity(Gravity.CENTER_VERTICAL); lim.setPadding(dp(14),dp(12),dp(14),dp(12)); lim.setBackground(round(SURF,dp(14),0,0));
         LinearLayout lt=vbox(); lt.addView(text("Active EPG limit",16,TXT,true));
-        TextView ld=text("Guides take space and time to load. On weak phones keep 1 or 2 on.",12,MUT,false); ld.setPadding(0,dp(4),0,0); lt.addView(ld);
+        TextView ld=text("Guides take space and time to load. On weak phones keep only a few on.",12,MUT,false); ld.setPadding(0,dp(4),0,0); lt.addView(ld);
         lim.addView(lt,new LinearLayout.LayoutParams(0,-2,1)); lim.addView(text(Epg.activeCount(src)+" / "+Epg.LIMIT,15,GOLD,true));
         l.addView(lim);
         for(Epg.Source s:src){
@@ -1948,7 +1998,7 @@ public class MainActivity extends Activity {
     void poster(Core.Item it,ImageView iv,int w){
         int ph="live".equals(it.kind)?R.drawable.ic_tv:R.drawable.ic_movie;
         if((it.logo==null||it.logo.trim().isEmpty())&&adult(it)){ iv.setTag(null); adultPlaceholder(iv); return; }
-        boolean frameOk=!"live".equals(it.kind)&&!"series".equals(it.kind)&&it.url!=null&&!it.url.isEmpty()&&"On".equals(store.pref("frames","On"));
+        boolean frameOk=!"live".equals(it.kind)&&!"series".equals(it.kind)&&it.url!=null&&!it.url.isEmpty()&&"On".equals(store.pref("frames","Off"));
         String url=Core.normalizeLogoUrl(it.logo,active==null?null:Core.logoBase(active));
         if(url.isEmpty()||(failedAt.containsKey(url)&&System.currentTimeMillis()-failedAt.get(url)<3*60*1000)){
             if(frameOk) frame(it,iv,ph); else { iv.setTag(null); placeholder(iv,ph); }
@@ -2137,9 +2187,10 @@ public class MainActivity extends Activity {
         }catch(Throwable e){ return null; }
     }
     // ---- frames from the video (movies / episodes with no picture) ----
-    final java.util.concurrent.ThreadPoolExecutor frameIo=new java.util.concurrent.ThreadPoolExecutor(2,2,30,java.util.concurrent.TimeUnit.SECONDS,new java.util.concurrent.LinkedBlockingDeque<Runnable>(){
+    final java.util.concurrent.ThreadPoolExecutor frameIo=new java.util.concurrent.ThreadPoolExecutor(4,4,30,java.util.concurrent.TimeUnit.SECONDS,new java.util.concurrent.LinkedBlockingDeque<Runnable>(){
         @Override public boolean offer(Runnable r){ return offerFirst(r); } }); // newest first: what is on screen now
     final Set<String> frameFailed=Collections.newSetFromMap(new ConcurrentHashMap<>());
+    final java.util.concurrent.ExecutorService grabPool=Executors.newCachedThreadPool();
     File frameDir(){ File d=new File(getCacheDir(),"frames"); d.mkdirs(); return d; }
     File frameFile(Core.Item it){ return new File(frameDir(),Integer.toHexString(it.key().hashCode())+".jpg"); }
     void frame(Core.Item it,ImageView iv,int ph){
@@ -2156,18 +2207,22 @@ public class MainActivity extends Activity {
                 if(ws!=null) for(java.lang.ref.WeakReference<ImageView> r:ws){ ImageView v=r.get(); if(v!=null&&tag.equals(v.getTag())&&v.isAttachedToWindow()) wanted=true; } }
             if(f.exists()) bmp=BitmapFactory.decodeFile(f.getPath());
             else if(wanted){
-                android.media.MediaMetadataRetriever mr=new android.media.MediaMetadataRetriever();
-                try{
-                    Map<String,String> h=new HashMap<>(); h.put("User-Agent",ua);
+                final android.media.MediaMetadataRetriever mr=new android.media.MediaMetadataRetriever();
+                java.util.concurrent.Future<Bitmap> fut=grabPool.submit(()->{
+                    try{
+                    Map<String,String> h=new HashMap<>(); h.put("User-Agent",ua); // runs on its own thread with a time limit
                     mr.setDataSource(it.url,h);
                     long dur=0; try{ dur=Long.parseLong(mr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)); }catch(Exception ignored){}
                     long at=dur>0?Math.min(dur/5,10*60*1000L):5*60*1000L;
                     Bitmap raw=mr.getFrameAtTime(at*1000,android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
-                    if(raw!=null){ int tw=360, th=Math.max(1,raw.getHeight()*tw/Math.max(1,raw.getWidth()));
-                        bmp=Bitmap.createScaledBitmap(raw,tw,th,true); if(bmp!=raw) raw.recycle();
-                        try(FileOutputStream fo=new FileOutputStream(f)){ bmp.compress(Bitmap.CompressFormat.JPEG,82,fo); } }
-                }catch(Throwable t){ imgErr.put(tag,String.valueOf(t.getMessage())); }
-                finally{ try{ mr.release(); }catch(Throwable ignored){} }
+                    if(raw==null) return null;
+                    int tw=360, th=Math.max(1,raw.getHeight()*tw/Math.max(1,raw.getWidth()));
+                    Bitmap sc=Bitmap.createScaledBitmap(raw,tw,th,true); if(sc!=raw) raw.recycle();
+                    try(FileOutputStream fo=new FileOutputStream(f)){ sc.compress(Bitmap.CompressFormat.JPEG,82,fo); }
+                    return sc;
+                    }finally{ try{ mr.release(); }catch(Throwable ignored){} } }); // released by the same thread, even when it was slow
+                try{ bmp=fut.get(20,java.util.concurrent.TimeUnit.SECONDS); }
+                catch(Throwable t){ fut.cancel(false); } // a stuck stream no longer holds up the next pictures
             }
             inFlight.remove(tag);
             List<java.lang.ref.WeakReference<ImageView>> ws; synchronized(waiters){ ws=waiters.remove(tag); }

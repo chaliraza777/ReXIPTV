@@ -21,7 +21,7 @@ import java.util.concurrent.ConcurrentHashMap;
 /** Program guide sources (XMLTV), like Televizo: one per Xtream playlist automatically, plus your own links.
  *  Only the programmes from 2 hours ago to 36 hours ahead are kept, so a big guide stays small. */
 final class Epg {
-    static final int LIMIT=2; // active guides: they take space and time
+    static final int LIMIT=20; // active guides: they take space and time
     static final Map<String,List<MainActivity.Prog>> data=new ConcurrentHashMap<>();
     static volatile long updatedAt=0; static volatile String lastError="";
 

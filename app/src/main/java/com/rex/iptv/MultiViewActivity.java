@@ -96,9 +96,8 @@ public class MultiViewActivity extends Activity {
     }
 
     ExoPlayer newPlayer(){
-        DefaultHttpDataSource.Factory http=new DefaultHttpDataSource.Factory()
-            .setUserAgent(ua==null||ua.trim().isEmpty()?"ReX IPTV/0.2":ua.trim())
-            .setAllowCrossProtocolRedirects(true).setConnectTimeoutMs(20000).setReadTimeoutMs(30000);
+        androidx.media3.datasource.okhttp.OkHttpDataSource.Factory http=new androidx.media3.datasource.okhttp.OkHttpDataSource.Factory((okhttp3.Call.Factory)Net.client())
+            .setUserAgent(ua==null||ua.trim().isEmpty()?"ReX IPTV/0.2":ua.trim()); // app DNS too
         DefaultRenderersFactory rf=new DefaultRenderersFactory(this);
         rf.setEnableDecoderFallback(true);
         rf.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON);
