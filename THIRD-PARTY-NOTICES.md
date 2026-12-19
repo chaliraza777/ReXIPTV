@@ -1,0 +1,17 @@
+# Third-party notices
+
+ReX IPTV's own code is licensed under GPL-3.0 with the additional
+attribution terms in [NOTICE](NOTICE). The libraries below keep their own
+licenses; they are not relicensed by this project.
+
+| Component | License |
+|---|---|
+| AndroidX Media3 (ExoPlayer, HLS, UI) 1.5.1 | Apache License 2.0 |
+| AndroidX ViewPager2 1.1.0 and other AndroidX libraries | Apache License 2.0 |
+| Google Play services Cast framework 21.5.0 | Google APIs / Play services terms |
+| JUnit 4.13.2 (tests only) | Eclipse Public License 1.0 |
+| org.json (tests only) | JSON License |
+
+No channel, playlist, server, or login is bundled with ReX IPTV. Users add
+their own playlist (Xtream Codes login or M3U) and are responsible for
+having the right to use it.

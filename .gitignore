@@ -1,0 +1,16 @@
+local.properties
+toolchain/
+assets/
+!docs/assets/
+!docs/assets/banner.svg
+!docs/assets/logo.svg
+app/build/
+build/
+.gradle/
+*.apk
+*.aab
+*.idsig
+*.keystore
+# *.jks  (signing/release.jks is kept: private repo)
+
+app/src/main/jniLibs/

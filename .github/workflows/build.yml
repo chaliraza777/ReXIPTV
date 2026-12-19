@@ -1,0 +1,80 @@
+name: Build ReX IPTV
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Decide release type
+        id: mode
+        run: |
+          MSG="$(git log -1 --pretty=%B)"
+          echo "commit: $MSG"
+          if echo "$MSG" | grep -q '\[release\]'; then
+            echo "kind=release" >> "$GITHUB_OUTPUT"
+          elif echo "$MSG" | grep -q '\[beta\]'; then
+            echo "kind=beta" >> "$GITHUB_OUTPUT"
+          else
+            echo "kind=build" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run unit tests
+        run: gradle testDebugUnitTest --stacktrace
+
+      - name: Build APK
+        env:
+          RX_VC: ${{ github.run_number }}
+        run: |
+          if [ "${{ steps.mode.outputs.kind }}" = "build" ]; then
+            gradle assembleDebug --stacktrace
+          else
+            gradle assembleRelease --stacktrace
+          fi
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ReXIPTV-apk
+          path: app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+      - name: Publish release
+        if: steps.mode.outputs.kind != 'build'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          APK=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
+          test -n "$APK"
+          VER=$(grep -o 'versionName = "[^"]*"' app/build.gradle.kts | cut -d'"' -f2)
+          VC=$(( ${{ github.run_number }} + 100 ))
+          # release notes: the commit message without the [beta]/[release] tag, plus the build number for the in-app updater
+          git log -1 --pretty=%B | sed -e 's/\[beta\]//g' -e 's/\[release\]//g' -e 's/^ *//' > notes.md
+          printf '\n\nvc:%s\n' "$VC" >> notes.md
+          if [ "${{ steps.mode.outputs.kind }}" = "beta" ]; then
+            TAG="v$VER-test.${{ github.run_number }}"
+            cp "$APK" "ReXIPTV-$TAG.apk"
+            gh release create "$TAG" "ReXIPTV-$TAG.apk" --prerelease --title "ReX IPTV $VER test ${{ github.run_number }}" --notes-file notes.md
+          else
+            TAG="v$VER"
+            cp "$APK" "ReXIPTV-$TAG.apk"
+            gh release create "$TAG" "ReXIPTV-$TAG.apk" --title "ReX IPTV $TAG" --notes-file notes.md
+          fi
