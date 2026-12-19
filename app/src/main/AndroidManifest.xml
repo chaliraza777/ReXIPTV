@@ -56,6 +56,7 @@
             android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths"/>
         </provider>
+        <service android:name=".LinkJobService" android:exported="false" android:foregroundServiceType="dataSync"/>
         <service android:name=".BgSound" android:exported="false" android:foregroundServiceType="mediaPlayback"/>
         <service android:name=".Downloads$DownloadService" android:exported="false"
             android:foregroundServiceType="dataSync"/>

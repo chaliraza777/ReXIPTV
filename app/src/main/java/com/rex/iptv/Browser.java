@@ -182,9 +182,11 @@ final class Browser {
         return t;
     }
     /** Tabs survive closing the app: address, title, group, and which one was open. */
+    final java.util.concurrent.ExecutorService saver=java.util.concurrent.Executors.newSingleThreadExecutor();
     void saveTabs(){
         try{ JSONArray j=new JSONArray(); for(Tab t:tabs){ String u=t.pending!=null?t.pending:(t.home?"":t.url); j.put(new JSONObject().put("u",u).put("t",t.title).put("g",t.group)); }
-            JSONObject o=new JSONObject().put("tabs",j).put("cur",Math.max(0,tabs.indexOf(cur))); store.putSecret("br_tabs",o.toString()); }catch(Throwable ignored){}
+            final String v=new JSONObject().put("tabs",j).put("cur",Math.max(0,tabs.indexOf(cur))).toString();
+            saver.execute(()->{ try{ store.putSecret("br_tabs",v); }catch(Throwable ignored){} }); }catch(Throwable ignored){}
     }
     boolean restoreTabs(){
         try{ String v=store.getSecret("br_tabs",null); if(v==null) return false;
@@ -1031,7 +1033,8 @@ final class Browser {
     static final long[] KEEP_MS={0,DAY,7*DAY,30*DAY,182*DAY,365*DAY,Long.MAX_VALUE};
     JSONArray hist(){ try{ return new JSONArray(store.getSecret("br_hist2","[]")); }catch(Throwable e){ return new JSONArray(); } }
     void saveHist(JSONArray j){ store.putSecret("br_hist2",j.toString()); }
-    void addHistory(String title,String u){
+    void addHistory(String title,String u){ saver.execute(()->addHistoryNow(title,u)); }
+    void addHistoryNow(String title,String u){
         if(u==null||!u.startsWith("http")) return;
         int keep=Integer.parseInt(store.pref("br_hkeep","6")); if(keep==0) return;
         try{ long now=System.currentTimeMillis(); JSONArray j=hist(), o=new JSONArray();

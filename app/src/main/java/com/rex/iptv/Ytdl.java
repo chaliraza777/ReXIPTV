@@ -172,7 +172,8 @@ final class Ytdl {
         try{ if(j.file!=null&&!j.file.isEmpty()) new File(j.file).delete(); }catch(Throwable ignored){}
     }
     /** Start a job with the right engine: page HLS videos → our piece saver, everything else → yt-dlp. */
-    static void start(Context c,Job j){ if("hls".equals(j.mode)) HlsSave.run(c,j); else run(c,j); }
+    static void start(Context c,Job j){ LinkJobService.ensure(c); if("hls".equals(j.mode)) HlsSave.run(c,j); else run(c,j); LinkJobService.update(c); }
+    static boolean anyRunning(){ synchronized(jobs){ for(Job j:jobs) if("running".equals(j.status)||"queued".equals(j.status)) return true; } return false; }
     static void cancel(Job j){
         j.status="cancelled";
         try{ Object y=yt(); y.getClass().getMethod("destroyProcessById",String.class).invoke(y,j.id); }catch(Throwable ignored){}
@@ -193,7 +194,11 @@ final class Ytdl {
             return st==null?"Checked":String.valueOf(st).contains("ALREADY")?"Already the newest yt-dlp":"yt-dlp updated";
         }catch(Throwable t){ return "Update failed: "+cause(t); }
     }
-    static void changed(Context c){ save(c); Runnable l=listener; if(l!=null) l.run(); }
+    static long lastSave=0;
+    static void changed(Context c){
+        long now=System.currentTimeMillis(); boolean busy=anyRunning();
+        if(!busy||now-lastSave>3000){ lastSave=now; save(c); } // progress ticks don't rewrite the list every time
+        Runnable l=listener; if(l!=null) l.run(); LinkJobService.update(c); }
     static boolean loaded=false;
     static void save(Context c){
         load(c); // never write before the saved list is read (it was being replaced by the new jobs only)

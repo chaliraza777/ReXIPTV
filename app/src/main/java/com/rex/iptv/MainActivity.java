@@ -1101,7 +1101,7 @@ public class MainActivity extends Activity {
                 Ytdl.Job j=new Ytdl.Job(); j.id="L"+System.currentTimeMillis(); j.url=u; j.mode=modes[w]; j.title=u;
                 Ytdl.load(this); synchronized(Ytdl.jobs){ Ytdl.jobs.add(0,j); }
                 linkText=""; Ytdl.changed(this);
-                io.execute(()->Ytdl.run(getApplicationContext(),j));
+                io.execute(()->Ytdl.start(getApplicationContext(),j));
                 toast("Downloading. The first time takes a little longer.");
             }).show(); });
         return c;
