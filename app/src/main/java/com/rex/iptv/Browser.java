@@ -195,7 +195,7 @@ final class Browser {
                 androidx.webkit.WebSettingsCompat.setAlgorithmicDarkeningAllowed(w.getSettings(),dark()); }catch(Throwable ignored){}
     }
     void select(Tab t){
-        if(cur!=null&&cur!=t){ shot(cur); try{ cur.web.evaluateJavascript("document.querySelectorAll('video,audio').forEach(function(m){try{m.pause()}catch(e){}})",null); }catch(Throwable ignored){} }
+        if(cur!=null&&cur!=t){ shot(cur); try{ cur.web.evaluateJavascript("document.querySelectorAll('video,audio').forEach(function(m){try{m.pause()}catch(e){}})",null); final WebView ow=cur.web; a.ui.postDelayed(()->{ if(cur==null||cur.web!=ow) try{ ow.onPause(); }catch(Throwable ignored){} },400); }catch(Throwable ignored){} }
         cur=t;
         if(t.pending!=null){ String p=t.pending; t.pending=null; t.home=false; t.web.loadUrl(p); }
         if(t.home) showHome(); else showPage();
@@ -406,6 +406,7 @@ final class Browser {
     void saveDial(List<String[]> l){ try{ JSONArray j=new JSONArray(); for(String[] d:l) j.put(new JSONArray().put(d[0]).put(d[1])); store.putSecret("br_dial",j.toString()); }catch(Throwable ignored){} }
     void showHome(){
         if(cur==null) return;
+        try{ cur.web.evaluateJavascript("document.querySelectorAll('video,audio').forEach(function(m){try{m.pause()}catch(e){}})",null); }catch(Throwable ignored){}
         cur.home=true; cur.title="Home"; url.setText(""); bar.setVisibility(View.GONE); updateFab();
         clearPage();
         ScrollView sv=new ScrollView(a); LinearLayout col=a.vbox(); col.setPadding(a.dp(12),a.dp(28),a.dp(12),a.dp(20)); sv.addView(col);
@@ -1094,5 +1095,5 @@ final class Browser {
             .setNegativeButton("Close",(d,w)->cur.web.clearMatches()).show();
     }
     void pause(){ for(Tab t:tabs) try{ t.web.onPause(); }catch(Throwable ignored){} }
-    void resume(){ for(Tab t:tabs) try{ t.web.onResume(); }catch(Throwable ignored){} }
+    void resume(){ if(cur!=null&&!cur.home) try{ cur.web.onResume(); }catch(Throwable ignored){} } // only the open tab runs; the others stay asleep
 }

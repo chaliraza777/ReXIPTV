@@ -567,6 +567,7 @@ public class PlayerActivity extends Activity {
             }
         });
         startClock(); startSleepTimer();
+        bgSound="On".equals(store.pref("bg_sound","Off"));
         updateFavIcon();
         initialized=true;
         if(url==null||url.trim().isEmpty()){
@@ -1880,6 +1881,7 @@ public class PlayerActivity extends Activity {
             {R.drawable.ic_volume,"Sound boost",boost<=0?"Off":"+"+boost+"%",(Runnable)this::pickBoost},
             {R.drawable.ic_history,"Stop timer",stop,(Runnable)this::pickStop},
             {R.drawable.ic_playlist,"Background sound",bgSound?"On":"Off",(Runnable)()->{ bgSound=!bgSound;
+                store.setPref("bg_sound",bgSound?"On":"Off");
                 if(bgSound&&Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
                     requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},91);
                 showOverlay(bgSound?"Sound keeps playing when you leave: pause or close it from the notification":"Background sound off"); }},

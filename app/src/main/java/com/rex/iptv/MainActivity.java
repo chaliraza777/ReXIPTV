@@ -1168,6 +1168,7 @@ public class MainActivity extends Activity {
         l.addView(section("PLAYER")); g=group();
         prefRow(g,"Mini player","mini_player","On",new String[]{"On","Off"});
         prefRow(g,"Auto picture-in-picture","auto_pip","On",new String[]{"On","Off"});
+        prefRow(g,"Background sound (with notification)","bg_sound","Off",new String[]{"Off","On"});
         prefRow(g,"Video rewind step","rewind_step","10 seconds",new String[]{"5 seconds","10 seconds","15 seconds","30 seconds","60 seconds"});
         prefRow(g,"Video scaling (full screen)","scaling_fullscreen","Fit",new String[]{"Fit","Fill","Zoom"});
         prefRow(g,"Video scaling (window)","scaling_window","Fit",new String[]{"Fit","Fill","Zoom"});
