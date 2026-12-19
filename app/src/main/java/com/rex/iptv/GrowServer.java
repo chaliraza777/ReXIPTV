@@ -54,7 +54,7 @@ final class GrowServer {
             String path=lines[0].split(" ")[1];
             String id=Uri.decode(path.split("/")[1]);
             long from=0, to=-1;
-            for(String l:lines) if(l.toLowerCase().startsWith("range:")){
+            for(String l:lines) if(l.toLowerCase(java.util.Locale.ROOT).startsWith("range:")){
                 String r=l.substring(l.indexOf('=')+1).trim(); String[] p=r.split("-",-1);
                 try{ from=Long.parseLong(p[0].trim()); }catch(Exception ignored){}
                 try{ if(p.length>1&&!p[1].trim().isEmpty()) to=Long.parseLong(p[1].trim()); }catch(Exception ignored){}

@@ -147,7 +147,7 @@ public class Downloads {
     public static final String PUBLIC_FOLDER="ReXIPTV";
     /** Kind of file by its name, like 1DM / IDM: Videos, Music, Apps, Documents, Compressed, Images, Other. */
     public static String category(String name){
-        String n=name==null?"":name.toLowerCase();
+        String n=name==null?"":name.toLowerCase(java.util.Locale.ROOT);
         String x=n.contains(".")?n.substring(n.lastIndexOf('.')+1):"";
         if(x.matches("mp4|mkv|ts|webm|avi|mov|m4v|3gp|3g2|flv|f4v|wmv|asf|mpg|mpeg|m2ts|mts|vob|ogv|rm|rmvb|divx|hevc|m3u8|mpd")) return "Videos";
         if(x.matches("mp3|m4a|aac|wav|ogg|oga|flac|opus|wma|amr")) return "Music";
@@ -346,7 +346,7 @@ public class Downloads {
             ctx.getContentResolver().update(Uri.parse(e.uri),done,null,null); }catch(Throwable ignored){}
     }
     static String mimeOf(String name){
-        String low=name==null?"":name.toLowerCase();
+        String low=name==null?"":name.toLowerCase(java.util.Locale.ROOT);
         if(low.endsWith(".mp4")||low.endsWith(".m4v")) return "video/mp4";
         if(low.endsWith(".mkv")) return "video/x-matroska";
         if(low.endsWith(".ts")) return "video/mp2t";
@@ -1427,11 +1427,11 @@ public class Downloads {
         }catch(Exception ignored){}
         return out;
     }
-    static boolean isDash(String url){ return url!=null&&(url.contains("#rexdash")||url.toLowerCase().split("[?#]")[0].endsWith(".mpd")); }
+    static boolean isDash(String url){ return url!=null&&(url.contains("#rexdash")||url.toLowerCase(java.util.Locale.ROOT).split("[?#]")[0].endsWith(".mpd")); }
     static boolean isHls(String url){
         if(url==null) return false;
         if(url.contains("#rexhls")) return true;
-        String low=url.toLowerCase();
+        String low=url.toLowerCase(java.util.Locale.ROOT);
         int q=low.indexOf('?'); if(q>=0) low=low.substring(0,q);
         return low.endsWith(".m3u8");
     }
@@ -1453,7 +1453,7 @@ public class Downloads {
         if(isDash(url)) return "mp4";
         if(isHls(url)) return "ts";
         if(url!=null){
-            String low=url.toLowerCase();
+            String low=url.toLowerCase(java.util.Locale.ROOT);
             int q=low.indexOf('?'); if(q>=0) low=low.substring(0,q);
             int dot=low.lastIndexOf('.'), slash=low.lastIndexOf('/');
             if(dot>slash&&dot>0){
@@ -1477,8 +1477,8 @@ public class Downloads {
         int i=2;
         synchronized(this){
             java.util.Set<String> used=new java.util.HashSet<>();
-            for(Entry e:entries) used.add(e.fileName.toLowerCase());
-            while(used.contains(name.toLowerCase())||publicNameExists(name))
+            for(Entry e:entries) used.add(e.fileName.toLowerCase(java.util.Locale.ROOT));
+            while(used.contains(name.toLowerCase(java.util.Locale.ROOT))||publicNameExists(name))
                 name=base+" ("+(i++)+")."+ext;
         }
         return name;
@@ -1619,7 +1619,7 @@ public class Downloads {
     }
     private Notification.Action action(Context c,String label,String act,String id,int req){
         Intent i=new Intent(c,DownloadService.class);
-        i.setAction("com.rex.iptv.DOWNLOAD_"+act.toUpperCase());
+        i.setAction("com.rex.iptv.DOWNLOAD_"+act.toUpperCase(java.util.Locale.ROOT));
         i.putExtra("id",id);
         PendingIntent pi=PendingIntent.getService(c,req,i,
             PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);

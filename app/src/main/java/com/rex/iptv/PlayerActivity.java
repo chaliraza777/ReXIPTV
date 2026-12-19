@@ -1038,7 +1038,7 @@ public class PlayerActivity extends Activity {
                 if(a.language!=null&&!a.language.isEmpty()&&!"und".equals(a.language)) sb.append("\nLanguage: ").append(a.language);
             }
             if(player!=null) sb.append("\n\nBuffered: ").append(player.getTotalBufferedDuration()/1000).append(" s");
-            String low=url==null?"":url.toLowerCase();
+            String low=url==null?"":url.toLowerCase(java.util.Locale.ROOT);
             sb.append("\nStream: ").append(low.contains(".m3u8")?"HLS":low.contains(".ts")?"MPEG-TS":low.contains(".mkv")?"MKV":low.contains(".mp4")?"MP4":"other")
               .append(catchup?"  (catch-up)":"");
             sb.append("\nVolume: ").append(volumeLevel()).append("%");
@@ -1323,7 +1323,7 @@ public class PlayerActivity extends Activity {
     // ---------- Playback ----------
     MediaItem mediaItem(String u){
         MediaItem.Builder b=new MediaItem.Builder().setUri(Uri.parse(u));
-        String low=u.toLowerCase();
+        String low=u.toLowerCase(java.util.Locale.ROOT);
         String hint=u.equals(url)?getIntent().getStringExtra("mime"):null; // list known by its content
         if("ts".equals(hint)) b.setMimeType(MimeTypes.VIDEO_MP2T);
         else if("hls".equals(hint)) b.setMimeType(MimeTypes.APPLICATION_M3U8);
@@ -1561,7 +1561,7 @@ public class PlayerActivity extends Activity {
     /** HLS with several qualities: pick the download quality first. */
     void confirmDownload(String chosenUrl,String chosenLabel){
         if(url==null||url.trim().isEmpty()||isLocalFile()) return;
-        boolean hls=url.toLowerCase().contains(".m3u8")||"hls".equals(getIntent().getStringExtra("mime"));
+        boolean hls=url.toLowerCase(java.util.Locale.ROOT).contains(".m3u8")||"hls".equals(getIntent().getStringExtra("mime"));
         if(chosenUrl==null&&hls&&!"live".equals(kind)){
             Toast.makeText(this,"Reading qualities…",Toast.LENGTH_SHORT).show();
             new Thread(()->{
@@ -1622,7 +1622,7 @@ public class PlayerActivity extends Activity {
         String alt=Core.alternateUrl(url);
         if(alt==null){ if(manual) Toast.makeText(this,"This link has no alternate format",Toast.LENGTH_SHORT).show(); return; }
         triedAlternate=true;
-        showOverlay(alt.toLowerCase().endsWith(".m3u8")?"Trying HLS…":"Trying MPEG-TS…");
+        showOverlay(alt.toLowerCase(java.util.Locale.ROOT).endsWith(".m3u8")?"Trying HLS…":"Trying MPEG-TS…");
         start(alt,title,streamId);
     }
     void showError(String msg){
@@ -1974,10 +1974,10 @@ public class PlayerActivity extends Activity {
         col.addView(list,new LinearLayout.LayoutParams(-1,dp(340)));
         final java.util.List<Integer> idx=new java.util.ArrayList<>();
         Runnable refresh=()->{
-            String q=box.getText().toString().trim().toLowerCase();
+            String q=box.getText().toString().trim().toLowerCase(java.util.Locale.ROOT);
             idx.clear(); java.util.List<String> names=new java.util.ArrayList<>();
             for(int i=0;i<qTitles.size()&&names.size()<300;i++)
-                if(q.isEmpty()||(qTitles.get(i)!=null&&qTitles.get(i).toLowerCase().contains(q))){
+                if(q.isEmpty()||(qTitles.get(i)!=null&&qTitles.get(i).toLowerCase(java.util.Locale.ROOT).contains(q))){
                     idx.add(i); names.add(qTitles.get(i)==null?"":qTitles.get(i)); }
             list.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_list_item_1,names));
         };
@@ -2249,7 +2249,7 @@ public class PlayerActivity extends Activity {
              .append(", subtitles ").append(t).append("\n");
         }
         if(url!=null){
-            String low=url.toLowerCase();
+            String low=url.toLowerCase(java.util.Locale.ROOT);
             q.append("Stream: ").append(low.contains(".m3u8")?"HLS (.m3u8)":low.contains(".ts")?"MPEG-TS (.ts)":"Direct")
              .append("  •  Aspect: ").append(aspectLabel).append("  •  Speed: ").append(speed).append("x");
         }

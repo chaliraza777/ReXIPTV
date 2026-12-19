@@ -79,7 +79,7 @@ public class Updater {
             String url=""; long size=0;
             for(int k=0;k<as.length();k++){
                 JSONObject x=as.getJSONObject(k);
-                if(x.optString("name").toLowerCase().endsWith(".apk")){ url=x.optString("browser_download_url"); size=x.optLong("size"); break; }
+                if(x.optString("name").toLowerCase(java.util.Locale.ROOT).endsWith(".apk")){ url=x.optString("browser_download_url"); size=x.optLong("size"); break; }
             }
             if(url.isEmpty()) continue;
             if(best==null||code>best.code){

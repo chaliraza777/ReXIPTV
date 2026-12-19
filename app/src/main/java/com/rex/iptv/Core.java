@@ -158,7 +158,7 @@ public class Core {
     /** Player error par doosra format try karne ke liye (.ts <-> .m3u8). */
     public static String alternateUrl(String url){
         if(url==null) return null;
-        String low=url.toLowerCase();
+        String low=url.toLowerCase(java.util.Locale.ROOT);
         int q=low.indexOf('?'); int h=low.indexOf('#');
         int cut=q<0?h:(h<0?q:Math.min(q,h));
         String path=cut<0?low:low.substring(0,cut);
@@ -607,7 +607,7 @@ public class Core {
         live .ts link is cast as its .m3u8 twin when one exists. */
     public static String castUrl(String url){
         if(url==null) return "";
-        String low=url.toLowerCase();
+        String low=url.toLowerCase(java.util.Locale.ROOT);
         int q=low.indexOf('?'); int h=low.indexOf('#');
         int cut=q<0?h:(h<0?q:Math.min(q,h));
         String path=cut<0?low:low.substring(0,cut);
@@ -618,7 +618,7 @@ public class Core {
         return url;
     }
     public static String castContentType(String url){
-        String low=url==null?"":url.toLowerCase();
+        String low=url==null?"":url.toLowerCase(java.util.Locale.ROOT);
         int q=low.indexOf('?'); int h=low.indexOf('#');
         int cut=q<0?h:(h<0?q:Math.min(q,h));
         String path=cut<0?low:low.substring(0,cut);
@@ -770,14 +770,14 @@ public class Core {
         try{
             if(u.startsWith("//")){
                 String scheme="https";
-                if(base!=null&&base.trim().toLowerCase().startsWith("http://")) scheme="http";
+                if(base!=null&&base.trim().toLowerCase(java.util.Locale.ROOT).startsWith("http://")) scheme="http";
                 return scheme+":"+u;
             }
-            String low=u.toLowerCase();
+            String low=u.toLowerCase(java.util.Locale.ROOT);
             if(low.startsWith("http://")||low.startsWith("https://")) return u;
             if(base!=null&&!base.trim().isEmpty()){
                 String b=base.trim();
-                if(!b.toLowerCase().startsWith("http")) b=normServer(b);
+                if(!b.toLowerCase(java.util.Locale.ROOT).startsWith("http")) b=normServer(b);
                 String last=b.substring(b.lastIndexOf('/')+1);
                 String ctx=b.endsWith("/")||last.contains(".")?b:b+"/";
                 return new URL(new URL(ctx),u).toString();
@@ -791,7 +791,7 @@ public class Core {
     public static String logoBase(Playlist p){
         if(p==null) return null;
         if("xtream".equals(p.type)) return normServer(p.server);
-        if(p.m3u!=null&&p.m3u.trim().toLowerCase().startsWith("http")) return p.m3u.trim();
+        if(p.m3u!=null&&p.m3u.trim().toLowerCase(java.util.Locale.ROOT).startsWith("http")) return p.m3u.trim();
         return null;
     }
     // ---- Daily auto-refresh schedule ----
@@ -1191,7 +1191,7 @@ public class Core {
                 Matcher m=ATTR.matcher(line);
                 while(m.find()){
                     String v=m.group(2)!=null?m.group(2):m.group(3)!=null?m.group(3):m.group(4);
-                    attrs.put(m.group(1).toLowerCase(),v==null?"":v);
+                    attrs.put(m.group(1).toLowerCase(java.util.Locale.ROOT),v==null?"":v);
                 }
                 int comma=-1; boolean inQ=false;
                 for(int i=0;i<line.length();i++){
@@ -1207,7 +1207,7 @@ public class Core {
                     if(!attrs.getOrDefault(k,"").trim().isEmpty()){ logo=attrs.get(k); break; }
                 group=attrs.getOrDefault("group-title","Live"); epgId=attrs.getOrDefault("tvg-id","");
             } else if(!line.isEmpty()&&!line.startsWith("#")){
-                String kind="live"; String low=line.toLowerCase(); String g=group.toLowerCase();
+                String kind="live"; String low=line.toLowerCase(java.util.Locale.ROOT); String g=group.toLowerCase(java.util.Locale.ROOT);
                 if(low.contains("/movie/")||g.contains("movie")||g.contains("vod")||low.endsWith(".mp4")||low.endsWith(".mkv")) kind="movie";
                 if(low.contains("/series/")||g.contains("series")) kind="series";
                 Item it=new Item(String.valueOf(idx++),name.isEmpty()?"Channel "+idx:name,logo,group,group,line,kind);

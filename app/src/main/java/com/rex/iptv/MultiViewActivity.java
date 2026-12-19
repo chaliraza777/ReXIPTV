@@ -121,7 +121,7 @@ public class MultiViewActivity extends Activity {
         ExoPlayer p=players.get(i);
         String u=urls.get(i);
         MediaItem.Builder b=new MediaItem.Builder().setUri(Uri.parse(u));
-        String low=u.toLowerCase();
+        String low=u.toLowerCase(java.util.Locale.ROOT);
         if(low.contains(".m3u8")) b.setMimeType(MimeTypes.APPLICATION_M3U8);
         else if(low.contains(".ts")) b.setMimeType(MimeTypes.VIDEO_MP2T);
         p.setMediaItem(b.build()); p.prepare(); p.setPlayWhenReady(true);
