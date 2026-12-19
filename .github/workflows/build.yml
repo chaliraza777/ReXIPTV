@@ -38,6 +38,20 @@ jobs:
             echo "kind=build" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Fetch app font (Plus Jakarta Sans, OFL)
+        run: |
+          set -e
+          pip install --quiet fonttools
+          mkdir -p app/src/main/assets/fonts
+          curl -fsSL -o /tmp/pjs.ttf "https://github.com/google/fonts/raw/main/ofl/plusjakartasans/PlusJakartaSans%5Bwght%5D.ttf"
+          python3 -c "
+          from fontTools.ttLib import TTFont
+          from fontTools.varLib import instancer
+          for n,w in (('regular',500),('bold',800)):
+              instancer.instantiateVariableFont(TTFont('/tmp/pjs.ttf'),{'wght':w}).save('app/src/main/assets/fonts/'+n+'.ttf')
+          "
+          ls -la app/src/main/assets/fonts
+
       - name: Run unit tests
         run: gradle testDebugUnitTest --stacktrace
 

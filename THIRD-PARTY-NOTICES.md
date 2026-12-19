@@ -15,3 +15,6 @@ licenses; they are not relicensed by this project.
 No channel, playlist, server, or login is bundled with ReX IPTV. Users add
 their own playlist (Xtream Codes login or M3U) and are responsible for
 having the right to use it.
+
+## Plus Jakarta Sans
+The app font is Plus Jakarta Sans (SIL Open Font License 1.1), fetched from github.com/google/fonts at build time.

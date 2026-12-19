@@ -78,6 +78,7 @@ public class MainActivity extends Activity {
     volatile int loadGen=0;
 
     FrameLayout content; LinearLayout navBar;
+    static Typeface REG, BOLD;
     String tab="home";
     final ArrayList<Runnable> stack=new ArrayList<>();
     Runnable onDataChanged; // the open screen redraws itself when the list changes
@@ -87,12 +88,23 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         Core.Store.installCrashHandler(this);
         store=new Core.Store(this);
+        try{ REG=Typeface.createFromAsset(getAssets(),"fonts/regular.ttf"); BOLD=Typeface.createFromAsset(getAssets(),"fonts/bold.ttf"); }
+        catch(Throwable t){ REG=Typeface.create("sans-serif",Typeface.NORMAL); BOLD=Typeface.create("sans-serif",Typeface.BOLD); }
         getWindow().setStatusBarColor(BG); getWindow().setNavigationBarColor(SURF);
         LinearLayout root=new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(BG);
         content=new FrameLayout(this);
         root.addView(content,new LinearLayout.LayoutParams(-1,0,1));
         navBar=new LinearLayout(this); navBar.setBackgroundColor(SURF);
         root.addView(navBar,new LinearLayout.LayoutParams(-1,dp(64)));
+        // Android 15 draws apps under the status and navigation bars: keep the app inside them
+        root.setOnApplyWindowInsetsListener((v,ins)->{
+            int top,bottom;
+            if(Build.VERSION.SDK_INT>=30){ android.graphics.Insets i=ins.getInsets(android.view.WindowInsets.Type.systemBars()|android.view.WindowInsets.Type.ime());
+                top=i.top; bottom=i.bottom; }
+            else { top=ins.getSystemWindowInsetTop(); bottom=ins.getSystemWindowInsetBottom(); }
+            v.setPadding(0,top,0,bottom);
+            return ins;
+        });
         setContentView(root);
         playlists=store.playlists();
         String aid=store.activeId();
@@ -143,7 +155,7 @@ public class MainActivity extends Activity {
             LinearLayout b=new LinearLayout(this); b.setOrientation(LinearLayout.VERTICAL); b.setGravity(Gravity.CENTER);
             ImageView iv=new ImageView(this); iv.setImageResource(icons[i]); iv.setColorFilter(on?GOLD:MUT);
             b.addView(iv,new LinearLayout.LayoutParams(dp(22),dp(22)));
-            TextView l=text(items[i][1],11,on?GOLD:MUT,on); l.setPadding(0,dp(3),0,0); b.addView(l);
+            TextView l=text(items[i][1],11,on?GOLD:MUT,on); l.setPadding(0,dp(5),0,0); l.setGravity(Gravity.CENTER); l.setSingleLine(); b.addView(l,new LinearLayout.LayoutParams(-2,-2));
             b.setOnClickListener(v->go(k)); b.setBackground(ripple());
             navBar.addView(b,new LinearLayout.LayoutParams(0,-1,1));
         }
@@ -166,8 +178,8 @@ public class MainActivity extends Activity {
             List<Core.Item> slides=newest(merge(data.get("movie"),data.get("series")),8,true);
             if(slides.isEmpty()){
                 LinearLayout w=vbox(); w.setGravity(Gravity.CENTER);
-                if(loading){ w.addView(new ProgressBar(this)); w.addView(text("Loading your playlist…",14,MUT,false)); }
-                else w.addView(text("No movies or series in this playlist",14,MUT,false));
+                if(loading){ w.addView(new ProgressBar(this),new LinearLayout.LayoutParams(-2,-2)); TextView lt=text("Loading your playlist…",14,MUT,false); lt.setPadding(0,dp(10),0,0); w.addView(lt,new LinearLayout.LayoutParams(-2,-2)); }
+                else w.addView(text("No movies or series in this playlist",14,MUT,false),new LinearLayout.LayoutParams(-2,-2));
                 heroBox.addView(w,new FrameLayout.LayoutParams(-1,-1));
             } else heroBox.addView(hero(slides),new FrameLayout.LayoutParams(-1,-1));
         }
@@ -194,7 +206,7 @@ public class MainActivity extends Activity {
         ImageView logo=new ImageView(this); logo.setImageResource(R.drawable.ic_logo_golden);
         top.addView(logo,new LinearLayout.LayoutParams(dp(34),dp(34)));
         LinearLayout nm=vbox(); nm.setPadding(dp(8),0,0,0);
-        TextView a=text("ReX",18,TXT,true); nm.addView(a);
+        TextView a=text("ReX",18,TXT,true); a.setText(android.text.Html.fromHtml("Re<font color='#F5B800'>X</font>",0)); nm.addView(a);
         TextView b=text("IPTV",9,GOLD,true); b.setLetterSpacing(0.3f); nm.addView(b);
         top.addView(nm,new LinearLayout.LayoutParams(0,-2,1));
         top.addView(iconBtn(R.drawable.ic_search,"Search",v->go("movie")));
@@ -230,10 +242,10 @@ public class MainActivity extends Activity {
                 shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0x00000000,0x33000000,0xEE0F1013,0xFF0F1013}));
                 f.addView(shade,new FrameLayout.LayoutParams(-1,-1));
                 LinearLayout info=vbox(); info.setGravity(Gravity.CENTER_HORIZONTAL); info.setPadding(dp(20),0,dp(20),dp(40));
-                TextView tag=text("series".equals(it.kind)?"NEW SERIES":"NEW MOVIE",11,GOLD,true); tag.setLetterSpacing(0.15f); info.addView(tag);
+                TextView tag=text("series".equals(it.kind)?"NEW SERIES":"NEW MOVIE",11,GOLD,true); tag.setLetterSpacing(0.15f); tag.setGravity(Gravity.CENTER); info.addView(tag);
                 TextView nm=text(cleanName(it.name),30,TXT,true); nm.setGravity(Gravity.CENTER); nm.setMaxLines(2); nm.setEllipsize(TextUtils.TruncateAt.END);
                 nm.setShadowLayer(12,0,2,0x99000000); nm.setPadding(0,dp(6),0,dp(4)); info.addView(nm);
-                String sub=subLine(it); if(!sub.isEmpty()) info.addView(text(sub,13,0xFFE5E5E5,false));
+                String sub=subLine(it); if(!sub.isEmpty()){ TextView st=text(sub,13,0xFFE5E5E5,false); st.setGravity(Gravity.CENTER); info.addView(st); }
                 LinearLayout btns=hbox(); btns.setGravity(Gravity.CENTER); btns.setPadding(0,dp(14),0,0);
                 boolean fav=store.favs().contains(it.key());
                 btns.addView(smallAction(R.drawable.ic_add,"My list",v->{ toggleFav(it); toast("Saved in Favorites"); }));
@@ -267,7 +279,7 @@ public class MainActivity extends Activity {
         LinearLayout b=vbox(); b.setGravity(Gravity.CENTER); b.setMinimumWidth(dp(60));
         ImageView iv=new ImageView(this); iv.setImageResource(icon); iv.setColorFilter(TXT);
         b.addView(iv,new LinearLayout.LayoutParams(dp(24),dp(24)));
-        b.addView(text(label,11,TXT,false)); b.setOnClickListener(l); b.setBackground(ripple());
+        TextView lt=text(label,11,TXT,false); lt.setPadding(0,dp(4),0,0); b.addView(lt,new LinearLayout.LayoutParams(-2,-2)); b.setOnClickListener(l); b.setBackground(ripple());
         return b;
     }
     void addRow(LinearLayout col,String title,List<Core.Item> items,String seeAllKind){
@@ -367,7 +379,8 @@ public class MainActivity extends Activity {
     void showList(String kind,String catId,String title){
         LinearLayout col=vbox();
         List<Core.Item> items=itemsFor(kind,catId);
-        col.addView(topBar(title+(items.isEmpty()?"":" · "+fmtN(items.size())),true,null));
+        View guideBtn=kind.equals("live")&&!items.isEmpty()&&isXtream()?iconBtn(R.drawable.ic_guide,"TV guide",v->push(()->showGuide(title,items))):null;
+        col.addView(topBar(title+(items.isEmpty()?"":" · "+fmtN(items.size())),true,guideBtn));
         FrameLayout body=new FrameLayout(this); col.addView(body,new LinearLayout.LayoutParams(-1,0,1));
         body.addView(items.isEmpty()?emptyMsg(catId.equals("__fav")?"No favorites yet. Tap the heart on anything to add it.":catId.equals("__recent")?"Nothing watched yet":"Nothing in this category",null,null):itemsView(kind,items),new FrameLayout.LayoutParams(-1,-1));
         setScreen(col);
@@ -404,15 +417,22 @@ public class MainActivity extends Activity {
         final List<Core.Item> items; ChannelAdapter(List<Core.Item> i){ items=i; }
         @Override public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup p,int t){
             LinearLayout r=hbox(); r.setGravity(Gravity.CENTER_VERTICAL); r.setPadding(dp(12),dp(8),dp(6),dp(8));
-            r.setLayoutParams(new RecyclerView.LayoutParams(-1,dp(64))); r.setBackground(ripple());
+            r.setLayoutParams(new RecyclerView.LayoutParams(-1,dp(70))); r.setBackground(ripple());
             TextView num=text("",12,MUT,false); num.setId(1); num.setGravity(Gravity.END);
             r.addView(num,new LinearLayout.LayoutParams(dp(30),-2));
             FrameLayout lb=new FrameLayout(MainActivity.this); lb.setBackground(round(SURF2,dp(10),0,0));
             LinearLayout.LayoutParams ll=new LinearLayout.LayoutParams(dp(62),dp(46)); ll.leftMargin=dp(10); r.addView(lb,ll);
             ImageView logo=new ImageView(MainActivity.this); logo.setId(2); logo.setScaleType(ImageView.ScaleType.FIT_CENTER); logo.setPadding(dp(5),dp(5),dp(5),dp(5));
             lb.addView(logo,new FrameLayout.LayoutParams(-1,-1));
-            TextView name=text("",15,TXT,true); name.setId(3); name.setSingleLine(); name.setEllipsize(TextUtils.TruncateAt.END); name.setPadding(dp(12),0,dp(6),0);
-            r.addView(name,new LinearLayout.LayoutParams(0,-2,1));
+            LinearLayout tc=vbox(); tc.setPadding(dp(12),0,dp(6),0);
+            TextView name=text("",15,TXT,true); name.setId(3); name.setSingleLine(); name.setEllipsize(TextUtils.TruncateAt.END);
+            tc.addView(name);
+            TextView now=text("",12,MUT,false); now.setId(5); now.setSingleLine(); now.setEllipsize(TextUtils.TruncateAt.END); now.setPadding(0,dp(4),0,dp(5));
+            tc.addView(now);
+            FrameLayout pb=new FrameLayout(MainActivity.this); pb.setId(6); pb.setBackground(round(LINE,dp(2),0,0));
+            View fill=new View(MainActivity.this); fill.setId(7); fill.setBackground(round(GOLD,dp(2),0,0)); pb.addView(fill,new FrameLayout.LayoutParams(0,-1));
+            tc.addView(pb,new LinearLayout.LayoutParams(-1,dp(3)));
+            r.addView(tc,new LinearLayout.LayoutParams(0,-2,1));
             ImageView star=new ImageView(MainActivity.this); star.setId(4); star.setPadding(dp(12),dp(12),dp(12),dp(12));
             r.addView(star,new LinearLayout.LayoutParams(dp(46),dp(46)));
             return new RecyclerView.ViewHolder(r){};
@@ -421,6 +441,7 @@ public class MainActivity extends Activity {
             Core.Item it=items.get(pos); View v=h.itemView;
             ((TextView)v.findViewById(1)).setText(String.valueOf(pos+1));
             ((TextView)v.findViewById(3)).setText(it.name);
+            bindNow(it,v.findViewById(5),v.findViewById(6),v.findViewById(7));
             ImageView logo=v.findViewById(2);
             loadImage(it.logo,logo,240,R.drawable.ic_tv);
             ImageView star=v.findViewById(4); boolean fav=favSet().contains(it.key());
@@ -641,7 +662,7 @@ public class MainActivity extends Activity {
         if(active!=null){
             in.putExtra("playlistId",active.id); in.putExtra("playlistName",active.name); in.putExtra("userAgent",active.ua());
             if("xtream".equals(active.type)){
-                if(active.loadEpg){ in.putExtra("server",active.server); in.putExtra("user",active.user); in.putExtra("pass",active.pass); }
+                in.putExtra("server",active.server); in.putExtra("user",active.user); in.putExtra("pass",active.pass);
                 if("movie".equals(it.kind)||"live".equals(it.kind)){ in.putExtra("iServer",active.server); in.putExtra("iUser",active.user); in.putExtra("iPass",active.pass); }
             }
         }
@@ -982,6 +1003,113 @@ public class MainActivity extends Activity {
         return o;
     }
 
+    // ================= TV GUIDE =================
+    boolean isXtream(){ return active!=null&&"xtream".equals(active.type); }
+    static class Prog { long start,end; String title; }
+    final Map<String,List<Prog>> epg=new ConcurrentHashMap<>();
+    final Map<String,Long> epgAt=new ConcurrentHashMap<>();
+    final ExecutorService epgIo=Executors.newFixedThreadPool(4);
+    /** Short guide of one channel (server's get_short_epg), cached 20 minutes. */
+    void epgFor(Core.Item it,Runnable done){
+        if(!isXtream()||it.id==null||it.id.isEmpty()) return;
+        String id=it.id; Long at=epgAt.get(id);
+        if(at!=null&&System.currentTimeMillis()-at<20*60*1000) return;
+        epgAt.put(id,System.currentTimeMillis());
+        final Core.Playlist p=active;
+        epgIo.execute(()->{
+            List<Prog> out=new ArrayList<>();
+            try{
+                JSONObject o=new JSONObject(new Core.Xtream(p).api("get_short_epg&stream_id="+Core.enc(id)+"&limit=10"));
+                JSONArray a=o.optJSONArray("epg_listings");
+                if(a!=null) for(int i=0;i<a.length();i++){ JSONObject e=a.getJSONObject(i); Prog g=new Prog();
+                    g.title=Core.Xtream.decodeB64(e.optString("title")).trim();
+                    g.start=e.optLong("start_timestamp",0)*1000;
+                    g.end=e.optLong("stop_timestamp",e.optLong("end_timestamp",0))*1000;
+                    if(g.start>0&&g.end>g.start) out.add(g); }
+            }catch(Throwable ignored){}
+            epg.put(id,out);
+            ui.post(done);
+        });
+    }
+    Prog nowOf(String id){
+        List<Prog> l=epg.get(id); if(l==null) return null; long t=System.currentTimeMillis();
+        for(Prog g:l) if(g.start<=t&&t<g.end) return g; return null;
+    }
+    void bindNow(Core.Item it,TextView now,View bar,View fill){
+        now.setTag(it.id);
+        Prog g=nowOf(it.id);
+        if(g!=null){
+            SimpleFmt f=new SimpleFmt();
+            now.setText(g.title+"  ·  "+f.t(g.start)+"–"+f.t(g.end)); bar.setVisibility(View.VISIBLE);
+            double fr=(System.currentTimeMillis()-g.start)/(double)(g.end-g.start);
+            bar.post(()->{ ViewGroup.LayoutParams lp=fill.getLayoutParams(); lp.width=(int)(bar.getWidth()*Math.max(0,Math.min(1,fr))); fill.setLayoutParams(lp); });
+        } else {
+            now.setText(it.category==null?"":it.category); bar.setVisibility(View.INVISIBLE);
+            if(!epg.containsKey(it.id)) epgFor(it,()->{ if(it.id.equals(now.getTag())) bindNow(it,now,bar,fill); });
+        }
+    }
+    static class SimpleFmt { final java.text.SimpleDateFormat f=new java.text.SimpleDateFormat("HH:mm",Locale.getDefault()); String t(long ms){ return f.format(new java.util.Date(ms)); } }
+
+    /** Guide grid: 3 hours from 30 minutes ago, programmes sized by length, gold line at now. */
+    void showGuide(String title,List<Core.Item> items){
+        LinearLayout col=vbox(); col.addView(topBar("TV guide · "+title,true,null));
+        final long now=System.currentTimeMillis(), from=now-30*60*1000L, to=from+3*3600*1000L;
+        final int chW=dp(92);
+        LinearLayout times=hbox(); times.setPadding(chW+dp(8),0,dp(8),dp(6));
+        SimpleFmt sf=new SimpleFmt();
+        for(int i=0;i<6;i++){ long t=from+i*30*60*1000L; TextView tt=text(sf.t(t),11,MUT,false); times.addView(tt,new LinearLayout.LayoutParams(0,-2,1)); }
+        col.addView(times);
+        FrameLayout box=new FrameLayout(this); col.addView(box,new LinearLayout.LayoutParams(-1,0,1));
+        RecyclerView rv=new RecyclerView(this); rv.setLayoutManager(new LinearLayoutManager(this)); rv.setPadding(0,0,0,dp(16)); rv.setClipToPadding(false);
+        rv.setAdapter(new RecyclerView.Adapter<RecyclerView.ViewHolder>(){
+            @Override public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup p,int t){
+                LinearLayout r=hbox(); r.setGravity(Gravity.CENTER_VERTICAL); r.setPadding(dp(8),dp(3),dp(8),dp(3));
+                r.setLayoutParams(new RecyclerView.LayoutParams(-1,dp(62)));
+                LinearLayout ch=hbox(); ch.setGravity(Gravity.CENTER_VERTICAL); ch.setId(1);
+                ImageView lg=new ImageView(MainActivity.this); lg.setId(2); lg.setPadding(dp(3),dp(3),dp(3),dp(3)); lg.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                ch.addView(lg,new LinearLayout.LayoutParams(dp(30),dp(30)));
+                TextView nm=text("",12,TXT,true); nm.setId(3); nm.setMaxLines(2); nm.setEllipsize(TextUtils.TruncateAt.END); nm.setPadding(dp(6),0,dp(4),0);
+                ch.addView(nm,new LinearLayout.LayoutParams(0,-2,1));
+                r.addView(ch,new LinearLayout.LayoutParams(chW,-1));
+                LinearLayout cells=hbox(); cells.setId(4); r.addView(cells,new LinearLayout.LayoutParams(0,-1,1));
+                return new RecyclerView.ViewHolder(r){};
+            }
+            @Override public void onBindViewHolder(RecyclerView.ViewHolder h,int pos){
+                Core.Item it=items.get(pos); View v=h.itemView;
+                loadImage(it.logo,v.findViewById(2),120,R.drawable.ic_tv);
+                ((TextView)v.findViewById(3)).setText(it.name);
+                LinearLayout cells=v.findViewById(4); cells.removeAllViews(); cells.setTag(it.id);
+                List<Prog> l=epg.get(it.id);
+                if(l==null){ epgFor(it,()->{ int ap=h.getBindingAdapterPosition(); if(ap>=0&&it.id.equals(cells.getTag())) notifyItemChanged(ap); });
+                    cells.addView(cell("Loading…",false,1)); }
+                else {
+                    long cur=from;
+                    for(Prog g:l){ if(g.end<=from||g.start>=to) continue;
+                        long s=Math.max(g.start,from), e=Math.min(g.end,to);
+                        if(s>cur) cells.addView(cell("",false,(s-cur)/60000f)); 
+                        cells.addView(cell(g.title,g.start<=now&&now<g.end,(e-s)/60000f)); cur=e; }
+                    if(cur==from) cells.addView(cell("No guide for this channel",false,1));
+                    else if(cur<to) cells.addView(cell("",false,(to-cur)/60000f));
+                }
+                v.setOnClickListener(x->play(it,items,null));
+            }
+            @Override public int getItemCount(){ return items.size(); }
+        });
+        box.addView(rv,new FrameLayout.LayoutParams(-1,-1));
+        View line=new View(this); line.setBackgroundColor(GOLD);
+        box.addView(line,new FrameLayout.LayoutParams(dp(2),-1));
+        box.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{ int w=r-l-chW-dp(16); int x=chW+dp(8)+(int)(w*((now-from)/(double)(to-from)));
+            FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)line.getLayoutParams(); if(lp.leftMargin!=x){ lp.leftMargin=x; line.post(()->line.setLayoutParams(lp)); } });
+        setScreen(col);
+    }
+    View cell(String t,boolean on,float minutes){
+        TextView c=text(t,11,on?TXT:(t.isEmpty()?MUT:0xFFD5D7DC),on); c.setMaxLines(2); c.setEllipsize(TextUtils.TruncateAt.END);
+        c.setGravity(Gravity.CENTER_VERTICAL); c.setPadding(dp(7),0,dp(4),0);
+        c.setBackground(t.isEmpty()?null:round(on?0xFF2B2510:SURF,dp(9),on?GOLD:LINE,1));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-1,Math.max(0.01f,minutes)); lp.setMargins(dp(2),0,dp(2),0); c.setLayoutParams(lp);
+        return c;
+    }
+
     // ================= PICTURES =================
     final LruCache<String,Bitmap> mem=new LruCache<String,Bitmap>((int)Math.max(32L<<20,Runtime.getRuntime().maxMemory()/6)){
         @Override protected int sizeOf(String k,Bitmap b){ return b.getByteCount(); } };
@@ -1092,7 +1220,7 @@ public class MainActivity extends Activity {
     int dp(int v){ return Math.round(v*getResources().getDisplayMetrics().density); }
     TextView text(String s,float sp,int color,boolean bold){
         TextView t=new TextView(this); t.setText(s); t.setTextSize(sp); t.setTextColor(color);
-        t.setTypeface(Typeface.create("sans-serif",bold?Typeface.BOLD:Typeface.NORMAL)); return t;
+        t.setTypeface(bold?(BOLD!=null?BOLD:Typeface.DEFAULT_BOLD):(REG!=null?REG:Typeface.DEFAULT)); t.setIncludeFontPadding(false); return t;
     }
     LinearLayout vbox(){ LinearLayout l=new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL); return l; }
     LinearLayout hbox(){ LinearLayout l=new LinearLayout(this); l.setOrientation(LinearLayout.HORIZONTAL); return l; }
@@ -1159,7 +1287,7 @@ public class MainActivity extends Activity {
         if(action!=null){ TextView b=goldButton(action); b.setOnClickListener(v->r.run()); LinearLayout.LayoutParams l=new LinearLayout.LayoutParams(-1,dp(48)); l.topMargin=dp(16); w.addView(b,l); }
         return w;
     }
-    View loadingView(){ LinearLayout w=vbox(); w.setGravity(Gravity.CENTER); w.addView(new ProgressBar(this)); TextView t=text("Loading…",13,MUT,false); t.setPadding(0,dp(10),0,0); w.addView(t); return w; }
+    View loadingView(){ LinearLayout w=vbox(); w.setGravity(Gravity.CENTER); w.addView(new ProgressBar(this),new LinearLayout.LayoutParams(-2,-2)); TextView t=text("Loading…",13,MUT,false); t.setPadding(0,dp(10),0,0); w.addView(t,new LinearLayout.LayoutParams(-2,-2)); return w; }
     AlertDialog.Builder dialog(){ return new AlertDialog.Builder(this,R.style.Theme_ReX_Dialog); }
     void toast(String s){ Toast.makeText(this,s,Toast.LENGTH_SHORT).show(); }
     static String kindTitle(String k){ return "live".equals(k)?"Live TV":"movie".equals(k)?"Movies":"Series"; }
