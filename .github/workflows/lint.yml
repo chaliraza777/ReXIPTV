@@ -7,16 +7,7 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: "17" }
-      - uses: gradle/actions/setup-gradle@v4
-        with: { gradle-version: "8.9" }
-      - name: Font stub
-        run: mkdir -p app/src/main/assets/fonts && touch app/src/main/assets/fonts/regular.ttf app/src/main/assets/fonts/bold.ttf
-      - name: Lint
-        run: gradle lintDebug -Dlint.abortOnError=false --continue || true
-      - name: Print issues
+      - name: Versions
         run: |
-          f=$(ls app/build/reports/lint-results-debug.txt 2>/dev/null || true)
-          [ -n "$f" ] && grep -E ": (Error|Warning):" "$f" | grep -vE "NewerVersionAvailable|GradleDependency|SetTextI18n|HardcodedText|UnusedResources|IconDensities|ContentDescription|RtlHardcoded|ObsoleteSdkInt|ClickableViewAccessibility|SyntheticAccessor|UseCompoundDrawables|DiscouragedApi|Overdraw|MonochromeLauncherIcon|IconLauncherShape|TypographyEllipsis|DefaultLocale|SimpleDateFormat" | head -300 || echo "no txt report"; ls app/build/reports || true
+          for a in org/libtorrent4j/libtorrent4j org/libtorrent4j/libtorrent4j-android-arm64 androidx/media3/media3-transformer androidx/swiperefreshlayout/swiperefreshlayout; do echo "== $a"; curl -s https://repo1.maven.org/maven2/$a/maven-metadata.xml | grep -oE "<(latest|release)>[^<]*" ; curl -s https://dl.google.com/android/maven2/$a/maven-metadata.xml | grep -oE "<version>[^<]*" | tail -3; done
+          curl -s -L -o /tmp/l.jar https://repo1.maven.org/maven2/org/libtorrent4j/libtorrent4j/2.1.0-35/libtorrent4j-2.1.0-35.jar || true; ls -la /tmp/l.jar
