@@ -1866,7 +1866,7 @@ public class PlayerActivity extends Activity {
     android.media.audiofx.Equalizer eq;
     void showTools(){
         if(isFinishing()||isDestroyed()) return;
-        android.app.Dialog d=new android.app.Dialog(this); d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        android.app.Dialog d=new android.app.Dialog(this); d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE); if(d.getWindow()!=null) d.getWindow().setWindowAnimations(android.R.style.Animation_Dialog);
         LinearLayout col=new LinearLayout(this); col.setOrientation(LinearLayout.VERTICAL); col.setPadding(dp(10),dp(14),dp(10),dp(12));
         col.setBackground(bgStroke(0xFF1C1D23,0xFF30323A,18));
         TextView ti=tv("Tools",17,Color.WHITE,true); ti.setPadding(dp(8),0,0,dp(10)); col.addView(ti);
@@ -2150,7 +2150,7 @@ public class PlayerActivity extends Activity {
         if(hs.isEmpty()&&now>0) hs.add(now);
         int cap=autoCap();
         int best=hs.isEmpty()?0:hs.first(); if(cap>0) for(int h:hs) if(h<=cap){ best=h; break; }
-        android.app.Dialog d=new android.app.Dialog(this); d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        android.app.Dialog d=new android.app.Dialog(this); d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE); if(d.getWindow()!=null) d.getWindow().setWindowAnimations(android.R.style.Animation_Dialog);
         LinearLayout col=new LinearLayout(this); col.setOrientation(LinearLayout.VERTICAL); col.setPadding(dp(8),dp(14),dp(8),dp(10));
         col.setBackground(bgStroke(0xFF1C1D23,0xFF30323A,18));
         TextView title=tv("Quality",17,Color.WHITE,true); title.setPadding(dp(12),0,0,dp(2)); col.addView(title);

@@ -188,6 +188,7 @@ public class MainActivity extends Activity {
         if(dlListener!=null){ Downloads.get(this).removeListener(dlListener); dlListener=null; }
         if(sc.view.getParent() instanceof ViewGroup) ((ViewGroup)sc.view.getParent()).removeView(sc.view);
         content.removeAllViews(); content.addView(sc.view,new FrameLayout.LayoutParams(-1,-1));
+        animateIn(sc.view,-1); lastShown=sc; shownDepth=stack.size();
         onDataChanged=sc.onData;
         if(sc.ver!=dataVer&&onDataChanged!=null) onDataChanged.run();
     }
@@ -205,10 +206,18 @@ public class MainActivity extends Activity {
             navBar.addView(b,new LinearLayout.LayoutParams(0,-1,1));
         }
     }
+    Screen lastShown; int shownDepth=0;
+    /** dir 1 = deeper (slides from the right), -1 = back (from the left), 0 = another tab (fade). */
+    void animateIn(View v,int dir){
+        v.animate().cancel(); v.setAlpha(0f); v.setTranslationX(dir==0?0:dir*dp(28));
+        v.animate().alpha(1f).translationX(0).setDuration(200).setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+    }
     void setScreen(View v){
         if(dlListener!=null){ Downloads.get(this).removeListener(dlListener); dlListener=null; Ytdl.listener=null; }
         onDataChanged=null;
         content.removeAllViews(); content.addView(v,new FrameLayout.LayoutParams(-1,-1));
+        Screen top0=stack.isEmpty()?null:stack.get(stack.size()-1);
+        if(top0!=lastShown){ animateIn(v,stack.size()>shownDepth?1:0); lastShown=top0; shownDepth=stack.size(); }
         if(!stack.isEmpty()){ Screen top=stack.get(stack.size()-1); top.view=v; top.ver=dataVer; }
     }
 
@@ -1513,7 +1522,7 @@ public class MainActivity extends Activity {
     // ================= ADD PLAYLIST =================
     /** Like Televizo: a small card in the middle, two choices with a line between, round corners. */
     void addPlaylistSheet(){
-        android.app.Dialog d=new android.app.Dialog(this);
+        android.app.Dialog d=new android.app.Dialog(this); if(d.getWindow()!=null) d.getWindow().setWindowAnimations(android.R.style.Animation_Dialog);
         d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
         LinearLayout col=vbox(); col.setBackground(round(SURF,dp(20),LINE,1)); col.setPadding(0,dp(6),0,dp(6));
         TextView a=text("New M3U playlist",17,TXT,false), b=text("New Xtream Codes playlist",17,TXT,false);
@@ -1907,7 +1916,7 @@ public class MainActivity extends Activity {
     }
     /** Same as v1: a card in the middle with the playlists (name + server), a tick on the one in use, and Add playlist. */
     void playlistPopup(){
-        android.app.Dialog d=new android.app.Dialog(this);
+        android.app.Dialog d=new android.app.Dialog(this); if(d.getWindow()!=null) d.getWindow().setWindowAnimations(android.R.style.Animation_Dialog);
         d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
         LinearLayout col=vbox(); col.setBackground(round(SURF,dp(20),LINE,1)); col.setPadding(0,dp(16),0,dp(14));
         TextView h=text("Playlists",17,GOLD,true); h.setPadding(dp(20),0,dp(20),dp(10)); col.addView(h);
@@ -1941,7 +1950,7 @@ public class MainActivity extends Activity {
         d.show();
     }
     void playlistSheet(){
-        android.app.Dialog d=new android.app.Dialog(this);
+        android.app.Dialog d=new android.app.Dialog(this); if(d.getWindow()!=null) d.getWindow().setWindowAnimations(android.R.style.Animation_Dialog);
         d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
         LinearLayout col=vbox(); col.setPadding(dp(16),dp(10),dp(16),dp(20));
         GradientDrawable bg=new GradientDrawable(); bg.setColor(SURF); bg.setCornerRadii(new float[]{dp(22),dp(22),dp(22),dp(22),0,0,0,0}); col.setBackground(bg);

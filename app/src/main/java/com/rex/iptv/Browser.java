@@ -212,7 +212,7 @@ final class Browser {
         if(t.pending!=null){ String p=t.pending; t.pending=null; t.home=false; t.web.loadUrl(p); }
         if(t.home) showHome(); else showPage();
         tabCount.setText(String.valueOf(tabs.size()));
-        url.setText(t.home?"":t.url); updateFab(); updateStrip();
+        url.setText(t.home?"":t.url); updateFab(); updateStrip(); saveTabs();
     }
     void close(Tab t){
         int i=tabs.indexOf(t); tabs.remove(t); a.ui.post(this::saveTabs);
@@ -951,6 +951,8 @@ final class Browser {
             acts.addView(b,new LinearLayout.LayoutParams(0,-2,1));
         }
         col.addView(acts);
+        TextView other=a.text("Not the right video? Save it with yt-dlp from the page link",12,MainActivity.GOLD,true); other.setPadding(a.dp(4),a.dp(10),a.dp(4),a.dp(2));
+        other.setOnClickListener(v->{ d.dismiss(); pageLink(name[0]); }); col.addView(other);
         d.show();
         new Thread(()->{
             for(Found f:l){
@@ -1016,6 +1018,19 @@ final class Browser {
         Ytdl.load(a); synchronized(Ytdl.jobs){ Ytdl.jobs.add(0,j); } Ytdl.changed(a);
         new Thread(()->Ytdl.start(a.getApplicationContext(),j),"page-video").start();
         a.toast("Downloading "+name+" as MP4. See Downloads.");
+    }
+    /** yt-dlp straight from the page address, with the page's cookies: works on the many sites it knows. */
+    void pageLink(String name){
+        if(cur==null||cur.home||cur.url==null||!cur.url.startsWith("http")){ a.toast("Open a page first"); return; }
+        String[] labels={"Video · best","Video · 720p","Video · 480p","Sound only (MP3)"}; String[] modes={"best","720","480","audio"};
+        final String page=cur.url, nm=name==null||name.isEmpty()?cleanTitle(cur.title):name, pic=cur.pic==null?"":cur.pic;
+        a.dialog().setTitle("Save from the page link").setItems(labels,(dd,w)->{
+            Ytdl.Job j=new Ytdl.Job(); j.id="P"+System.currentTimeMillis(); j.url=page; j.mode=modes[w]; j.title=nm; j.name=nm; j.pic=pic; j.referer=page; j.ua=uaOf(cur);
+            try{ String ck=CookieManager.getInstance().getCookie(page); j.cookie=ck==null?"":ck; }catch(Throwable ignored){}
+            Ytdl.load(a); synchronized(Ytdl.jobs){ Ytdl.jobs.add(0,j); } Ytdl.changed(a);
+            new Thread(()->Ytdl.start(a.getApplicationContext(),j),"page-link").start();
+            a.toast("Saving "+nm+". See Downloads.");
+        }).show();
     }
     void download(Found f){
         if("HLS".equals(f.type)||"DASH".equals(f.type)){ pageVideo(cleanTitle(cur==null?"Video":cur.title),f,0); return; }
@@ -1176,6 +1191,7 @@ final class Browser {
             {R.drawable.ic_star_border,"Bookmark page",(Runnable)this::addBookmark},
             {R.drawable.ic_add,"New tab",(Runnable)()->newTab(null)},
             {R.drawable.ic_history,"History",(Runnable)()->showHistory()},
+            {R.drawable.ic_download,"Save video",(Runnable)()->pageLink(cur==null?"":cleanTitle(cur.title))},
             {R.drawable.ic_bookmark,"Bookmarks",(Runnable)()->showList("Bookmarks","br_bm")},
             {R.drawable.ic_download,"Downloads",(Runnable)()->a.go("downloads")},
             {R.drawable.ic_l_shield,"Ad blocker · "+(adblock()?"On":"Off"),(Runnable)()->{ store.setPref("br_adblock",adblock()?"Off":"On"); a.toast("Ad blocker "+(adblock()?"on":"off")); if(cur!=null&&!cur.home) cur.web.reload(); }},
