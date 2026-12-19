@@ -99,6 +99,8 @@ final class Ytdl {
                 case "audio": o.add(new String[]{"-f","ba/b"}); o.add(new String[]{"-x"}); o.add(new String[]{"--audio-format","mp3"}); break;
                 case "720": o.add(new String[]{"-f","bv*[height<=720]+ba/b[height<=720]/b"}); o.add(new String[]{"--merge-output-format","mp4"}); break;
                 case "480": o.add(new String[]{"-f","bv*[height<=480]+ba/b[height<=480]/b"}); o.add(new String[]{"--merge-output-format","mp4"}); break;
+                case "pick": { String cap=j.height>0?"[height<="+j.height+"]":"";
+                    o.add(new String[]{"-f","bv*"+cap+"+ba/b"+cap+"/b"}); o.add(new String[]{"--merge-output-format","mp4"}); o.add(new String[]{"--remux-video","mp4"}); break; }
                 case "page": { String cap=j.height>0?"[height<="+j.height+"]":""; // a page video (HLS/DASH): picture + sound joined into one MP4
                     o.add(new String[]{"-f","bv*"+cap+"+ba/b"+cap+"/bv*+ba/b"}); o.add(new String[]{"--hls-use-mpegts"});
                     o.add(new String[]{"--merge-output-format","mp4"}); o.add(new String[]{"--remux-video","mp4"});
@@ -165,6 +167,38 @@ final class Ytdl {
             try(java.io.FileOutputStream o=new java.io.FileOutputStream(f)){ b.compress(android.graphics.Bitmap.CompressFormat.JPEG,80,o); }
             return Uri.fromFile(f).toString();
         }catch(Throwable t){ return ""; } finally{ try{ r.release(); }catch(Throwable ignored){} }
+    }
+    /** What a link offers, read by yt-dlp without downloading: title, picture, length and every quality with its size. */
+    static final class Info { String title="", pic="", page=""; double dur; List<int[]> qs=new ArrayList<>(); List<Long> sizes=new ArrayList<>(); long audioSize; boolean audio; String error; }
+    static Info info(Context c,String url){
+        Info in=new Info(); in.page=url;
+        try{
+            init(c); Object y=yt();
+            Object req=request(url,new String[]{"--dump-single-json"},new String[]{"--no-playlist"},new String[]{"--no-warnings"});
+            Method four=null, one=null;
+            for(Method m:y.getClass().getMethods()){ if(!m.getName().equals("execute")) continue; Class<?>[] p=m.getParameterTypes();
+                if(p.length==4&&p[2]==boolean.class) four=m; else if(p.length==1) one=m; }
+            String pid="info"+System.currentTimeMillis();
+            Object resp=four!=null?four.invoke(y,req,pid,false,null):one!=null?one.invoke(y,req)
+                :y.getClass().getMethod("execute",Class.forName(PKG+"YoutubeDLRequest"),String.class,Class.forName("kotlin.jvm.functions.Function3")).invoke(y,req,pid,null);
+            String out=String.valueOf(resp.getClass().getMethod("getOut").invoke(resp)).trim();
+            JSONObject o=new JSONObject(out.substring(out.indexOf('{')));
+            in.title=o.optString("title",""); in.pic=o.optString("thumbnail",""); in.dur=o.optDouble("duration",0);
+            JSONArray f=o.optJSONArray("formats");
+            java.util.TreeMap<Integer,Long> best=new java.util.TreeMap<>(java.util.Collections.reverseOrder());
+            long aBest=0; boolean anyAudio=false;
+            if(f!=null) for(int i=0;i<f.length();i++){ JSONObject x=f.getJSONObject(i);
+                String vc=x.optString("vcodec","none"), ac=x.optString("acodec","none"); int h=x.optInt("height",0);
+                long sz=x.optLong("filesize",0); if(sz<=0) sz=x.optLong("filesize_approx",0);
+                if(sz<=0&&in.dur>0){ double tbr=x.optDouble("tbr",0); if(tbr>0) sz=(long)(tbr*1000/8*in.dur); }
+                if(!"none".equals(vc)&&h>0){ Long old=best.get(h); if(old==null||sz>old) best.put(h,sz); }
+                else if("none".equals(vc)&&!"none".equals(ac)){ anyAudio=true; if(sz>aBest) aBest=sz; } }
+            if(best.isEmpty()&&o.optInt("height",0)>0) best.put(o.optInt("height"),o.optLong("filesize_approx",0));
+            for(java.util.Map.Entry<Integer,Long> e:best.entrySet()){ in.qs.add(new int[]{e.getKey()}); in.sizes.add(e.getValue()); }
+            in.audio=anyAudio||!best.isEmpty(); in.audioSize=aBest;
+            if(best.isEmpty()&&!anyAudio) in.error="No video found on this link";
+        }catch(Throwable t){ in.error=cause(t); }
+        return in;
     }
     /** Delete the saved file of a finished job. */
     static void deleteFile(Context c,Job j){

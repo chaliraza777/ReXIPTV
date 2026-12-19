@@ -275,20 +275,20 @@ final class Browser {
         int gc=cur.group.isEmpty()?MainActivity.GOLD:groupColor(cur.group);
         ImageView up=new ImageView(a); up.setImageResource(R.drawable.ic_chevron_down); up.setRotation(180); up.setColorFilter(MainActivity.TXT); up.setPadding(a.dp(10),a.dp(10),a.dp(10),a.dp(10));
         up.setBackground(a.ripple()); up.setOnClickListener(v->{ openGroup=cur.group.isEmpty()?null:cur.group; showTabs(); });
-        stripRow.addView(up,new LinearLayout.LayoutParams(a.dp(44),a.dp(44)));
+        stripRow.addView(up,new LinearLayout.LayoutParams(a.dp(40),a.dp(40)));
         View curTile=null;
         for(Tab t:tabs){ if(!cur.group.equals(t.group)) continue;
             FrameLayout f=new FrameLayout(a); f.setClipChildren(false); f.setClipToPadding(false);
             FrameLayout ring=new FrameLayout(a);
-            ring.setBackground(a.round(MainActivity.SURF2,a.dp(22),t==cur?gc:0,t==cur?3:0));
-            ImageView ic=new ImageView(a); ic.setPadding(a.dp(10),a.dp(10),a.dp(10),a.dp(10)); ring.addView(ic,new FrameLayout.LayoutParams(-1,-1));
+            ring.setBackground(a.round(MainActivity.SURF2,a.dp(20),t==cur?gc:0,t==cur?3:0));
+            ImageView ic=new ImageView(a); ic.setPadding(a.dp(9),a.dp(9),a.dp(9),a.dp(9)); ring.addView(ic,new FrameLayout.LayoutParams(-1,-1));
             favicon(t,ic);
-            f.addView(ring,new FrameLayout.LayoutParams(a.dp(44),a.dp(44),Gravity.CENTER));
+            f.addView(ring,new FrameLayout.LayoutParams(a.dp(40),a.dp(40),Gravity.CENTER));
             if(t==cur){
                 FrameLayout hit=new FrameLayout(a);
                 ImageView x=new ImageView(a); x.setImageResource(R.drawable.ic_close); x.setColorFilter(MainActivity.BG); x.setPadding(a.dp(3),a.dp(3),a.dp(3),a.dp(3));
                 x.setBackground(a.round(MainActivity.TXT,a.dp(11),MainActivity.SURF,2));
-                hit.addView(x,new FrameLayout.LayoutParams(a.dp(22),a.dp(22),Gravity.TOP|Gravity.END));
+                hit.addView(x,new FrameLayout.LayoutParams(a.dp(20),a.dp(20),Gravity.TOP|Gravity.END));
                 final View tile=f; hit.setOnClickListener(v->closeFromBar(t,tile));
                 f.addView(hit,new FrameLayout.LayoutParams(a.dp(32),a.dp(32),Gravity.TOP|Gravity.END));
                 curTile=f;
@@ -297,12 +297,12 @@ final class Browser {
             final View tile2=f;
             f.setOnLongClickListener(v->{ a.dialog().setTitle(t.title==null||t.title.isEmpty()?"Tab":t.title).setItems(new String[]{"Close tab","Remove from group"},(d,w)->{
                 if(w==0) closeFromBar(t,tile2); else { t.group=""; saveTabs(); updateStrip(); } }).show(); return true; });
-            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(a.dp(56),a.dp(56)); lp.rightMargin=a.dp(2); stripRow.addView(f,lp);
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(a.dp(52),a.dp(52)); lp.rightMargin=a.dp(2); stripRow.addView(f,lp);
         }
         ImageView add=new ImageView(a); add.setImageResource(R.drawable.ic_add); add.setColorFilter(MainActivity.TXT); add.setPadding(a.dp(10),a.dp(10),a.dp(10),a.dp(10));
-        add.setBackground(a.round(Color.TRANSPARENT,a.dp(22),MainActivity.TXT,2));
+        add.setBackground(a.round(Color.TRANSPARENT,a.dp(20),MainActivity.TXT,2));
         add.setOnClickListener(v->{ String g=cur.group; Tab n=newTab(null); n.group=g; updateStrip(); saveTabs(); });
-        LinearLayout.LayoutParams al=new LinearLayout.LayoutParams(a.dp(44),a.dp(44)); al.leftMargin=a.dp(6); al.rightMargin=a.dp(6); stripRow.addView(add,al);
+        LinearLayout.LayoutParams al=new LinearLayout.LayoutParams(a.dp(40),a.dp(40)); al.leftMargin=a.dp(6); al.rightMargin=a.dp(6); stripRow.addView(add,al);
         // keep the open tab in view
         final View ct=curTile; if(ct!=null) strip.post(()->{ int x=ct.getLeft()-(strip.getWidth()-ct.getWidth())/2; strip.smoothScrollTo(Math.max(0,x),0); });
     }

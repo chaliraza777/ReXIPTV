@@ -147,6 +147,9 @@ public class MainActivity extends Activity {
     @Override protected void onNewIntent(Intent i){ super.onNewIntent(i); setIntent(i); handleIntent(i); }
     void handleIntent(Intent i){
         if(i==null) return;
+        if(Intent.ACTION_SEND.equals(i.getAction())){ String t=i.getStringExtra(Intent.EXTRA_TEXT);
+            java.util.regex.Matcher m=java.util.regex.Pattern.compile("https?://\\S+").matcher(t==null?"":t);
+            if(m.find()){ final String u=m.group(); i.setAction(Intent.ACTION_MAIN); ui.postDelayed(()->linkSheet(u),300); } return; }
         if(i.getBooleanExtra("openDownloads",false)) go("downloads");
         String pid=i.getStringExtra("playDownload");
         if(pid!=null){ Downloads.Entry e=Downloads.get(this).byId(pid); if(e!=null) playDownloaded(e); else go("downloads"); }
@@ -1119,6 +1122,7 @@ public class MainActivity extends Activity {
                 catch(Throwable t){ String m=Ytdl.cause(t); ui.post(()->toast("Could not play this link: "+m)); } }); });
         save.setOnClickListener(v->{ String u=e.getText().toString().trim();
             if(!u.startsWith("http")){ toast("Paste a link first"); return; }
+            if(true){ linkSheet(u); return; }
             String[] labels={"Video · best (up to 1080p)","Video · 720p","Video · 480p","Sound only (MP3)","The file as it is (APK, ZIP, PDF, any file)"}; String[] modes={"best","720","480","audio","file"};
             dialog().setTitle("Download").setItems(labels,(d,w)->{
                 if(w==4){ String nm=Browser.fileName(u,null,null); Downloads.get(this).enqueue(nm,"file",u,"","","Link","link:"+u,"",0,null); linkText=""; toast("Downloading "+nm); return; }
@@ -1203,6 +1207,66 @@ public class MainActivity extends Activity {
         try{ startActivity(in); }catch(Throwable t){ toast("Video could not start"); }
     }
     /** Any downloaded file: APKs open the installer, others the app that handles them. */
+    /** A link (pasted or shared from another app): read it, then show its qualities and sound to choose from. */
+    void linkSheet(String url){
+        android.app.Dialog d=sheet(); LinearLayout col=(LinearLayout)d.findViewById(android.R.id.content).getTag();
+        LinearLayout top=hbox(); top.setGravity(Gravity.CENTER_VERTICAL);
+        FrameLayout th=new FrameLayout(this); th.setBackground(round(SURF2,dp(10),0,0)); th.setClipToOutline(true); th.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
+        ImageView img=new ImageView(this); img.setScaleType(ImageView.ScaleType.CENTER_CROP); th.addView(img,new FrameLayout.LayoutParams(-1,-1)); placeholder(img,R.drawable.ic_movie);
+        top.addView(th,new LinearLayout.LayoutParams(dp(112),dp(64)));
+        LinearLayout tx=vbox(); tx.setPadding(dp(14),0,0,0);
+        TextView title=text("Reading the link…",16,TXT,true); title.setMaxLines(3); title.setEllipsize(TextUtils.TruncateAt.END); tx.addView(title);
+        TextView host=text(android.net.Uri.parse(url).getHost()==null?url:android.net.Uri.parse(url).getHost(),12,MUT,false); host.setPadding(0,dp(3),0,0); tx.addView(host);
+        top.addView(tx,new LinearLayout.LayoutParams(0,-2,1)); col.addView(top);
+        ProgressBar pb=new ProgressBar(this); pb.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(GOLD));
+        LinearLayout.LayoutParams pl=new LinearLayout.LayoutParams(dp(32),dp(32)); pl.gravity=Gravity.CENTER_HORIZONTAL; pl.topMargin=dp(18); pl.bottomMargin=dp(8); col.addView(pb,pl);
+        LinearLayout body=vbox(); col.addView(body);
+        d.show();
+        io.execute(()->{
+            Ytdl.Info in=Ytdl.info(getApplicationContext(),url);
+            ui.post(()->{
+                if(!d.isShowing()) return;
+                pb.setVisibility(View.GONE);
+                if(in.error!=null&&in.qs.isEmpty()){
+                    title.setText("Could not read this link"); TextView e=text(in.error+"\nYou can still save the file as it is.",12,0xFFF87171,false); e.setPadding(dp(4),dp(12),dp(4),dp(10)); body.addView(e);
+                    TextView raw=goldButton("Download the file as it is"); raw.setOnClickListener(v->{ d.dismiss(); String nm=Browser.fileName(url,null,null); Downloads.get(this).enqueue(nm,"file",url,"","","Link","link:"+url,"",0,null); toast("Downloading "+nm); });
+                    body.addView(raw,new LinearLayout.LayoutParams(-1,dp(46))); return; }
+                String name=in.title.isEmpty()?"Video":in.title; title.setText(name);
+                if(!in.pic.isEmpty()) loadImage(in.pic,img,240,R.drawable.ic_movie);
+                if(in.dur>0){ int sec=(int)in.dur; host.setText(host.getText()+"  ·  "+(sec>=3600?String.format(Locale.US,"%d:%02d:%02d",sec/3600,sec/60%60,sec%60):String.format(Locale.US,"%d:%02d",sec/60,sec%60))); }
+                TextView vh=text("VIDEO",11,MUT,true); vh.setPadding(dp(2),dp(14),0,dp(6)); body.addView(vh);
+                final int[] pick={in.qs.isEmpty()?-1:0}; final boolean[] audio={in.qs.isEmpty()};
+                android.widget.GridLayout g=new android.widget.GridLayout(this); g.setColumnCount(3); body.addView(g);
+                int cw=(getResources().getDisplayMetrics().widthPixels-dp(32))/3;
+                List<View> cards=new ArrayList<>();
+                Runnable[] paint=new Runnable[1];
+                for(int i=0;i<in.qs.size();i++){
+                    int h=in.qs.get(i)[0]; long sz=in.sizes.get(i)+(in.audioSize>0?in.audioSize:0);
+                    LinearLayout c=vbox(); c.setGravity(Gravity.CENTER); c.setPadding(dp(4),dp(10),dp(4),dp(10));
+                    c.addView(text(h>=2000?"4K":h>=1400?"2K":h+"p",16,TXT,true));
+                    TextView st=text(sz>0?"≈ "+Core.formatFileSize(sz):"Size ?",11,MUT,false); c.addView(st);
+                    final int idx=i; c.setOnClickListener(v->{ pick[0]=idx; audio[0]=false; paint[0].run(); });
+                    android.widget.GridLayout.LayoutParams lp=new android.widget.GridLayout.LayoutParams(); lp.width=cw-dp(8); lp.setMargins(dp(4),dp(4),dp(4),dp(4)); g.addView(c,lp); cards.add(c);
+                }
+                TextView ah=text("SOUND",11,MUT,true); ah.setPadding(dp(2),dp(12),0,dp(6)); body.addView(ah);
+                LinearLayout ac=hbox(); ac.setGravity(Gravity.CENTER_VERTICAL); ac.setPadding(dp(14),dp(12),dp(14),dp(12));
+                ImageView ai=new ImageView(this); ai.setImageResource(R.drawable.ic_audio); ai.setColorFilter(GOLD); ac.addView(ai,new LinearLayout.LayoutParams(dp(22),dp(22)));
+                TextView at=text("Sound only · MP3"+(in.audioSize>0?"  ·  ≈ "+Core.formatFileSize(in.audioSize):""),14,TXT,true); at.setPadding(dp(12),0,0,0); ac.addView(at);
+                ac.setOnClickListener(v->{ audio[0]=true; paint[0].run(); }); body.addView(ac,new LinearLayout.LayoutParams(-1,-2));
+                paint[0]=()->{ for(int i=0;i<cards.size();i++){ boolean on=!audio[0]&&pick[0]==i; cards.get(i).setBackground(round(on?0x26F5B800:SURF2,dp(12),on?GOLD:0,on?2:0)); }
+                    ac.setBackground(round(audio[0]?0x26F5B800:SURF2,dp(12),audio[0]?GOLD:0,audio[0]?2:0)); };
+                paint[0].run();
+                TextView go=goldButton("Download"); LinearLayout.LayoutParams gl=new LinearLayout.LayoutParams(-1,dp(48)); gl.topMargin=dp(16); body.addView(go,gl);
+                go.setOnClickListener(v->{ d.dismiss();
+                    Ytdl.Job j=new Ytdl.Job(); j.id="L"+System.currentTimeMillis(); j.url=url; j.title=name; j.name=name; j.pic=in.pic;
+                    if(audio[0]) j.mode="audio"; else { j.mode="pick"; j.height=pick[0]>=0?in.qs.get(pick[0])[0]:0; }
+                    try{ String ck=android.webkit.CookieManager.getInstance().getCookie(url); j.cookie=ck==null?"":ck; }catch(Throwable ignored){}
+                    linkText=""; Ytdl.load(this); synchronized(Ytdl.jobs){ Ytdl.jobs.add(0,j); } Ytdl.changed(this);
+                    io.execute(()->Ytdl.start(getApplicationContext(),j));
+                    toast("Downloading "+name+(audio[0]?" (MP3)":" ("+j.height+"p)")); if("downloads".equals(tab)) showDownloads(); });
+            });
+        });
+    }
     void openInBrowser(String u){ go("browser"); ui.post(()->{ if(browser!=null&&u!=null&&!u.isEmpty()) browser.newTab(u); }); }
     void openDownloaded(Downloads.Entry e){
         String u=Downloads.get(this).playUri(e);
