@@ -743,6 +743,13 @@ public class Downloads {
         return p.exitValue()==0&&out.length()>1000;
     }
     static void deleteTree(File f){ File[] k=f.listFiles(); if(k!=null) for(File x:k) deleteTree(x); f.delete(); }
+    /** Off the list only: the file stays in Download/ReXIPTV. */
+    public void forget(String id){
+        Entry e=byId(id); if(e==null) return;
+        if(e.active()){ e.cancelFlag=true; disconnect(e); }
+        synchronized(this){ entries.remove(e); }
+        persist(true); changed(); updateNotification();
+    }
     public void delete(String id){
         Entry e=byId(id); if(e==null) return;
         e.cancelFlag=true; disconnect(e);

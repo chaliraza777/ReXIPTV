@@ -194,15 +194,20 @@ final class Ytdl {
         }catch(Throwable t){ return "Update failed: "+cause(t); }
     }
     static void changed(Context c){ save(c); Runnable l=listener; if(l!=null) l.run(); }
+    static boolean loaded=false;
     static void save(Context c){
+        load(c); // never write before the saved list is read (it was being replaced by the new jobs only)
         try{ JSONArray a=new JSONArray(); synchronized(jobs){ for(Job j:jobs) a.put(j.toJson()); }
             c.getSharedPreferences("linkdl",0).edit().putString("jobs",a.toString()).apply(); }catch(Throwable ignored){}
     }
     static void load(Context c){
         synchronized(jobs){
-            if(!jobs.isEmpty()) return;
+            if(loaded) return; loaded=true;
             try{ JSONArray a=new JSONArray(c.getSharedPreferences("linkdl",0).getString("jobs","[]"));
-                for(int i=0;i<a.length();i++) jobs.add(Job.from(a.getJSONObject(i))); }catch(Throwable ignored){}
+                java.util.Set<String> have=new java.util.HashSet<>(); for(Job j:jobs) have.add(j.id);
+                for(int i=0;i<a.length();i++){ Job j=Job.from(a.getJSONObject(i)); if(have.contains(j.id)) continue;
+                    if("running".equals(j.status)||"queued".equals(j.status)){ j.status="failed"; j.error="Stopped when the app closed: tap ↻ to try again"; }
+                    jobs.add(j); } }catch(Throwable ignored){}
         }
     }
 }

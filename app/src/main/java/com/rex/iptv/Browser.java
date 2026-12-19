@@ -63,7 +63,7 @@ final class Browser {
     class Tab {
         WebView web; String title="New tab", url="", group=""; Bitmap shot; boolean home=true;
         String playSrc=""; int playH=0; String sizeLabel=""; String sizeFor=""; String pending;
-        float tx,ty; boolean fromHome, startJs; String pic="";
+        float tx,ty; boolean fromHome, startJs; String pic=""; long freshAt;
         final LinkedHashMap<String,Found> videos=new LinkedHashMap<>();
         final Set<String> ads=Collections.synchronizedSet(new HashSet<>());
     }
@@ -604,6 +604,9 @@ final class Browser {
             try{ a.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(u))); }catch(Throwable ignored){}
             return true;
         }
+        @Override public void doUpdateVisitedHistory(WebView v,String u,boolean reload){
+            if(u!=null&&!u.equals(t.url)&&!reload){ t.url=u; t.freshAt=System.currentTimeMillis(); t.pic=""; if(t==cur){ if(!url.hasFocus()) url.setText(u); } }
+        }
         @Override public void onPageStarted(WebView v,String u,Bitmap f){
             t.url=u; t.videos.clear(); t.ads.clear();
             if(!t.startJs) v.evaluateJavascript(mediaJs(),null);
@@ -675,7 +678,7 @@ final class Browser {
         if(u==null||u.contains(".ts?")||u.endsWith(".ts")) return;
         String lw=u.toLowerCase(Locale.US);
         if(lw.contains(".m4s")||lw.contains("init.mp4")||lw.matches(".*[/_-](seg|segment|frag|chunk)[-_]?\\d+.*")||lw.contains("range=")||lw.contains("bytes=")) return;
-        synchronized(t.videos){ if(t.videos.containsKey(u)){ Found o=t.videos.get(u); if(o!=null&&o.h==0&&h>0) o.h=h; return; }
+        synchronized(t.videos){ if(t.videos.containsKey(u)){ Found o=t.videos.get(u); if(o!=null){ if(o.h==0&&h>0) o.h=h; o.at=System.currentTimeMillis(); } return; }
             Found f=new Found(); f.url=u; f.page=page; f.ua=ua; f.at=System.currentTimeMillis(); f.h=h; f.label=label==null?"":label;
             try{ f.cookie=CookieManager.getInstance().getCookie(u); }catch(Throwable ignored){}
             String low=u.toLowerCase(Locale.US);
@@ -768,7 +771,7 @@ final class Browser {
                     case "hls": case "file": if(u.startsWith("http")) found(t,u,page,ua); break;
                     case "set": { JSONArray j=new JSONArray(u); for(int i=0;i<j.length();i++){ JSONObject o=j.getJSONObject(i); String x=o.optString("u");
                         if(x.startsWith("//")) x="https:"+x; if(x.startsWith("http")) found(t,x,page,ua,o.optInt("h"),o.optString("l")); } break; }
-                    case "play": { t.playSrc=u; try{ int h=Integer.parseInt(extra); if(h>0) t.playH=h; }catch(Exception ignored){}
+                    case "play": { if(!u.equals(t.playSrc)) t.freshAt=System.currentTimeMillis(); t.playSrc=u; try{ int h=Integer.parseInt(extra); if(h>0) t.playH=h; }catch(Exception ignored){}
                         if(u.startsWith("http")) found(t,u,page,ua); break; }
                 }
             }catch(Throwable ignored){}
@@ -777,7 +780,7 @@ final class Browser {
     volatile String uaCache;
     String uaOf(Tab t){ if(desktop()) return "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"; if(uaCache==null) uaCache=WebSettings.getDefaultUserAgent(a); return uaCache; }
     Found pick(Tab t){
-        List<Found> l; synchronized(t.videos){ l=new ArrayList<>(t.videos.values()); } if(l.isEmpty()) return null;
+        List<Found> l=current(t); if(l.isEmpty()) return null;
         if(t.playSrc!=null&&t.playSrc.startsWith("http")) for(Found f:l) if(f.url.equals(t.playSrc)) return f;
         Found best=null; for(Found f:l) if(best==null||"HLS".equals(f.type)&&!"HLS".equals(best.type)||f.at>best.at&&best.type.equals(f.type)) best=f;
         return best;
@@ -785,7 +788,7 @@ final class Browser {
     void playNow(){
         if(cur==null) return; final Tab t=cur; Found f0=pick(t); if(f0==null){ a.toast("No video found on this page yet"); return; }
         if(!"HLS".equals(f0.type)){ play(f0.url,f0); return; }
-        new Thread(()->{ Found best=f0; List<Found> l; synchronized(t.videos){ l=new ArrayList<>(t.videos.values()); }
+        new Thread(()->{ Found best=f0; List<Found> l=current(t);
             for(int i=l.size()-1;i>=0;i--){ Found f=l.get(i); if(!"HLS".equals(f.type)) continue;
                 String tx=Probe.text(f.url,f.page,f.ua,null); if(tx!=null&&tx.contains("#EXT-X-STREAM-INF")){ best=f; break; } }
             final Found pb=best; a.ui.post(()->play(pb.url,pb)); },"master").start();
@@ -815,9 +818,17 @@ final class Browser {
             videoSheet(t,title,pic,dur);
         });
     }
+    /** The videos of what is on screen now: on one-page sites (feeds, numbered video pages) older posts' links are left out. */
+    List<Found> current(Tab t){
+        List<Found> l; synchronized(t.videos){ l=new ArrayList<>(t.videos.values()); }
+        if(t.freshAt>0){ List<Found> f=new ArrayList<>(); for(Found x:l) if(x.at>=t.freshAt-4000) f.add(x); if(!f.isEmpty()) l=f; }
+        if(t.playSrc!=null&&t.playSrc.startsWith("http")) for(Found x:l) if(x.url.equals(t.playSrc)){ List<Found> one=new ArrayList<>(); one.add(x);
+            for(Found y:l) if(y!=x&&("HLS".equals(y.type)||"DASH".equals(y.type))&&y.at>=x.at-4000) one.add(y); return one; }
+        return l;
+    }
     void videoSheet(Tab t,String pageTitle,String pic,double dur){
         if(pic!=null&&pic.startsWith("http")) t.pic=pic;
-        List<Found> l; synchronized(t.videos){ l=new ArrayList<>(t.videos.values()); }
+        List<Found> l=current(t);
         android.app.Dialog d=a.sheet(); LinearLayout col=(LinearLayout)d.findViewById(android.R.id.content).getTag();
         String[] name={cleanTitle(pageTitle.isEmpty()?(t.title==null?"Video":t.title):pageTitle)};
         LinearLayout top=a.hbox(); top.setGravity(Gravity.CENTER_VERTICAL);
@@ -951,7 +962,7 @@ final class Browser {
         j.pic=cur!=null&&cur.pic!=null?cur.pic:"";
         j.referer=f.page==null?"":f.page; j.ua=f.ua==null?uaOf(cur):f.ua;
         try{ String ck=CookieManager.getInstance().getCookie(f.url); j.cookie=ck==null?"":ck; }catch(Throwable ignored){}
-        synchronized(Ytdl.jobs){ Ytdl.jobs.add(0,j); } Ytdl.changed(a);
+        Ytdl.load(a); synchronized(Ytdl.jobs){ Ytdl.jobs.add(0,j); } Ytdl.changed(a);
         new Thread(()->Ytdl.start(a.getApplicationContext(),j),"page-video").start();
         a.toast("Downloading "+name+" as MP4. See Downloads.");
     }
