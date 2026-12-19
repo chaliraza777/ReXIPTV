@@ -37,4 +37,14 @@
         <item name="android:textColor">#1A1B1E</item>
         <item name="android:textSize">18sp</item>
     </style>
+    <!-- Share sheet over another app: see-through window, no title -->
+    <style name="Theme.ReX.Share" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">#1A1C21</item>
+    </style>
 </resources>

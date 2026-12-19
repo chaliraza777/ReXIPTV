@@ -186,15 +186,17 @@ final class Ytdl {
             in.title=o.optString("title",""); in.pic=o.optString("thumbnail",""); in.dur=o.optDouble("duration",0);
             JSONArray f=o.optJSONArray("formats");
             java.util.TreeMap<Integer,Long> best=new java.util.TreeMap<>(java.util.Collections.reverseOrder());
+            java.util.Map<Integer,Integer> realH=new java.util.HashMap<>(); // quality name (short side, so upright videos read right) → height for the download
             long aBest=0; boolean anyAudio=false;
             if(f!=null) for(int i=0;i<f.length();i++){ JSONObject x=f.getJSONObject(i);
                 String vc=x.optString("vcodec","none"), ac=x.optString("acodec","none"); int h=x.optInt("height",0);
                 long sz=x.optLong("filesize",0); if(sz<=0) sz=x.optLong("filesize_approx",0);
                 if(sz<=0&&in.dur>0){ double tbr=x.optDouble("tbr",0); if(tbr>0) sz=(long)(tbr*1000/8*in.dur); }
-                if(!"none".equals(vc)&&h>0){ Long old=best.get(h); if(old==null||sz>old) best.put(h,sz); }
+                int w=x.optInt("width",0); int q=w>0&&w<h?w:h;
+                if(!"none".equals(vc)&&h>0){ Long old=best.get(q); if(old==null||sz>old){ best.put(q,sz); realH.put(q,h); } }
                 else if("none".equals(vc)&&!"none".equals(ac)){ anyAudio=true; if(sz>aBest) aBest=sz; } }
             if(best.isEmpty()&&o.optInt("height",0)>0) best.put(o.optInt("height"),o.optLong("filesize_approx",0));
-            for(java.util.Map.Entry<Integer,Long> e:best.entrySet()){ in.qs.add(new int[]{e.getKey()}); in.sizes.add(e.getValue()); }
+            for(java.util.Map.Entry<Integer,Long> e:best.entrySet()){ Integer rh=realH.get(e.getKey()); in.qs.add(new int[]{e.getKey(),rh==null?e.getKey():rh}); in.sizes.add(e.getValue()); }
             in.audio=anyAudio||!best.isEmpty(); in.audioSize=aBest;
             if(best.isEmpty()&&!anyAudio) in.error="No video found on this link";
         }catch(Throwable t){ in.error=cause(t); }

@@ -1259,11 +1259,11 @@ public class MainActivity extends Activity {
                 TextView go=goldButton("Download"); LinearLayout.LayoutParams gl=new LinearLayout.LayoutParams(-1,dp(48)); gl.topMargin=dp(16); body.addView(go,gl);
                 go.setOnClickListener(v->{ d.dismiss();
                     Ytdl.Job j=new Ytdl.Job(); j.id="L"+System.currentTimeMillis(); j.url=url; j.title=name; j.name=name; j.pic=in.pic;
-                    if(audio[0]) j.mode="audio"; else { j.mode="pick"; j.height=pick[0]>=0?in.qs.get(pick[0])[0]:0; }
+                    if(audio[0]) j.mode="audio"; else { j.mode="pick"; j.height=pick[0]>=0?in.qs.get(pick[0])[1]:0; }
                     try{ String ck=android.webkit.CookieManager.getInstance().getCookie(url); j.cookie=ck==null?"":ck; }catch(Throwable ignored){}
                     linkText=""; Ytdl.load(this); synchronized(Ytdl.jobs){ Ytdl.jobs.add(0,j); } Ytdl.changed(this);
                     io.execute(()->Ytdl.start(getApplicationContext(),j));
-                    toast("Downloading "+name+(audio[0]?" (MP3)":" ("+j.height+"p)")); if("downloads".equals(tab)) showDownloads(); });
+                    toast("Downloading "+name+(audio[0]?" (MP3)":" ("+in.qs.get(Math.max(0,pick[0]))[0]+"p)")); if("downloads".equals(tab)) showDownloads(); });
             });
         });
     }
