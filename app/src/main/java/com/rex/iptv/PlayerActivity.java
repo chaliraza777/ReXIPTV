@@ -1861,8 +1861,8 @@ public class PlayerActivity extends Activity {
     /** Player menu (screenshot jaisa): Full search, Channel list, Program guide,
      *  Video & audio processing, PiP, Lock screen, External player. */
     // ---------- Tools (ideas from PLAYit, our own code) ----------
-    long abA=-1, abB=-1, stopAt=0; boolean bgSound=false; int eqPreset=-1, boostPct=0;
-    android.media.audiofx.Equalizer eq; android.media.audiofx.LoudnessEnhancer boost;
+    long abA=-1, abB=-1, stopAt=0; boolean bgSound=false; int eqPreset=-1;
+    android.media.audiofx.Equalizer eq;
     void showTools(){
         if(isFinishing()||isDestroyed()) return;
         android.app.Dialog d=new android.app.Dialog(this); d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
@@ -1877,7 +1877,7 @@ public class PlayerActivity extends Activity {
             {R.drawable.ic_tune,"Quality",qualityLabel().split("  ")[0],(Runnable)this::pickQuality},
             {R.drawable.ic_refresh,"A-B repeat",ab,(Runnable)this::abRepeat},
             {R.drawable.ic_audio,"Equalizer",eqPreset<0?"Off":eqName(eqPreset),(Runnable)this::pickEq},
-            {R.drawable.ic_volume,"Sound boost",boostPct==0?"Off":"+"+boostPct+"%",(Runnable)this::pickBoost},
+            {R.drawable.ic_volume,"Sound boost",boost<=0?"Off":"+"+boost+"%",(Runnable)this::pickBoost},
             {R.drawable.ic_history,"Stop timer",stop,(Runnable)this::pickStop},
             {R.drawable.ic_playlist,"Background sound",bgSound?"On":"Off",(Runnable)()->{ bgSound=!bgSound; showOverlay(bgSound?"Sound keeps playing when you leave":"Background sound off"); }},
             {R.drawable.ic_aspect,"Aspect",aspectLabel,(Runnable)this::pickAspect},
@@ -1920,12 +1920,9 @@ public class PlayerActivity extends Activity {
             try{ if(w==0){ eq.setEnabled(false); eqPreset=-1; } else { eq.usePreset((short)(w-1)); eq.setEnabled(true); eqPreset=w-1; } showOverlay("Equalizer: "+names[w]); }catch(Throwable e){ showOverlay("Equalizer could not change"); } }));
     }
     void pickBoost(){
-        if(player==null) return;
-        String[] o={"Off","+25%","+50%","+100%","+150%"}; int[] v={0,25,50,100,150};
-        int cur=0; for(int i=0;i<v.length;i++) if(v[i]==boostPct) cur=i;
-        showDialogSafe(new AlertDialog.Builder(this,R.style.Theme_ReX_Dialog).setTitle("Sound boost").setSingleChoiceItems(o,cur,(dd,w)->{ dd.dismiss();
-            try{ if(boost==null) boost=new android.media.audiofx.LoudnessEnhancer(player.getAudioSessionId());
-                boostPct=v[w]; boost.setTargetGain(boostPct*20); boost.setEnabled(boostPct>0); showOverlay("Sound boost: "+o[w]); }catch(Throwable e){ showOverlay("Sound boost is not available on this phone"); } }));
+        String[] o={"Off","+25%","+50%","+75%","+100%"}; int[] v={0,25,50,75,100};
+        int cur=0; for(int i=0;i<v.length;i++) if(v[i]==boost) cur=i;
+        showDialogSafe(new AlertDialog.Builder(this,R.style.Theme_ReX_Dialog).setTitle("Sound boost").setSingleChoiceItems(o,cur,(dd,w)->{ dd.dismiss(); setVolumeLevel(100+v[w]); }));
     }
     void pickStop(){
         String[] o={"Off","15 minutes","30 minutes","45 minutes","1 hour","2 hours"}; int[] m={0,15,30,45,60,120};
@@ -2369,7 +2366,7 @@ public class PlayerActivity extends Activity {
             videoFrame.setLayoutParams(new FrameLayout.LayoutParams(-1,-1));
         } else { applyOrientation(fullscreen); updateBadges(); }
     }
-    void releaseFx(){ try{ if(eq!=null) eq.release(); }catch(Throwable ignored){} try{ if(boost!=null) boost.release(); }catch(Throwable ignored){} eq=null; boost=null; }
+    void releaseFx(){ try{ if(eq!=null) eq.release(); }catch(Throwable ignored){} eq=null; }
     @Override protected void onPause(){
         super.onPause();
         if(player!=null&&!isDestroyed()){ try{
