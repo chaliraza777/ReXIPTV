@@ -507,9 +507,19 @@ public class MainActivity extends Activity {
             int cardW=grid?Math.max(card.getLayoutParams().height*100/146,1):dp(fixedW);
             pl.width=fr>0.01?(int)(cardW*fr):0; prog.setLayoutParams(pl);
             v.setOnClickListener(x->open(it,items));
-            v.setOnLongClickListener(x->{ toggleFav(it); toast(favSet().contains(it.key())?"Added to Favorites":"Removed from Favorites"); return true; });
+            v.setOnLongClickListener(x->{ itemMenu(it); return true; });
         }
         @Override public int getItemCount(){ return items.size(); }
+    }
+    void itemMenu(Core.Item it){
+        boolean fav=favSet().contains(it.key());
+        if("series".equals(it.kind)){
+            dialog().setTitle(cleanName(it.name)).setItems(new String[]{"Open",fav?"Remove from Favorites":"Add to Favorites"},(d,w)->{
+                if(w==0) push(()->showSeries(it)); else toggleFav(it); }).show();
+            return;
+        }
+        dialog().setTitle(cleanName(it.name)).setItems(new String[]{"Play","Details","Download",fav?"Remove from Favorites":"Add to Favorites"},(d,w)->{
+            if(w==0) play(it,null,null); else if(w==1) push(()->showMovie(it)); else if(w==2) download(it,it.name,"movie"); else toggleFav(it); }).show();
     }
     String badgeOf(Core.Item it){
         String n=it.name==null?"":it.name.toUpperCase(Locale.US);
@@ -528,8 +538,7 @@ public class MainActivity extends Activity {
     // ================= OPEN / DETAILS =================
     void open(Core.Item it,List<Core.Item> list){
         if("series".equals(it.kind)) push(()->showSeries(it));
-        else if("movie".equals(it.kind)) push(()->showMovie(it));
-        else play(it,list,null);
+        else play(it,list,null); // movies play straight away; hold for details
     }
     void showMovie(Core.Item it){
         ScrollView sv=new ScrollView(this); sv.setVerticalScrollBarEnabled(false);
@@ -825,8 +834,8 @@ public class MainActivity extends Activity {
         l.addView(g);
         l.addView(section("PICTURES"));
         g=group();
-        g.addView(setRow(R.drawable.ic_delete,"Clear picture cache","",v->{ mem.evictAll(); posterUrl.clear(); posterNone.clear();
-            io.execute(()->{ File[] fs=imgDir().listFiles(); if(fs!=null) for(File f:fs) f.delete(); getSharedPreferences("posters",0).edit().clear().apply(); });
+        g.addView(setRow(R.drawable.ic_delete,"Clear picture cache","",v->{ mem.evictAll(); failedAt.clear();
+            io.execute(()->{ File[] fs=imgDir().listFiles(); if(fs!=null) for(File f:fs) f.delete(); });
             toast("Pictures will load again"); }));
         l.addView(g);
         l.addView(section("ABOUT"));
@@ -1377,50 +1386,11 @@ public class MainActivity extends Activity {
     final Set<String> inFlight=Collections.newSetFromMap(new ConcurrentHashMap<>());
     final Map<String,List<java.lang.ref.WeakReference<ImageView>>> waiters=new HashMap<>();
     final Map<String,Long> failedAt=new ConcurrentHashMap<>();
-    final Map<String,String> posterUrl=new ConcurrentHashMap<>();
-    final Set<String> posterNone=Collections.newSetFromMap(new ConcurrentHashMap<>());
     File imgDir(){ File d=new File(getCacheDir(),"img"); d.mkdirs(); return d; }
 
-    /** Poster for a movie / series: its own picture, else the server's details, else a free search by title. */
+    /** Poster: only the picture the provider gives; none → a quiet film / TV mark. */
     void poster(Core.Item it,ImageView iv,int w){
-        int ph="live".equals(it.kind)?R.drawable.ic_tv:R.drawable.ic_movie;
-        if(it.logo!=null&&!it.logo.trim().isEmpty()){ loadImage(it.logo,iv,w,ph); return; }
-        String k=it.key(); String known=posterUrl.get(k);
-        if(known==null) known=getSharedPreferences("posters",0).getString(k,null);
-        if(known!=null){ posterUrl.put(k,known); loadImage(known,iv,w,ph); return; }
-        placeholder(iv,ph); iv.setTag(k);
-        if(posterNone.contains(k)||"live".equals(it.kind)||!inFlight.add("p:"+k)) return;
-        final Core.Playlist p=active;
-        imgIo.execute(()->{
-            String u="";
-            try{ if(p!=null&&"xtream".equals(p.type)) u=new Core.Xtream(p).posterFor(it.kind,it.id); }catch(Throwable ignored){}
-            if(u==null||u.isEmpty()) u=webPoster(it);
-            inFlight.remove("p:"+k);
-            if(u==null||u.isEmpty()){ posterNone.add(k); return; }
-            posterUrl.put(k,u); getSharedPreferences("posters",0).edit().putString(k,u).apply();
-            final String fu=u;
-            ui.post(()->{ if(k.equals(iv.getTag())) loadImage(fu,iv,w,ph); });
-        });
-    }
-    /** iTunes search by the cleaned title (+ year): free, no key. */
-    String webPoster(Core.Item it){
-        try{
-            String title=cleanName(it.name); if(title.length()<2) return "";
-            String y=yearOf(it.name);
-            String media="series".equals(it.kind)?"tvShow":"movie";
-            String q="https://itunes.apple.com/search?media="+media+"&limit=5&term="+Core.enc(title);
-            JSONArray res=new JSONObject(Core.httpGet(q)).optJSONArray("results");
-            if(res==null) return "";
-            JSONObject best=null;
-            for(int i=0;i<res.length();i++){ JSONObject o=res.getJSONObject(i);
-                String n=o.optString("series".equals(it.kind)?"collectionName":"trackName",o.optString("trackName"));
-                if(!n.toLowerCase(Locale.US).contains(title.toLowerCase(Locale.US).split(" ")[0])) continue;
-                if(!y.isEmpty()&&o.optString("releaseDate").startsWith(y)){ best=o; break; }
-                if(best==null) best=o; }
-            if(best==null) return "";
-            String a=best.optString("artworkUrl100");
-            return a.isEmpty()?"":a.replace("100x100bb","600x600bb");
-        }catch(Throwable t){ return ""; }
+        loadImage(it.logo,iv,w,"live".equals(it.kind)?R.drawable.ic_tv:R.drawable.ic_movie);
     }
     void placeholder(ImageView iv,int res){
         iv.setScaleType(ImageView.ScaleType.CENTER); iv.setImageResource(res); iv.setColorFilter(0xFF4A4E57);
