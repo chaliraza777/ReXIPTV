@@ -21,3 +21,6 @@ The app font is Plus Jakarta Sans (SIL Open Font License 1.1), fetched from gith
 
 ## yt-dlp, youtubedl-android, Python, FFmpeg
 Link downloads use youtubedl-android (GPL-3.0) which bundles yt-dlp (Unlicense), Python (PSF) and FFmpeg (LGPL/GPL).
+
+## StevenBlack/hosts
+The browser ad blocker downloads the unified hosts list from github.com/StevenBlack/hosts (MIT License, Copyright (c) Steven Black).

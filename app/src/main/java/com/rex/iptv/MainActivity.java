@@ -153,11 +153,15 @@ public class MainActivity extends Activity {
     }
     @Override protected void onResume(){
         super.onResume();
+        if(browser!=null) browser.resume();
         if(active!=null&&!loading&&needsRefresh()) loadActive(false);
         if(!loading&&!data.isEmpty()&&"home".equals(tab)) io.execute(()->{ List<Core.Item> r=recentItems(30);
             if(!keysOf(r).equals(keysOf(homeRecent))){ homeRecent=r; changed(); } }); // Recently watched: redraw only when it changed (keeps the scroll place)
     }
+    Browser browser;
+    @Override protected void onPause(){ super.onPause(); if(browser!=null) browser.pause(); }
     @Override public void onBackPressed(){
+        if("browser".equals(tab)&&browser!=null&&browser.back()) return;
         if(stack.size()>1){ stack.remove(stack.size()-1); restore(stack.get(stack.size()-1)); return; }
         if(!"home".equals(tab)){ go("home"); return; }
         super.onBackPressed();
@@ -171,6 +175,7 @@ public class MainActivity extends Activity {
             case "movie": push(()->showCats("movie")); break;
             case "series": push(()->showCats("series")); break;
             case "downloads": push(this::showDownloads); break;
+            case "browser": push(()->{ if(browser==null) browser=new Browser(this); setScreen(browser.view()); }); break;
             default: push(this::showHome);
         }
     }
@@ -188,14 +193,14 @@ public class MainActivity extends Activity {
     }
     void drawNav(){
         navBar.removeAllViews();
-        String[][] items={{"home","Home"},{"live","Live TV"},{"movie","Movies"},{"series","Series"},{"downloads","Downloads"}};
-        int[] icons={R.drawable.ic_home,R.drawable.ic_tv,R.drawable.ic_movie,R.drawable.ic_playlist,R.drawable.ic_download};
+        String[][] items={{"home","Home"},{"live","Live TV"},{"movie","Movies"},{"series","Series"},{"browser","Browser"},{"downloads","Downloads"}};
+        int[] icons={R.drawable.ic_home,R.drawable.ic_tv,R.drawable.ic_movie,R.drawable.ic_playlist,R.drawable.ic_l_globe,R.drawable.ic_download};
         for(int i=0;i<items.length;i++){
             final String k=items[i][0]; boolean on=k.equals(tab);
             LinearLayout b=new LinearLayout(this); b.setOrientation(LinearLayout.VERTICAL); b.setGravity(Gravity.CENTER);
             ImageView iv=new ImageView(this); iv.setImageResource(icons[i]); iv.setColorFilter(on?GOLD:MUT);
             b.addView(iv,new LinearLayout.LayoutParams(dp(22),dp(22)));
-            TextView l=text(items[i][1],11,on?GOLD:MUT,on); l.setPadding(0,dp(5),0,0); l.setGravity(Gravity.CENTER); l.setSingleLine(); b.addView(l,new LinearLayout.LayoutParams(-2,-2));
+            TextView l=text(items[i][1],10,on?GOLD:MUT,on); l.setPadding(0,dp(5),0,0); l.setGravity(Gravity.CENTER); l.setSingleLine(); b.addView(l,new LinearLayout.LayoutParams(-2,-2));
             b.setOnClickListener(v->go(k)); b.setBackground(ripple());
             navBar.addView(b,new LinearLayout.LayoutParams(0,-1,1));
         }
