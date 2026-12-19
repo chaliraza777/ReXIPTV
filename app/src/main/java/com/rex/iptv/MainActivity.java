@@ -212,7 +212,7 @@ public class MainActivity extends Activity {
         ScrollView sv=new ScrollView(this); sv.setFillViewport(true); sv.setVerticalScrollBarEnabled(false);
         LinearLayout col=vbox(); sv.addView(col);
         FrameLayout heroBox=new FrameLayout(this);
-        col.addView(heroBox,new LinearLayout.LayoutParams(-1,dp(500)));
+        col.addView(heroBox,new LinearLayout.LayoutParams(-1,dp(570)));
         if(active==null){
             heroBox.addView(welcome(),new FrameLayout.LayoutParams(-1,-1));
         } else {
@@ -278,10 +278,18 @@ public class MainActivity extends Activity {
             @Override public void onBindViewHolder(RecyclerView.ViewHolder h,int pos){
                 FrameLayout f=(FrameLayout)h.itemView; f.removeAllViews();
                 Core.Item it=slides.get(pos);
+                // the poster is tall: show it whole on a soft, blurred copy of itself (no cut-off faces)
+                ImageView bg=new ImageView(MainActivity.this); bg.setScaleType(ImageView.ScaleType.CENTER_CROP); bg.setBackgroundColor(SURF); bg.setAlpha(0.55f);
+                if(Build.VERSION.SDK_INT>=31) bg.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(dp(24),dp(24),android.graphics.Shader.TileMode.CLAMP));
+                f.addView(bg,new FrameLayout.LayoutParams(-1,-1));
+                poster(it,bg,360);
+                FrameLayout card=new FrameLayout(MainActivity.this); card.setBackground(round(SURF2,dp(16),0,0)); card.setClipToOutline(true);
+                card.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND); card.setElevation(dp(10));
                 ImageView img=new ImageView(MainActivity.this); img.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                img.setBackgroundColor(SURF);
-                f.addView(img,new FrameLayout.LayoutParams(-1,-1));
-                poster(it,img,720);
+                card.addView(img,new FrameLayout.LayoutParams(-1,-1));
+                FrameLayout.LayoutParams cl=new FrameLayout.LayoutParams(dp(172),dp(252),Gravity.TOP|Gravity.CENTER_HORIZONTAL); cl.topMargin=dp(66);
+                f.addView(card,cl);
+                poster(it,img,360);
                 View shade=new View(MainActivity.this);
                 shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0x00000000,0x33000000,(BG&0x00FFFFFF)|0xEE000000,BG}));
                 f.addView(shade,new FrameLayout.LayoutParams(-1,-1));
