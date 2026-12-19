@@ -91,3 +91,13 @@ jobs:
             for f in app/build/outputs/apk/release/*.apk; do case "$f" in *arm64*) cp "$f" "ReXIPTV-$TAG-arm64.apk";; *armeabi*) cp "$f" "ReXIPTV-$TAG-arm32.apk";; esac; done
             gh release create "$TAG" ReXIPTV-$TAG-*.apk --title "ReX IPTV $TAG" --notes-file notes.md
           fi
+
+      - name: Copy to the public updates repo (for in-app updates)
+        if: steps.mode.outputs.kind != 'build'
+        env:
+          GH_TOKEN: ${{ secrets.UPDATES_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then echo "UPDATES_TOKEN not set: skipping (in-app update check needs it)"; exit 0; fi
+          VER=$(grep -o 'versionName = "[^"]*"' app/build.gradle.kts | cut -d'"' -f2)
+          if [ "${{ steps.mode.outputs.kind }}" = "beta" ]; then TAG="v$VER-test.${{ github.run_number }}"; PRE="--prerelease"; else TAG="v$VER"; PRE=""; fi
+          gh release create "$TAG" ReXIPTV-$TAG-*.apk -R chaliraza777/ReXIPTV-Updates $PRE --title "ReX IPTV ${TAG#v}" --notes-file notes.md

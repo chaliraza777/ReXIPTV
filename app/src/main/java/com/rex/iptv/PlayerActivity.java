@@ -732,6 +732,14 @@ public class PlayerActivity extends Activity {
     /** Portrait: header + 16:9 video + EPG neeche. Landscape: video full, controls overlay. */
     void applyOrientation(boolean land){
         if(root==null||headerBar==null||belowCol==null||videoFrame==null) return;
+        // In the small window (PiP) only the video shows: its size change must not bring the controls back
+        if(Build.VERSION.SDK_INT>=24&&isInPictureInPictureMode()){
+            headerBar.setVisibility(View.GONE); belowCol.setVisibility(View.GONE);
+            if(centerPlay!=null) centerPlay.setVisibility(View.GONE);
+            videoFrame.setLayoutParams(new FrameLayout.LayoutParams(-1,-1));
+            if(hideControls!=null) ui.removeCallbacks(hideControls);
+            return;
+        }
         fullscreen=land;
         updateFsTime();
         // Rotate par additional settings wala default scaling lagega,
@@ -1643,6 +1651,7 @@ public class PlayerActivity extends Activity {
     void togglePlay(){
         if(player==null) return;
         if(player.isPlaying()) player.pause(); else player.play();
+        updatePipActions();
         if(fullscreen) scheduleHideControls();
     }
     /** Full-screen only: clock + remaining time, transparent, no box.
@@ -2205,14 +2214,44 @@ public class PlayerActivity extends Activity {
     }
     void enterPip(){
         if(Build.VERSION.SDK_INT>=26){
-            try{ enterPictureInPictureMode(new PictureInPictureParams.Builder()
-                .setAspectRatio(new Rational(16,9)).build()); }
+            try{ enterPictureInPictureMode(pipParams()); }
             catch(Throwable e){ Toast.makeText(this,"PiP not supported",Toast.LENGTH_SHORT).show(); }
         }
+    }
+    /** Small window: just Play/Pause from us; Android adds full screen and close. */
+    @android.annotation.TargetApi(26) PictureInPictureParams pipParams(){
+        PictureInPictureParams.Builder b=new PictureInPictureParams.Builder().setAspectRatio(new Rational(16,9));
+        try{
+            boolean playing=player!=null&&(player.isPlaying()||player.getPlayWhenReady());
+            android.app.PendingIntent pi=android.app.PendingIntent.getBroadcast(this,77,new android.content.Intent(PIP_ACTION).setPackage(getPackageName()),
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT|android.app.PendingIntent.FLAG_IMMUTABLE);
+            android.app.RemoteAction a=new android.app.RemoteAction(android.graphics.drawable.Icon.createWithResource(this,playing?R.drawable.ic_pause:R.drawable.ic_play),
+                playing?"Pause":"Play",playing?"Pause":"Play",pi);
+            java.util.ArrayList<android.app.RemoteAction> l=new java.util.ArrayList<>(); l.add(a); b.setActions(l);
+        }catch(Throwable ignored){}
+        return b.build();
+    }
+    static final String PIP_ACTION="com.rex.iptv.PIP_TOGGLE";
+    boolean pipRxOn=false;
+    final android.content.BroadcastReceiver pipRx=new android.content.BroadcastReceiver(){
+        @Override public void onReceive(android.content.Context c,android.content.Intent i){
+            if(player==null) return;
+            if(player.isPlaying()) player.pause(); else player.play();
+            updatePipActions();
+        }
+    };
+    void updatePipActions(){
+        if(Build.VERSION.SDK_INT<26||!isInPictureInPictureMode()) return;
+        ui.postDelayed(()->{ try{ setPictureInPictureParams(pipParams()); }catch(Throwable ignored){} },150);
     }
     @Override public void onPictureInPictureModeChanged(boolean inPip,Configuration c){
         super.onPictureInPictureModeChanged(inPip,c);
         if(inPip&&centerPlay!=null) centerPlay.setVisibility(View.GONE);
+        try{
+            if(inPip&&!pipRxOn){ if(Build.VERSION.SDK_INT>=33) registerReceiver(pipRx,new android.content.IntentFilter(PIP_ACTION),android.content.Context.RECEIVER_NOT_EXPORTED);
+                else registerReceiver(pipRx,new android.content.IntentFilter(PIP_ACTION)); pipRxOn=true; updatePipActions(); }
+            else if(!inPip&&pipRxOn){ unregisterReceiver(pipRx); pipRxOn=false; }
+        }catch(Throwable ignored){}
         if(!initialized||headerBar==null||belowCol==null||videoFrame==null) return;
         headerBar.setVisibility(inPip?View.GONE:View.VISIBLE);
         belowCol.setVisibility(inPip?View.GONE:View.VISIBLE);
@@ -2253,6 +2292,7 @@ public class PlayerActivity extends Activity {
     @Override protected void onDestroy(){
         try{ if(focusReq!=null) audio.abandonAudioFocusRequest(focusReq); }catch(Throwable ignored){}
         try{ if(screenOffOn) unregisterReceiver(screenOff); }catch(Throwable ignored){}
+        try{ if(pipRxOn){ unregisterReceiver(pipRx); pipRxOn=false; } }catch(Throwable ignored){}
         callEnd();
         if(hideOverlay!=null) ui.removeCallbacks(hideOverlay);
         if(hideControls!=null) ui.removeCallbacks(hideControls);

@@ -49,6 +49,7 @@
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>
             </intent-filter>
         </activity>
+        <receiver android:name=".Updater$UpdateReceiver" android:exported="false"/>
         <service android:name=".Downloads$DownloadService" android:exported="false"
             android:foregroundServiceType="dataSync"/>
         <activity android:name=".MultiViewActivity" android:exported="false"
