@@ -51,6 +51,7 @@ public class ShareActivity extends Activity {
         View handle=new View(this); handle.setBackground(round(0xFF3A3D45,3,0,0));
         LinearLayout.LayoutParams hl=new LinearLayout.LayoutParams(dp(40),dp(5)); hl.gravity=Gravity.CENTER_HORIZONTAL; hl.bottomMargin=dp(14); card.addView(handle,hl);
         root.addView(card,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
+        root.setOnApplyWindowInsetsListener((v,ins)->{ int nb=ins.getSystemWindowInsetBottom(); card.setPadding(dp(16),dp(10),dp(16),dp(24)+nb); return ins; });
         setContentView(root);
         root.setAlpha(0f); root.animate().alpha(1f).setDuration(150).start();
         card.setTranslationY(dp(400)); card.animate().translationY(0).setDuration(240).setInterpolator(new android.view.animation.DecelerateInterpolator()).start();

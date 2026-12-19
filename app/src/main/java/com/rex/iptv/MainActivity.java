@@ -251,7 +251,7 @@ public class MainActivity extends Activity {
             if(!loading&&expiryLine()!=null){ TextView ex=text(expiryLine(),12,MUT,false); ex.setPadding(dp(16),dp(4),dp(16),dp(20)); col.addView(ex); }
         }
         setScreen(sv);
-        onDataChanged=()->{ if("home".equals(tab)&&stack.size()==1) showHome(); };
+        onDataChanged=()->{ if("home".equals(tab)&&stack.size()==1) refreshHomeKeepPlace(); };
     }
     String expiryLine(){
         if(active==null) return null;
@@ -284,9 +284,19 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(50)); lp.topMargin=dp(24); w.addView(add,lp);
         return w;
     }
+    ViewPager2 heroPager;
+    /** New movies arrived in the background: redraw Home but stay where you were (scroll and poster slide). */
+    void refreshHomeKeepPlace(){
+        int y=0, page=0;
+        try{ if(content.getChildCount()>0&&content.getChildAt(0) instanceof ScrollView) y=content.getChildAt(0).getScrollY(); if(heroPager!=null) page=heroPager.getCurrentItem(); }catch(Throwable ignored){}
+        showHome();
+        final int fy=y, fp=page;
+        try{ if(heroPager!=null&&fp>0&&heroPager.getAdapter()!=null&&fp<heroPager.getAdapter().getItemCount()) heroPager.setCurrentItem(fp,false); }catch(Throwable ignored){}
+        if(content.getChildCount()>0){ View v=content.getChildAt(0); v.animate().cancel(); v.setAlpha(1f); v.setTranslationX(0); v.post(()->v.scrollTo(0,fy)); }
+    }
     View hero(List<Core.Item> slides){
         FrameLayout box=new FrameLayout(this);
-        ViewPager2 vp=new ViewPager2(this);
+        ViewPager2 vp=new ViewPager2(this); heroPager=vp;
         vp.setAdapter(new RecyclerView.Adapter<RecyclerView.ViewHolder>(){
             @Override public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup p,int t){
                 FrameLayout f=new FrameLayout(MainActivity.this); f.setLayoutParams(new ViewGroup.LayoutParams(-1,-1));
