@@ -197,93 +197,147 @@ final class Browser {
         tabCount.setText(String.valueOf(tabs.size()));
         url.setText(t.home?"":t.url); updateFab(); updateStrip();
     }
-    /** Chrome-like bar along the bottom with the tabs of this group: tap to switch, × to close, + adds a tab to the group. */
+    /** Chrome / Brave group bar along the bottom: ^ opens the group, a round icon per tab (ring = this tab, × closes it), + adds to the group. */
     void updateStrip(){
         if(strip==null) return;
         if(cur==null||cur.group.isEmpty()||tabsOpen){ strip.setVisibility(View.GONE); return; }
         strip.setVisibility(View.VISIBLE); stripRow.removeAllViews();
-        TextView gn=a.text(cur.group,12,MainActivity.GOLD,true); gn.setPadding(a.dp(6),0,a.dp(8),0); stripRow.addView(gn);
+        int gc=groupColor(cur.group);
+        ImageView up=new ImageView(a); up.setImageResource(R.drawable.ic_chevron_down); up.setRotation(180); up.setColorFilter(MainActivity.TXT); up.setPadding(a.dp(10),a.dp(10),a.dp(10),a.dp(10));
+        up.setOnClickListener(v->{ openGroup=cur.group; showTabs(); }); stripRow.addView(up,new LinearLayout.LayoutParams(a.dp(40),a.dp(40)));
         for(Tab t:tabs){ if(!cur.group.equals(t.group)) continue;
-            LinearLayout p=a.hbox(); p.setGravity(Gravity.CENTER_VERTICAL); p.setPadding(a.dp(10),0,a.dp(2),0);
-            p.setBackground(a.round(t==cur?MainActivity.SURF2:MainActivity.BG,a.dp(16),t==cur?MainActivity.GOLD:MainActivity.LINE,1));
-            TextView tt=a.text(t.home?"Home":(t.title==null||t.title.isEmpty()?t.url:t.title),12,MainActivity.TXT,t==cur); tt.setSingleLine(); tt.setEllipsize(TextUtils.TruncateAt.END); tt.setMaxWidth(a.dp(130));
-            p.addView(tt);
-            ImageView x=new ImageView(a); x.setImageResource(R.drawable.ic_close); x.setColorFilter(MainActivity.MUT); x.setPadding(a.dp(7),a.dp(7),a.dp(7),a.dp(7));
-            x.setOnClickListener(v->{ close(t); updateStrip(); }); p.addView(x,new LinearLayout.LayoutParams(a.dp(28),a.dp(28)));
-            p.setOnClickListener(v->select(t));
-            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,a.dp(32)); lp.rightMargin=a.dp(6); stripRow.addView(p,lp);
+            FrameLayout f=new FrameLayout(a);
+            FrameLayout ring=new FrameLayout(a); ring.setBackground(a.round(MainActivity.SURF2,a.dp(20),t==cur?gc:0,t==cur?2:0));
+            ImageView ic=new ImageView(a); ic.setPadding(a.dp(9),a.dp(9),a.dp(9),a.dp(9)); ring.addView(ic,new FrameLayout.LayoutParams(-1,-1));
+            favicon(t,ic);
+            f.addView(ring,new FrameLayout.LayoutParams(a.dp(40),a.dp(40),Gravity.CENTER));
+            if(t==cur){ ImageView x=new ImageView(a); x.setImageResource(R.drawable.ic_close); x.setColorFilter(MainActivity.BG); x.setPadding(a.dp(3),a.dp(3),a.dp(3),a.dp(3));
+                x.setBackground(a.round(MainActivity.TXT,a.dp(9),0,0)); x.setOnClickListener(v->{ close(t); updateStrip(); });
+                f.addView(x,new FrameLayout.LayoutParams(a.dp(18),a.dp(18),Gravity.TOP|Gravity.END)); }
+            f.setOnClickListener(v->select(t));
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(a.dp(48),a.dp(46)); lp.rightMargin=a.dp(4); stripRow.addView(f,lp);
         }
-        ImageView add=new ImageView(a); add.setImageResource(R.drawable.ic_add); add.setColorFilter(MainActivity.TXT); add.setPadding(a.dp(8),a.dp(8),a.dp(8),a.dp(8));
+        ImageView add=new ImageView(a); add.setImageResource(R.drawable.ic_add); add.setColorFilter(MainActivity.TXT); add.setPadding(a.dp(9),a.dp(9),a.dp(9),a.dp(9));
+        add.setBackground(a.round(Color.TRANSPARENT,a.dp(20),MainActivity.TXT,1));
         add.setOnClickListener(v->{ String g=cur.group; Tab n=newTab(null); n.group=g; updateStrip(); saveTabs(); });
-        stripRow.addView(add,new LinearLayout.LayoutParams(a.dp(32),a.dp(32)));
+        LinearLayout.LayoutParams al=new LinearLayout.LayoutParams(a.dp(40),a.dp(40)); al.leftMargin=a.dp(6); stripRow.addView(add,al);
     }
-    void close(Tab t){
-        int i=tabs.indexOf(t); tabs.remove(t); a.ui.post(this::saveTabs);
-        try{ t.web.stopLoading(); t.web.destroy(); }catch(Throwable ignored){}
-        if(tabs.isEmpty()){ cur=null; newTab(null); return; }
-        if(cur==t) select(tabs.get(Math.max(0,i-1))); else tabCount.setText(String.valueOf(tabs.size()));
+    void favicon(Tab t,ImageView iv){
+        String h=Uri.parse(t.url==null?"":t.url).getHost();
+        if(t.home||h==null){ iv.setImageResource(R.drawable.ic_home); iv.setColorFilter(MainActivity.MUT); return; }
+        a.loadImage("https://www.google.com/s2/favicons?sz=64&domain="+h,iv,40,R.drawable.ic_l_globe);
     }
-    void shot(Tab t){
-        try{ if(t.home||t.web.getWidth()==0) return; Bitmap b=Bitmap.createBitmap(t.web.getWidth()/3,t.web.getHeight()/3,Bitmap.Config.RGB_565);
-            android.graphics.Canvas c=new android.graphics.Canvas(b); c.scale(1/3f,1/3f); t.web.draw(c); t.shot=b; }catch(Throwable ignored){}
+    static final int[] GROUP_COLORS={0xFF4C8DFF,0xFFE8710A,0xFF1E8E3E,0xFFD93025,0xFF9334E6,0xFF12B5CB,0xFFE52592,0xFFF9AB00};
+    int groupColor(String g){
+        try{ JSONObject o=new JSONObject(store.pref("br_gcolors","{}")); if(o.has(g)) return o.getInt(g);
+            int c=GROUP_COLORS[o.length()%GROUP_COLORS.length]; o.put(g,c); store.setPref("br_gcolors",o.toString()); return c; }catch(Throwable e){ return GROUP_COLORS[0]; }
     }
-    void showPage(){
-        if(cur==null) return;
-        clearPage();
-        if(cur.web.getParent() instanceof ViewGroup) ((ViewGroup)cur.web.getParent()).removeView(cur.web);
-        pageBox.addView(cur.web,0,new FrameLayout.LayoutParams(-1,-1));
-    }
-    void clearPage(){ for(int i=pageBox.getChildCount()-1;i>=0;i--){ View v=pageBox.getChildAt(i); if(v!=dlFab) pageBox.removeViewAt(i); } }
-
-    /** Chrome-style tab grid inside the browser (no full-screen window): a picture of each page, its title, × to close;
-     *  groups along the bottom (All, your groups, + Group); hold a tab to move it to a group. */
+    /** Chrome tab switcher: + new tab, search your tabs, groups as coloured cards ("6 tabs", four small pictures, +N),
+     *  loose tabs as their own cards. Tap a group to open it; hold a tab to move it into a group. */
+    String openGroup=null, tabSearch="";
     void showTabs(){
         if(cur!=null) shot(cur);
         tabsOpen=true; dlFab.setVisibility(View.GONE); if(strip!=null) strip.setVisibility(View.GONE);
         clearPage();
         LinearLayout col=a.vbox(); col.setBackgroundColor(MainActivity.BG);
-        LinearLayout head=a.hbox(); head.setGravity(Gravity.CENTER_VERTICAL); head.setPadding(a.dp(8),0,a.dp(4),0);
-        List<Tab> shown=new ArrayList<>(); for(Tab t:tabs) if(groupFilter==null||groupFilter.equals(t.group)) shown.add(t);
-        TextView ht=a.text(shown.size()+(shown.size()==1?" tab":" tabs")+(groupFilter==null?"":" · "+groupFilter),17,MainActivity.TXT,true); ht.setPadding(a.dp(8),0,0,0);
-        head.addView(ht,new LinearLayout.LayoutParams(0,-2,1));
-        head.addView(a.iconBtn(R.drawable.ic_delete,"Close all shown",v->{ for(Tab t:shown) closeQuiet(t); if(tabs.isEmpty()) newTab(null); showTabs(); }));
-        head.addView(a.iconBtn(R.drawable.ic_add,"New tab",v->{ closeTabs(); Tab n=newTab(null); if(groupFilter!=null) n.group=groupFilter; }));
-        head.addView(a.iconBtn(R.drawable.ic_close,"Done",v->closeTabs()));
-        col.addView(head,new LinearLayout.LayoutParams(-1,a.dp(52)));
-        ScrollView sv=new ScrollView(a); GridLayout g=new GridLayout(a); g.setColumnCount(2); g.setPadding(a.dp(8),0,a.dp(8),a.dp(12)); sv.addView(g);
-        int cw=(a.getResources().getDisplayMetrics().widthPixels-a.dp(16))/2;
-        for(Tab t:shown){
-            LinearLayout card=a.vbox(); card.setPadding(a.dp(2),a.dp(2),a.dp(2),a.dp(2));
-            card.setBackground(a.round(MainActivity.SURF,a.dp(14),t==cur?MainActivity.GOLD:MainActivity.LINE,t==cur?2:1));
-            LinearLayout tl=a.hbox(); tl.setGravity(Gravity.CENTER_VERTICAL); tl.setPadding(a.dp(10),0,0,0);
-            TextView tt=a.text(t.home?"Home":t.title,13,MainActivity.TXT,true); tt.setSingleLine(); tt.setEllipsize(TextUtils.TruncateAt.END);
-            tl.addView(tt,new LinearLayout.LayoutParams(0,-2,1));
-            ImageView x=a.iconBtn(R.drawable.ic_close,"Close tab",v->{ closeQuiet(t); if(tabs.isEmpty()) newTab(null); showTabs(); }); x.setPadding(a.dp(11),a.dp(11),a.dp(11),a.dp(11));
-            tl.addView(x,new LinearLayout.LayoutParams(a.dp(38),a.dp(38)));
-            card.addView(tl);
-            FrameLayout pic=new FrameLayout(a); pic.setBackground(a.round(MainActivity.SURF2,a.dp(12),0,0)); pic.setClipToOutline(true); pic.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
-            ImageView sh=new ImageView(a); sh.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            if(t.shot!=null&&!t.home) sh.setImageBitmap(t.shot); else { sh.setImageResource(R.drawable.ic_home); sh.setScaleType(ImageView.ScaleType.CENTER); sh.setColorFilter(MainActivity.MUT); }
-            pic.addView(sh,new FrameLayout.LayoutParams(-1,-1));
-            if(!t.group.isEmpty()){ TextView gb=a.text(t.group,10,0xFF111111,true); gb.setPadding(a.dp(6),a.dp(2),a.dp(6),a.dp(2)); gb.setBackground(a.round(MainActivity.GOLD,a.dp(6),0,0));
-                FrameLayout.LayoutParams gl=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.START); gl.setMargins(a.dp(6),0,0,a.dp(6)); pic.addView(gb,gl); }
-            card.addView(pic,new LinearLayout.LayoutParams(-1,(int)(cw*1.2f)));
-            card.setOnClickListener(v->{ closeTabs(); select(t); });
-            card.setOnLongClickListener(v->{ moveToGroup(t); return true; });
-            GridLayout.LayoutParams lp=new GridLayout.LayoutParams(); lp.width=cw-a.dp(12); lp.setMargins(a.dp(6),a.dp(6),a.dp(6),a.dp(6));
-            g.addView(card,lp);
+        LinearLayout head=a.hbox(); head.setGravity(Gravity.CENTER_VERTICAL); head.setPadding(a.dp(10),a.dp(6),a.dp(4),a.dp(6));
+        if(openGroup!=null){
+            head.addView(a.iconBtn(R.drawable.ic_back,"Back",v->{ openGroup=null; showTabs(); }));
+            int n=0; for(Tab t:tabs) if(openGroup.equals(t.group)) n++;
+            View dot=new View(a); dot.setBackground(a.round(groupColor(openGroup),a.dp(7),0,0)); LinearLayout.LayoutParams dl=new LinearLayout.LayoutParams(a.dp(14),a.dp(14)); dl.leftMargin=a.dp(4); head.addView(dot,dl);
+            TextView ht=a.text(openGroup+" · "+n+(n==1?" tab":" tabs"),17,MainActivity.TXT,true); ht.setPadding(a.dp(10),0,0,0); head.addView(ht,new LinearLayout.LayoutParams(0,-2,1));
+            final String g=openGroup;
+            head.addView(a.iconBtn(R.drawable.ic_more,"Group",v->groupMenu(g)));
+            head.addView(a.iconBtn(R.drawable.ic_add,"New tab in this group",v->{ Tab nt=newTab(null); nt.group=g; openGroup=null; updateStrip(); saveTabs(); }));
+        } else {
+            TextView plus=a.text("+",26,0xFF0B57D0,true); plus.setGravity(Gravity.CENTER); plus.setBackground(a.round(0xFFA8C7FA,a.dp(14),0,0));
+            plus.setOnClickListener(v->{ newTab(null); });
+            head.addView(plus,new LinearLayout.LayoutParams(a.dp(48),a.dp(48)));
+            TextView ht=a.text(tabs.size()+(tabs.size()==1?" tab":" tabs"),17,MainActivity.TXT,true); ht.setGravity(Gravity.CENTER); head.addView(ht,new LinearLayout.LayoutParams(0,-2,1));
+            head.addView(a.iconBtn(R.drawable.ic_more,"More",v->a.dialog().setItems(new String[]{"New group","Close all tabs"},(d,w)->{
+                if(w==0) newGroup(null); else { for(Tab t:new ArrayList<>(tabs)) closeQuiet(t); newTab(null); } }).show()));
         }
+        head.addView(a.iconBtn(R.drawable.ic_close,"Done",v->closeTabs()));
+        col.addView(head);
+        EditText search=a.searchBox("Search your tabs"); search.setText(tabSearch);
+        LinearLayout.LayoutParams sl=new LinearLayout.LayoutParams(-1,a.dp(46)); sl.setMargins(a.dp(14),0,a.dp(14),a.dp(8));
+        if(openGroup==null) col.addView(search,sl);
+        ScrollView sv=new ScrollView(a); GridLayout g=new GridLayout(a); g.setColumnCount(2); g.setPadding(a.dp(8),0,a.dp(8),a.dp(16)); sv.addView(g);
         col.addView(sv,new LinearLayout.LayoutParams(-1,0,1));
-        // groups along the bottom
-        HorizontalScrollView gs=new HorizontalScrollView(a); gs.setHorizontalScrollBarEnabled(false); gs.setBackgroundColor(MainActivity.SURF);
-        LinearLayout chips=a.hbox(); chips.setPadding(a.dp(10),a.dp(8),a.dp(10),a.dp(8)); gs.addView(chips);
-        List<String> groups=groups();
-        addChip(chips,"All · "+tabs.size(),groupFilter==null,v->{ groupFilter=null; showTabs(); });
-        for(String gname:groups){ int n=0; for(Tab t:tabs) if(gname.equals(t.group)) n++;
-            final String gn=gname; addChip(chips,gname+" · "+n,gname.equals(groupFilter),v->{ groupFilter=gn; showTabs(); }); }
-        addChip(chips,"+ Group",false,v->newGroup(null));
-        col.addView(gs,new LinearLayout.LayoutParams(-1,-2));
+        Runnable fill=()->{
+            g.removeAllViews();
+            int cw=(a.getResources().getDisplayMetrics().widthPixels-a.dp(16))/2;
+            String q=tabSearch.trim().toLowerCase(Locale.US);
+            List<String> doneGroups=new ArrayList<>();
+            for(Tab t:new ArrayList<>(tabs)){
+                if(openGroup!=null){ if(openGroup.equals(t.group)) g.addView(tabCard(t,cw)); continue; }
+                if(!q.isEmpty()){ String hay=((t.title==null?"":t.title)+" "+(t.url==null?"":t.url)).toLowerCase(Locale.US); if(hay.contains(q)) g.addView(tabCard(t,cw)); continue; }
+                if(t.group.isEmpty()) g.addView(tabCard(t,cw));
+                else if(!doneGroups.contains(t.group)){ doneGroups.add(t.group); g.addView(groupCard(t.group,cw)); }
+            }
+        };
+        search.addTextChangedListener(new android.text.TextWatcher(){ public void beforeTextChanged(CharSequence x,int b1,int c,int d){} public void onTextChanged(CharSequence x,int b1,int c,int d){}
+            public void afterTextChanged(android.text.Editable e){ tabSearch=e.toString(); fill.run(); } });
+        fill.run();
         pageBox.addView(col,0,new FrameLayout.LayoutParams(-1,-1));
+    }
+    View tabCard(Tab t,int cw){
+        LinearLayout card=a.vbox(); card.setPadding(a.dp(3),a.dp(3),a.dp(3),a.dp(3));
+        card.setBackground(a.round(MainActivity.SURF,a.dp(18),t==cur?MainActivity.GOLD:0,t==cur?2:0));
+        LinearLayout tl=a.hbox(); tl.setGravity(Gravity.CENTER_VERTICAL); tl.setPadding(a.dp(8),0,0,0);
+        ImageView fi=new ImageView(a); favicon(t,fi); tl.addView(fi,new LinearLayout.LayoutParams(a.dp(18),a.dp(18)));
+        TextView tt=a.text(t.home?"Home":(t.title==null||t.title.isEmpty()?t.url:t.title),12,MainActivity.TXT,true); tt.setSingleLine(); tt.setEllipsize(TextUtils.TruncateAt.END); tt.setPadding(a.dp(6),0,0,0);
+        tl.addView(tt,new LinearLayout.LayoutParams(0,-2,1));
+        ImageView x=a.iconBtn(R.drawable.ic_close,"Close tab",v->{ closeQuiet(t); if(tabs.isEmpty()) newTab(null); else showTabs(); }); x.setPadding(a.dp(11),a.dp(11),a.dp(11),a.dp(11));
+        tl.addView(x,new LinearLayout.LayoutParams(a.dp(38),a.dp(38)));
+        card.addView(tl);
+        FrameLayout pic=new FrameLayout(a); pic.setBackground(a.round(MainActivity.SURF2,a.dp(14),0,0)); pic.setClipToOutline(true); pic.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
+        ImageView sh=new ImageView(a); sh.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        if(t.shot!=null&&!t.home) sh.setImageBitmap(t.shot); else { sh.setImageResource(R.drawable.ic_home); sh.setScaleType(ImageView.ScaleType.CENTER); sh.setColorFilter(MainActivity.MUT); }
+        pic.addView(sh,new FrameLayout.LayoutParams(-1,-1));
+        card.addView(pic,new LinearLayout.LayoutParams(-1,(int)(cw*1.15f)));
+        card.setOnClickListener(v->{ openGroup=null; closeTabs(); select(t); });
+        card.setOnLongClickListener(v->{ moveToGroup(t); return true; });
+        GridLayout.LayoutParams lp=new GridLayout.LayoutParams(); lp.width=cw-a.dp(12); lp.setMargins(a.dp(6),a.dp(6),a.dp(6),a.dp(6)); card.setLayoutParams(lp);
+        return card;
+    }
+    View groupCard(String gname,int cw){
+        List<Tab> in=new ArrayList<>(); for(Tab t:tabs) if(gname.equals(t.group)) in.add(t);
+        int c=groupColor(gname);
+        LinearLayout card=a.vbox(); card.setPadding(a.dp(6),a.dp(2),a.dp(6),a.dp(6)); card.setBackground(a.round((c&0x00FFFFFF)|0x55000000,a.dp(22),c,1));
+        LinearLayout tl=a.hbox(); tl.setGravity(Gravity.CENTER_VERTICAL); tl.setPadding(a.dp(4),0,0,0);
+        View dot=new View(a); dot.setBackground(a.round(c,a.dp(9),Color.WHITE,1)); tl.addView(dot,new LinearLayout.LayoutParams(a.dp(18),a.dp(18)));
+        TextView tt=a.text(in.size()+(in.size()==1?" tab":" tabs")+"  ·  "+gname,13,MainActivity.TXT,true); tt.setSingleLine(); tt.setEllipsize(TextUtils.TruncateAt.END); tt.setPadding(a.dp(8),0,0,0);
+        tl.addView(tt,new LinearLayout.LayoutParams(0,-2,1));
+        ImageView mo=a.iconBtn(R.drawable.ic_more,"Group",v->groupMenu(gname)); mo.setPadding(a.dp(10),a.dp(10),a.dp(10),a.dp(10));
+        tl.addView(mo,new LinearLayout.LayoutParams(a.dp(38),a.dp(40)));
+        card.addView(tl);
+        GridLayout mini=new GridLayout(a); mini.setColumnCount(2);
+        int mw=(cw-a.dp(12)-a.dp(12)-a.dp(6))/2, mh=(int)(mw*1.15f);
+        for(int i=0;i<4;i++){
+            FrameLayout cell=new FrameLayout(a); cell.setBackground(a.round((c&0x00FFFFFF)|0x33000000,a.dp(10),0,0)); cell.setClipToOutline(true); cell.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
+            if(i<in.size()&&!(i==3&&in.size()>4)){ Tab t=in.get(i);
+                ImageView sh=new ImageView(a); sh.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                if(t.shot!=null&&!t.home) sh.setImageBitmap(t.shot); else sh.setBackgroundColor(MainActivity.SURF2);
+                cell.addView(sh,new FrameLayout.LayoutParams(-1,-1));
+                FrameLayout fb=new FrameLayout(a); fb.setBackground(a.round(MainActivity.SURF,a.dp(8),0,0)); ImageView fi=new ImageView(a); fi.setPadding(a.dp(4),a.dp(4),a.dp(4),a.dp(4)); favicon(t,fi); fb.addView(fi);
+                FrameLayout.LayoutParams fl=new FrameLayout.LayoutParams(a.dp(24),a.dp(24),Gravity.TOP|Gravity.START); fl.setMargins(a.dp(4),a.dp(4),0,0); cell.addView(fb,fl);
+            } else if(i==3&&in.size()>4){ TextView more=a.text("+"+(in.size()-3),16,MainActivity.TXT,true); more.setGravity(Gravity.CENTER); cell.addView(more,new FrameLayout.LayoutParams(-1,-1)); }
+            GridLayout.LayoutParams ml=new GridLayout.LayoutParams(); ml.width=mw; ml.height=mh; ml.setMargins(a.dp(3),a.dp(3),a.dp(3),a.dp(3)); mini.addView(cell,ml);
+        }
+        card.addView(mini);
+        card.setOnClickListener(v->{ openGroup=gname; showTabs(); });
+        GridLayout.LayoutParams lp=new GridLayout.LayoutParams(); lp.width=cw-a.dp(12); lp.setMargins(a.dp(6),a.dp(6),a.dp(6),a.dp(6)); card.setLayoutParams(lp);
+        return card;
+    }
+    void groupMenu(String g){
+        a.dialog().setTitle(g).setItems(new String[]{"Rename group","Ungroup","Close group"},(d,w)->{
+            if(w==0){ EditText e=new EditText(a); e.setText(g); e.setTextColor(MainActivity.TXT); e.setSingleLine();
+                a.dialog().setTitle("Rename group").setView(a.wrap(e)).setPositiveButton("Save",(d2,w2)->{ String n=e.getText().toString().trim(); if(n.isEmpty()) return;
+                    for(Tab t:tabs) if(g.equals(t.group)) t.group=n; if(g.equals(openGroup)) openGroup=n; saveTabs(); showTabs(); }).setNegativeButton("Cancel",null).show(); }
+            else if(w==1){ for(Tab t:tabs) if(g.equals(t.group)) t.group=""; openGroup=null; saveTabs(); showTabs(); }
+            else { for(Tab t:new ArrayList<>(tabs)) if(g.equals(t.group)) closeQuiet(t); openGroup=null; if(tabs.isEmpty()) newTab(null); else showTabs(); }
+        }).show();
     }
     void addChip(LinearLayout row,String label,boolean on,View.OnClickListener l){
         TextView c=a.chip(label,on); c.setOnClickListener(l);
@@ -295,7 +349,7 @@ final class Browser {
         a.dialog().setTitle("New group").setView(a.wrap(e)).setPositiveButton("Create",(d,w)->{
             String n=e.getText().toString().trim(); if(n.isEmpty()) return;
             if(move!=null) move.group=n; else { Tab t=newTabQuiet(); t.group=n; } saveTabs();
-            groupFilter=n; showTabs(); }).setNegativeButton("Cancel",null).show();
+            openGroup=n; showTabs(); }).setNegativeButton("Cancel",null).show();
     }
     void moveToGroup(Tab t){
         List<String> g=groups(); List<String> opts=new ArrayList<>(); opts.add("+ New group"); if(!t.group.isEmpty()) opts.add("Remove from group \""+t.group+"\""); opts.addAll(g);
@@ -309,7 +363,7 @@ final class Browser {
         if(cur==t) cur=tabs.isEmpty()?null:tabs.get(0);
         tabCount.setText(String.valueOf(tabs.size()));
     }
-    void closeTabs(){ tabsOpen=false; if(cur!=null) select(cur); updateStrip(); }
+    void closeTabs(){ tabsOpen=false; openGroup=null; tabSearch=""; if(cur!=null) select(cur); updateStrip(); }
 
     // ---------- home: speed dial ----------
     static final String[][] DEFAULT_DIAL={{"Google","https://www.google.com"},{"YouTube","https://m.youtube.com"},{"Facebook","https://m.facebook.com"},{"Instagram","https://www.instagram.com"},{"X","https://x.com"}};
@@ -593,54 +647,102 @@ final class Browser {
         n=n.replaceAll("(?i)\\s*[-|–]\\s*(YouTube|Facebook|Instagram|Dailymotion|Vimeo|X|Twitter)\\s*$","").replaceAll("[\\\\/:*?\"<>|]"," ").replaceAll("\\s{2,}"," ").trim();
         return n.isEmpty()?"Video":n;
     }
+    /** Compact, like Video Downloader: picture + length + title, quality cards (720P · 68.85 MB) with a tick on the chosen one,
+     *  then Close / Rename / Play / Download. */
     void showVideos(){
         if(cur==null) return;
-        final Tab t=cur; List<Found> l; synchronized(t.videos){ l=new ArrayList<>(t.videos.values()); }
+        final Tab t=cur;
+        t.web.evaluateJavascript("(function(){var v=document.querySelector('video');var m=function(p){var e=document.querySelector('meta[property=\"'+p+'\"],meta[name=\"'+p+'\"]');return e?e.content:'';};"
+            +"return JSON.stringify({t:m('og:title')||document.title||'',p:(v&&v.poster)||m('og:image')||m('twitter:image')||'',d:(v&&isFinite(v.duration))?v.duration:0});})()",r->{
+            String title="", pic=""; double dur=0;
+            try{ JSONObject o=new JSONObject(new org.json.JSONTokener(r).nextValue().toString()); title=o.optString("t"); pic=o.optString("p"); dur=o.optDouble("d",0); }catch(Throwable ignored){}
+            videoSheet(t,title,pic,dur);
+        });
+    }
+    void videoSheet(Tab t,String pageTitle,String pic,double dur){
+        List<Found> l; synchronized(t.videos){ l=new ArrayList<>(t.videos.values()); }
         android.app.Dialog d=a.sheet(); LinearLayout col=(LinearLayout)d.findViewById(android.R.id.content).getTag();
-        EditText name=new EditText(a); name.setText(videoName()); name.setTextColor(MainActivity.TXT); name.setTextSize(15); name.setSingleLine(); name.setBackground(a.round(MainActivity.SURF2,a.dp(12),0,0)); name.setPadding(a.dp(12),0,a.dp(12),0);
-        TextView nl=a.text("Name",12,MainActivity.MUT,true); nl.setPadding(a.dp(2),0,0,a.dp(6)); col.addView(nl);
-        col.addView(name,new LinearLayout.LayoutParams(-1,a.dp(46)));
-        TextView info=a.text("Reading the qualities…",12,MainActivity.MUT,false); info.setPadding(a.dp(2),a.dp(12),0,a.dp(6)); col.addView(info);
-        ScrollView sv=new ScrollView(a); LinearLayout list=a.vbox(); sv.addView(list);
-        int maxH=(int)(a.getResources().getDisplayMetrics().heightPixels*0.5f);
-        col.addView(sv,new LinearLayout.LayoutParams(-1,maxH));
-        d.show();
+        String[] name={cleanTitle(pageTitle.isEmpty()?(t.title==null?"Video":t.title):pageTitle)};
+        LinearLayout top=a.hbox(); top.setGravity(Gravity.CENTER_VERTICAL);
+        FrameLayout th=new FrameLayout(a); th.setBackground(a.round(MainActivity.SURF2,a.dp(10),0,0)); th.setClipToOutline(true); th.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
+        ImageView img=new ImageView(a); img.setScaleType(ImageView.ScaleType.CENTER_CROP); th.addView(img,new FrameLayout.LayoutParams(-1,-1));
+        if(pic.startsWith("http")) a.loadImage(pic,img,200,R.drawable.ic_movie); else a.placeholder(img,R.drawable.ic_movie);
+        if(dur>0){ int sec=(int)dur; TextView dt=a.text(sec>=3600?String.format(Locale.US,"%d:%02d:%02d",sec/3600,sec/60%60,sec%60):String.format(Locale.US,"%d:%02d",sec/60,sec%60),11,Color.WHITE,true);
+            dt.setPadding(a.dp(5),a.dp(1),a.dp(5),a.dp(1)); dt.setBackgroundColor(0xAA000000); th.addView(dt,new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.END)); }
+        top.addView(th,new LinearLayout.LayoutParams(a.dp(120),a.dp(72)));
+        TextView nt=a.text(name[0],17,MainActivity.TXT,true); nt.setMaxLines(3); nt.setEllipsize(TextUtils.TruncateAt.END); nt.setPadding(a.dp(14),0,0,0);
+        top.addView(nt,new LinearLayout.LayoutParams(0,-2,1));
+        col.addView(top);
+        TextView info=a.text("Reading the qualities…",12,MainActivity.MUT,false); info.setPadding(a.dp(2),a.dp(12),0,a.dp(4)); col.addView(info);
+        HorizontalScrollView hs=new HorizontalScrollView(a); hs.setHorizontalScrollBarEnabled(false); LinearLayout cards=a.hbox(); cards.setPadding(0,a.dp(8),0,a.dp(4)); hs.addView(cards);
+        col.addView(hs,new LinearLayout.LayoutParams(-1,-2));
         final List<Row> rows=Collections.synchronizedList(new ArrayList<>());
-        Runnable redraw=()->{
+        final Row[] chosen={null};
+        Runnable[] redraw=new Runnable[1];
+        redraw[0]=()->{
             if(!d.isShowing()) return;
             List<Row> rs; synchronized(rows){ rs=new ArrayList<>(rows); }
-            rs.removeIf(r->r.size>=0&&r.size<300_000&&!r.est); // tiny files: ads or previews
+            rs.removeIf(r->r.size>=0&&r.size<300_000&&!r.est);
+            // one card per resolution: keep the biggest file of each
+            LinkedHashMap<String,Row> by=new LinkedHashMap<>();
             rs.sort((x,y)->x.h!=y.h?Integer.compare(y.h,x.h):Long.compare(y.size,x.size));
-            info.setText(rs.isEmpty()?"Reading the qualities…":rs.size()+(rs.size()==1?" quality":" qualities")+" · tap ⬇ to download");
-            list.removeAllViews();
-            for(Row r:rs){
-                LinearLayout row=a.hbox(); row.setGravity(Gravity.CENTER_VERTICAL); row.setPadding(a.dp(12),a.dp(8),a.dp(4),a.dp(8)); row.setBackground(a.round(MainActivity.SURF2,a.dp(14),0,0));
-                TextView q=a.text(r.h>0?r.h+"p":r.label,15,0xFF111111,true); q.setGravity(Gravity.CENTER); q.setPadding(a.dp(8),a.dp(3),a.dp(8),a.dp(3)); q.setBackground(a.round(MainActivity.GOLD,a.dp(8),0,0));
-                row.addView(q,new LinearLayout.LayoutParams(-2,-2));
-                LinearLayout tc=a.vbox(); tc.setPadding(a.dp(12),0,a.dp(6),0);
-                tc.addView(a.text(r.size>0?(r.est?"≈ ":"")+Core.formatFileSize(r.size):r.size==-1?"Size…":"Size unknown",14,MainActivity.TXT,true));
-                TextView sub=a.text(r.f.type+(r.url.equals(t.playSrc)?" · playing now":"")+" · "+Uri.parse(r.url).getHost(),11,MainActivity.MUT,false); sub.setSingleLine(); sub.setEllipsize(TextUtils.TruncateAt.END); tc.addView(sub);
-                row.addView(tc,new LinearLayout.LayoutParams(0,-2,1));
-                row.addView(a.iconBtn(R.drawable.ic_play,"Play",v->{ d.dismiss(); play(r.url,r.f); }));
-                ImageView dl=a.iconBtn(R.drawable.ic_download,"Download",v->{ d.dismiss();
-                    String nm=name.getText().toString().trim(); if(nm.isEmpty()) nm="Video"; String full=nm+(r.h>0?" "+r.h+"p":"");
-                    Downloads.get(a).enqueue(full,"movie",r.url,r.f.ua,"","Browser","br:"+r.url,"",r.size>0&&!r.est?r.size:0,r.f.page);
-                    a.toast("Downloading "+full+". Watch it in Downloads while it saves."); });
-                dl.setColorFilter(MainActivity.GOLD); row.addView(dl);
-                LinearLayout.LayoutParams rl=new LinearLayout.LayoutParams(-1,-2); rl.bottomMargin=a.dp(8); list.addView(row,rl);
+            for(Row r:rs){ String k=r.h>0?String.valueOf(r.h):r.label+r.url; if(!by.containsKey(k)) by.put(k,r); }
+            List<Row> show=new ArrayList<>(by.values());
+            if(chosen[0]==null||!show.contains(chosen[0])) chosen[0]=show.isEmpty()?null:show.get(0);
+            info.setText(show.isEmpty()?"Reading the qualities…":"Choose a quality");
+            cards.removeAllViews();
+            int cw=(a.getResources().getDisplayMetrics().widthPixels-a.dp(32)-a.dp(20))/3;
+            for(Row r:show){
+                boolean on=r==chosen[0];
+                FrameLayout cardF=new FrameLayout(a);
+                LinearLayout c=a.vbox(); c.setGravity(Gravity.CENTER); c.setBackground(a.round(MainActivity.SURF,a.dp(12),on?MainActivity.GOLD:MainActivity.LINE,on?2:1)); c.setPadding(a.dp(6),a.dp(12),a.dp(6),a.dp(12));
+                TextView q=a.text(r.h>0?r.h+"P":r.label,17,MainActivity.TXT,true); q.setGravity(Gravity.CENTER); c.addView(q,new LinearLayout.LayoutParams(-1,-2));
+                TextView sz=a.text(r.size>0?(r.est?"≈ ":"")+Core.formatFileSize(r.size):r.size==-1?"…":"Size ?",12,MainActivity.MUT,false); sz.setGravity(Gravity.CENTER); sz.setPadding(0,a.dp(4),0,0); c.addView(sz,new LinearLayout.LayoutParams(-1,-2));
+                FrameLayout.LayoutParams clp=new FrameLayout.LayoutParams(-1,-2); clp.setMargins(0,a.dp(8),a.dp(8),0); cardF.addView(c,clp);
+                if(on){ ImageView ck=new ImageView(a); ck.setImageResource(R.drawable.ic_check); ck.setColorFilter(0xFF111111); ck.setPadding(a.dp(4),a.dp(4),a.dp(4),a.dp(4)); ck.setBackground(a.round(MainActivity.GOLD,a.dp(11),0,0));
+                    cardF.addView(ck,new FrameLayout.LayoutParams(a.dp(22),a.dp(22),Gravity.TOP|Gravity.END)); }
+                cardF.setOnClickListener(v->{ chosen[0]=r; redraw[0].run(); });
+                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(cw,-2); lp.rightMargin=a.dp(6); cards.addView(cardF,lp);
             }
         };
+        // actions: Close / Rename / Play / Download
+        LinearLayout acts=a.hbox(); acts.setPadding(0,a.dp(14),0,a.dp(4));
+        Object[][] ac={{R.drawable.ic_close,"Close"},{R.drawable.ic_list,"Rename"},{R.drawable.ic_play,"Play"},{R.drawable.ic_download,"Download"}};
+        for(Object[] x:ac){
+            LinearLayout b=a.vbox(); b.setGravity(Gravity.CENTER); b.setBackground(a.ripple()); b.setPadding(0,a.dp(6),0,a.dp(6));
+            ImageView iv=new ImageView(a); iv.setImageResource((Integer)x[0]); iv.setColorFilter("Download".equals(x[1])?MainActivity.GOLD:MainActivity.TXT); b.addView(iv,new LinearLayout.LayoutParams(a.dp(26),a.dp(26)));
+            TextView tv=a.text((String)x[1],12,MainActivity.TXT,false); tv.setGravity(Gravity.CENTER); tv.setPadding(0,a.dp(5),0,0); b.addView(tv,new LinearLayout.LayoutParams(-2,-2));
+            String key=(String)x[1];
+            b.setOnClickListener(v->{
+                if(key.equals("Close")) d.dismiss();
+                else if(key.equals("Rename")){ EditText e=new EditText(a); e.setText(name[0]); e.setTextColor(MainActivity.TXT); e.setSingleLine();
+                    a.dialog().setTitle("Rename").setView(a.wrap(e)).setPositiveButton("OK",(d2,w2)->{ String n=e.getText().toString().trim(); if(!n.isEmpty()){ name[0]=n; nt.setText(n); } }).setNegativeButton("Cancel",null).show(); }
+                else { Row r=chosen[0]; if(r==null){ a.toast("Wait a moment: reading the qualities"); return; } d.dismiss();
+                    if(key.equals("Play")) play(r.url,r.f);
+                    else { String full=name[0]+(r.h>0?" "+r.h+"p":"");
+                        Downloads.get(a).enqueue(full,"movie",r.url,r.f.ua,"","Browser","br:"+r.url,pic.startsWith("http")?pic:"",r.size>0&&!r.est?r.size:0,r.f.page);
+                        a.toast("Downloading "+full+". Watch it in Downloads while it saves."); } }
+            });
+            acts.addView(b,new LinearLayout.LayoutParams(0,-2,1));
+        }
+        col.addView(acts);
+        d.show();
         new Thread(()->{
             for(Found f:l){
                 if("HLS".equals(f.type)){
                     List<String[]> v=Downloads.hlsVariants(f.url,f.page,f.ua);
-                    if(v.isEmpty()){ Row r=new Row(); r.url=f.url; r.f=f; r.label="Auto"; r.h=f.url.equals(t.playSrc)?t.playH:0; rows.add(r); probe(r,redraw); }
-                    else for(String[] x:v){ Row r=new Row(); r.url=x[0]; r.f=f; try{ r.h=Integer.parseInt(x[1].split("p")[0]); }catch(Exception e){ r.label=x[1]; } rows.add(r); probe(r,redraw); }
-                } else { Row r=new Row(); r.url=f.url; r.f=f; r.label=f.type; r.h=f.url.equals(t.playSrc)?t.playH:guessH(f.url); rows.add(r); probe(r,redraw); }
-                a.ui.post(redraw);
+                    if(v.isEmpty()){ Row r=new Row(); r.url=f.url; r.f=f; r.label="Auto"; r.h=f.url.equals(t.playSrc)?t.playH:0; rows.add(r); probe(r,redraw[0]); }
+                    else for(String[] x:v){ Row r=new Row(); r.url=x[0]; r.f=f; try{ r.h=Integer.parseInt(x[1].split("p")[0]); }catch(Exception e){ r.label=x[1]; } rows.add(r); probe(r,redraw[0]); }
+                } else { Row r=new Row(); r.url=f.url; r.f=f; r.label=f.type; r.h=f.url.equals(t.playSrc)?t.playH:guessH(f.url); rows.add(r); probe(r,redraw[0]); }
+                a.ui.post(redraw[0]);
             }
-            a.ui.post(redraw);
         },"qualities").start();
+    }
+    static String cleanTitle(String n){
+        if(n==null) n="";
+        n=n.replaceAll("(?i)\\s*[-|–•]\\s*(YouTube|Facebook|Instagram|Dailymotion|Vimeo|X|Twitter|TikTok|Reddit)\\s*$","").replaceAll("^\\(\\d+\\)\\s*","")
+           .replaceAll("[\\\\/:*?\"<>|]"," ").replaceAll("\\s{2,}"," ").trim();
+        return n.isEmpty()?"Video":n;
     }
     static int guessH(String u){ java.util.regex.Matcher m=java.util.regex.Pattern.compile("(?i)(?:[_/\\-.]|^)(2160|1440|1080|720|540|480|360|240)p?(?:[_/\\-.]|$)").matcher(u); return m.find()?Integer.parseInt(m.group(1)):0; }
     void probe(Row r,Runnable redraw){
