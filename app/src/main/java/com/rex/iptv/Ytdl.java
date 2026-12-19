@@ -28,14 +28,14 @@ final class Ytdl {
 
     static class Job {
         String id="", url="", title="", mode="", status="queued", file="", uri="", error="";
-        String referer="", ua="", cookie="", name=""; int height=0; // browser videos: the page's headers, our name, the chosen quality
+        String referer="", ua="", cookie="", name=""; int height=0; long size=0; // browser videos: the page's headers, our name, the chosen quality
         volatile float progress=0; volatile long eta=-1; volatile String line="";
         JSONObject toJson() throws Exception { JSONObject o=new JSONObject();
             o.put("id",id).put("url",url).put("title",title).put("mode",mode).put("status",status).put("file",file).put("uri",uri).put("error",error)
-             .put("ref",referer).put("ua",ua).put("name",name).put("h",height); return o; }
+             .put("ref",referer).put("ua",ua).put("name",name).put("h",height).put("size",size); return o; }
         static Job from(JSONObject o){ Job j=new Job(); j.id=o.optString("id"); j.url=o.optString("url"); j.title=o.optString("title");
             j.mode=o.optString("mode"); j.status=o.optString("status"); j.file=o.optString("file"); j.uri=o.optString("uri"); j.error=o.optString("error");
-            j.referer=o.optString("ref"); j.ua=o.optString("ua"); j.name=o.optString("name"); j.height=o.optInt("h");
+            j.referer=o.optString("ref"); j.ua=o.optString("ua"); j.name=o.optString("name"); j.height=o.optInt("h"); j.size=o.optLong("size");
             if("running".equals(j.status)||"queued".equals(j.status)){ j.status="failed"; j.error="Stopped when the app closed"; } return j; }
     }
     static final List<Job> jobs=new ArrayList<>();
@@ -92,8 +92,9 @@ final class Ytdl {
             if(!j.ua.isEmpty()) o.add(new String[]{"--user-agent",j.ua});
             if(!j.cookie.isEmpty()) o.add(new String[]{"--add-header","Cookie:"+j.cookie});
             if(!j.referer.isEmpty()){ try{ android.net.Uri ru=android.net.Uri.parse(j.referer); o.add(new String[]{"--add-header","Origin:"+ru.getScheme()+"://"+ru.getHost()}); }catch(Throwable ignored){} }
-            o.add(new String[]{"--concurrent-fragments","4"});
+            o.add(new String[]{"--concurrent-fragments","8"}); o.add(new String[]{"--buffer-size","1M"}); o.add(new String[]{"--retries","10"}); o.add(new String[]{"--fragment-retries","10"});
             o.add(new String[]{"--print","after_move:filepath"}); o.add(new String[]{"--no-simulate"});
+            o.add(new String[]{"--progress"}); o.add(new String[]{"--newline"});
             switch(j.mode){
                 case "audio": o.add(new String[]{"-f","ba/b"}); o.add(new String[]{"-x"}); o.add(new String[]{"--audio-format","mp3"}); break;
                 case "720": o.add(new String[]{"-f","bv*[height<=720]+ba/b[height<=720]/b"}); o.add(new String[]{"--merge-output-format","mp4"}); break;
@@ -125,6 +126,7 @@ final class Ytdl {
             File file=new File(path);
             if(path.isEmpty()||!file.exists()) throw new Exception("Finished, but the file was not found");
             j.title=j.name!=null&&!j.name.isEmpty()?file.getName():file.getName().replaceAll(" \\[[^\\]]+\\]\\.[A-Za-z0-9]+$","");
+            j.size=file.length();
             String pub=toPublic(c,file);
             if(pub!=null){ j.uri=pub; file.delete(); j.file=""; } else { j.file=file.getAbsolutePath(); j.uri=Uri.fromFile(file).toString(); }
             j.status="done"; j.progress=100;
@@ -148,6 +150,11 @@ final class Ytdl {
                 byte[] buf=new byte[1<<16]; int n; while((n=in.read(buf))>0) os.write(buf,0,n); }
             return u.toString();
         }catch(Throwable t){ return null; }
+    }
+    /** Delete the saved file of a finished job. */
+    static void deleteFile(Context c,Job j){
+        try{ if(j.uri!=null&&j.uri.startsWith("content://")) c.getContentResolver().delete(Uri.parse(j.uri),null,null); }catch(Throwable ignored){}
+        try{ if(j.file!=null&&!j.file.isEmpty()) new File(j.file).delete(); }catch(Throwable ignored){}
     }
     static void cancel(Job j){
         j.status="cancelled";

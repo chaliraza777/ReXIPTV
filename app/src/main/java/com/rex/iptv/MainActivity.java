@@ -1020,7 +1020,7 @@ public class MainActivity extends Activity {
             if(done){ it.add(media?"Play":app?"Install":"Open"); run.add(()->{ if(media) playDownloaded(e); else openDownloaded(e); });
                 it.add("Open with another app"); run.add(()->openDownloaded(e)); }
             else if(!missing&&media){ it.add("Watch now"); run.add(()->watchWhileDownloading(e)); }
-            if(!e.url.isEmpty()){ it.add("Download again"); run.add(()->confirm(done?"Download "+e.title+" again? The saved file is replaced.":"Download "+e.title+" again from the start?",()->dm.redownload(e.id)));
+            if(!e.url.isEmpty()){ it.add("Download again"); run.add(()->confirm(done?"Download "+e.title+" again? The saved file is replaced.":"Download "+e.title+" again from the start?","Download again",()->dm.redownload(e.id)));
                 it.add("Copy link"); run.add(()->{ android.content.ClipboardManager cm=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE); if(cm!=null) cm.setPrimaryClip(android.content.ClipData.newPlainText("link",e.url)); toast("Copied"); }); }
             it.add("Delete"); run.add(()->confirm("Delete "+e.title+"?"+(done?" The file is removed from your phone too.":""),()->dm.delete(e.id)));
             dialog().setTitle(e.title).setItems(it.toArray(new String[0]),(d,w)->run.get(w).run()).show(); return true; });
@@ -1087,8 +1087,8 @@ public class MainActivity extends Activity {
         r.addView(ic,new LinearLayout.LayoutParams(dp(28),dp(28)));
         LinearLayout tc=vbox(); tc.setPadding(dp(12),0,dp(6),0);
         TextView t=text(j.title,14,TXT,true); t.setMaxLines(2); t.setEllipsize(TextUtils.TruncateAt.END); tc.addView(t);
-        String st=j.status.equals("running")?(j.progress>0?ytLine(j):"Starting…")
-            :j.status.equals("done")?"Saved in Download/ReXIPTV":j.status.equals("cancelled")?"Cancelled":j.status.equals("failed")?"Failed: "+j.error:"Waiting";
+        String st=j.status.equals("running")?(j.progress>0?ytLine(j):j.line!=null&&j.line.contains("[download]")?"Connecting…":"Starting…")
+            :j.status.equals("done")?"Saved in Download/ReXIPTV"+(j.size>0?" · "+Core.formatFileSize(j.size):"")+(j.title.toLowerCase(Locale.US).endsWith(".mp3")?" · MP3":" · MP4"):j.status.equals("cancelled")?"Cancelled":j.status.equals("failed")?"Failed: "+j.error:"Waiting";
         TextView s2=text(st,12,j.status.equals("failed")?0xFFF87171:MUT,false); s2.setMaxLines(2); s2.setPadding(0,dp(3),0,dp(6)); tc.addView(s2);
         tc.addView(smoothLine("y"+j.id,j.status.equals("done")?1:j.progress/100.0),new LinearLayout.LayoutParams(-1,dp(4)));
         r.addView(tc,new LinearLayout.LayoutParams(0,-2,1));
@@ -1098,9 +1098,17 @@ public class MainActivity extends Activity {
                 in.putExtra("key","link:"+j.url); in.putExtra("streamId",""); in.putExtra("logo",""); in.putExtra("noMini",true); try{ startActivity(in); }catch(Throwable t2){ toast("Could not open"); } });
             r.addView(p,new LinearLayout.LayoutParams(-2,dp(36)));
         } else if(j.status.equals("running")) r.addView(iconBtn(R.drawable.ic_close,"Cancel",v->Ytdl.cancel(j)));
-        r.setOnLongClickListener(v->{ dialog().setTitle(j.title).setItems(new String[]{"Remove from list","Copy link"},(d,w)->{
-            if(w==0) confirm("Remove "+j.title+" from the list?",()->{ if(j.status.equals("running")) Ytdl.cancel(j); synchronized(Ytdl.jobs){ Ytdl.jobs.remove(j); } Ytdl.changed(this); });
-            else { android.content.ClipboardManager cm=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE); if(cm!=null) cm.setPrimaryClip(android.content.ClipData.newPlainText("link",j.url)); toast("Copied"); } }).show(); return true; });
+        Runnable again=()->{ if(j.status.equals("running")) Ytdl.cancel(j); Ytdl.deleteFile(this,j); j.status="queued"; j.progress=0; j.eta=-1; j.line=""; j.error=""; j.uri=""; j.file=""; Ytdl.changed(this);
+            io.execute(()->Ytdl.run(getApplicationContext(),j)); };
+        r.setOnLongClickListener(v->{
+            List<String> it=new ArrayList<>(); List<Runnable> run=new ArrayList<>();
+            if(j.status.equals("done")){ it.add("Play"); run.add(()->{ Intent in=new Intent(this,PlayerActivity.class); in.putExtra("url",j.uri); in.putExtra("title",j.title); in.putExtra("kind","movie"); in.putExtra("key","link:"+j.url); in.putExtra("streamId",""); in.putExtra("logo",""); in.putExtra("noMini",true); try{ startActivity(in); }catch(Throwable t2){ toast("Could not open"); } }); }
+            if(j.status.equals("running")){ it.add("Cancel"); run.add(()->Ytdl.cancel(j)); }
+            it.add("Download again"); run.add(()->confirm("Download "+j.title+" again?","Download again",again));
+            it.add("Copy link"); run.add(()->{ android.content.ClipboardManager cm=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE); if(cm!=null) cm.setPrimaryClip(android.content.ClipData.newPlainText("link",j.url)); toast("Copied"); });
+            it.add("Delete"); run.add(()->confirm("Delete "+j.title+"?"+(j.status.equals("done")?" The file is removed from your phone too.":""),()->{ if(j.status.equals("running")) Ytdl.cancel(j); Ytdl.deleteFile(this,j); synchronized(Ytdl.jobs){ Ytdl.jobs.remove(j); } Ytdl.changed(this); }));
+            dialog().setTitle(j.title).setItems(it.toArray(new String[0]),(d,w)->run.get(w).run()).show(); return true; });
+        if(j.status.equals("failed")||j.status.equals("cancelled")) r.addView(iconBtn(R.drawable.ic_refresh,"Download again",v->again.run()));
         return r;
     }
     void updateYtdl(){ toast("Updating yt-dlp…"); io.execute(()->{ String m=Ytdl.update(this); ui.post(()->toast(m)); }); }
@@ -1392,6 +1400,7 @@ public class MainActivity extends Activity {
         l.addView(g);
         setScreen(col);
     }
+    void confirm(String title,String ok,Runnable r){ dialog().setTitle(title).setPositiveButton(ok,(d,w)->r.run()).setNegativeButton("Cancel",null).show(); }
     void confirm(String title,Runnable r){ dialog().setTitle(title).setPositiveButton("Delete",(d,w)->r.run()).setNegativeButton("Cancel",null).show(); }
     // ---- sort ----
     void pickSort(String title,String key,String[] modes,String[] labels){
