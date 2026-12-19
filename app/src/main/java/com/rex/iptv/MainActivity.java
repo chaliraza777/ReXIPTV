@@ -133,7 +133,7 @@ public class MainActivity extends Activity {
         for(Core.Playlist p:playlists) if(p.id.equals(aid)) active=p;
         if(active==null&&!playlists.isEmpty()){ active=playlists.get(0); store.setActiveId(active.id); }
         if(active!=null){ final Core.Playlist p0=active; loading=true;
-            io.execute(()->{ loadCache(p0); computeHome(); ui.post(()->{ loading=false; changed(); if(needsRefresh()) loadActive(false); }); }); }
+            io.execute(()->{ loadCache(p0); computeHome(); ui.post(()->{ loading=false; changed(); prefetchPictures(); if(needsRefresh()) loadActive(false); }); }); }
         go("home");
         handleIntent(getIntent());
         ui.postDelayed(()->{ if(!isFinishing()&&!isDestroyed()) Updater.check(this,false); },4000);
@@ -220,7 +220,9 @@ public class MainActivity extends Activity {
                 heroBox.addView(w,new FrameLayout.LayoutParams(-1,-1));
             } else heroBox.addView(hero(slides),new FrameLayout.LayoutParams(-1,-1));
         }
-        heroBox.addView(homeTop(),new FrameLayout.LayoutParams(-1,dp(60)));
+        LinearLayout topCol=vbox(); topCol.addView(homeTop(),new LinearLayout.LayoutParams(-1,dp(60)));
+        if(active!=null) topCol.addView(playlistBar(),new LinearLayout.LayoutParams(-1,-2));
+        heroBox.addView(topCol,new FrameLayout.LayoutParams(-1,-2));
         if(active!=null){
             addRow(col,"New movies",homeMovies,"movie");
             addRow(col,"New series",homeSeries,"series");
@@ -246,7 +248,6 @@ public class MainActivity extends Activity {
         TextView a=text("ReX",18,TXT,true); a.setText(android.text.Html.fromHtml("Re<font color='#F5B800'>X</font>",0)); nm.addView(a);
         TextView b=text("IPTV",9,GOLD,true); b.setLetterSpacing(0.3f); nm.addView(b);
         top.addView(nm,new LinearLayout.LayoutParams(-2,-2));
-        LinearLayout.LayoutParams cl=new LinearLayout.LayoutParams(-2,dp(32)); cl.leftMargin=dp(10); top.addView(capsule(),cl);
         top.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
         top.addView(iconBtn(R.drawable.ic_search,"Search",v->go("movie")));
         top.addView(iconBtn(R.drawable.ic_settings,"Settings",v->push(this::showSettings)));
@@ -349,7 +350,11 @@ public class MainActivity extends Activity {
         draw[0]=()->{
             body.removeAllViews();
             String q=search.getText().toString().trim();
-            if(q.length()>=2){ body.addView(itemsView(kind,filter(data.get(kind),q)),new FrameLayout.LayoutParams(-1,-1)); return; }
+            if(q.length()>=2){
+                final int tok=++searchTok; List<Core.Item> src=data.get(kind);
+                io.execute(()->{ List<Core.Item> res=filter(src,q); ui.post(()->{ if(tok!=searchTok||!body.isAttachedToWindow()) return;
+                    body.removeAllViews(); body.addView(res.isEmpty()?emptyMsg("Nothing found for \""+q+"\"",null,null):itemsView(kind,res),new FrameLayout.LayoutParams(-1,-1)); }); });
+                return; }
             body.addView(catsView(kind),new FrameLayout.LayoutParams(-1,-1));
         };
         search.addTextChangedListener(new TextWatcher(){
@@ -360,6 +365,7 @@ public class MainActivity extends Activity {
         setScreen(col);
         onDataChanged=draw[0];
     }
+    volatile int searchTok=0;
     View catsView(String kind){
         if(active==null) return emptyMsg("Add a playlist first","Add playlist",()->addPlaylistSheet());
         List<Core.Item> all=data.get(kind);
@@ -1195,7 +1201,7 @@ public class MainActivity extends Activity {
         if(active!=null&&active.id.equals(p.id)) return;
         active=p; store.setActiveId(p.id); data.clear(); cats.clear(); loadGen++; loading=false;
         loading=true; final int g=loadGen;
-        io.execute(()->{ loadCache(p); computeHome(); ui.post(()->{ if(g!=loadGen) return; loading=false; changed(); if(data.isEmpty()||needsRefresh()) loadActive(false); }); });
+        io.execute(()->{ loadCache(p); computeHome(); ui.post(()->{ if(g!=loadGen) return; loading=false; changed(); prefetchPictures(); if(data.isEmpty()||needsRefresh()) loadActive(false); }); });
     }
 
     // ================= ADD PLAYLIST =================
@@ -1494,7 +1500,7 @@ public class MainActivity extends Activity {
                 p.updatedAt=System.currentTimeMillis(); p.lastError="";
                 store.savePlaylists(playlists);
                 if(gen==loadGen){
-                    computeHome(); loading=false; changed(); ui.post(this::hideUpdating);
+                    computeHome(); loading=false; changed(); ui.post(this::hideUpdating); ui.post(this::prefetchPictures);
                     if(manual) ui.post(()->toast("Playlist updated"));
                     saveList(p); // after the screen is free: a big list takes a while to write
                 }
@@ -1547,6 +1553,21 @@ public class MainActivity extends Activity {
     }
 
     // ================= PLAYLIST SHEET =================
+    /** v1 bar: the playlist in use (name + server) with ⌄; tap it for the playlists card. */
+    View playlistBar(){
+        LinearLayout r=hbox(); r.setGravity(Gravity.CENTER_VERTICAL); r.setPadding(dp(16),dp(8),dp(12),dp(8));
+        r.setBackgroundColor((BG&0x00FFFFFF)|0xB3000000);
+        LinearLayout tc=vbox();
+        TextView n=text(active.name,15,TXT,true); n.setSingleLine(); n.setEllipsize(TextUtils.TruncateAt.END); tc.addView(n);
+        String sub="m3u".equals(active.type)?(active.m3uFileName.isEmpty()?active.m3u:active.m3uFileName):active.server;
+        if(loading) sub="Updating in the background…  "+statusLine();
+        TextView st=text(sub,12,MUT,false); st.setSingleLine(); st.setEllipsize(TextUtils.TruncateAt.END); st.setPadding(0,dp(2),0,0); tc.addView(st);
+        r.addView(tc,new LinearLayout.LayoutParams(0,-2,1));
+        ImageView ch=new ImageView(this); ch.setImageResource(R.drawable.ic_chevron_down); ch.setColorFilter(TXT);
+        r.addView(ch,new LinearLayout.LayoutParams(dp(24),dp(24)));
+        r.setOnClickListener(v->playlistPopup());
+        return r;
+    }
     View capsule(){
         LinearLayout c=hbox(); c.setGravity(Gravity.CENTER_VERTICAL); c.setPadding(dp(12),0,dp(8),0);
         c.setBackground(round(0x33000000,dp(16),0x66F5B800,1));
@@ -1792,7 +1813,7 @@ public class MainActivity extends Activity {
     }
 
     // ================= PICTURES =================
-    final LruCache<String,Bitmap> mem=new LruCache<String,Bitmap>((int)Math.max(32L<<20,Runtime.getRuntime().maxMemory()/6)){
+    final LruCache<String,Bitmap> mem=new LruCache<String,Bitmap>((int)Math.max(48L<<20,Runtime.getRuntime().maxMemory()/4)){
         @Override protected int sizeOf(String k,Bitmap b){ return b.getByteCount(); } };
     final java.util.concurrent.ThreadPoolExecutor imgIo=new java.util.concurrent.ThreadPoolExecutor(8,8,30,java.util.concurrent.TimeUnit.SECONDS,new java.util.concurrent.LinkedBlockingDeque<Runnable>(){
         @Override public boolean offer(Runnable r){ return offerFirst(r); } }); // what is on screen now loads first
@@ -1846,27 +1867,29 @@ public class MainActivity extends Activity {
         if(!inFlight.add(url)) return;
         final String ua=active==null?"ReX IPTV/0.2":active.ua();
         final String referer=active==null?null:Core.logoBase(active);
-        imgIo.execute(()->{
-            if(!stillWanted(url)){ inFlight.remove(url); synchronized(waiters){ waiters.remove(url); } synchronized(failCbs){ failCbs.remove(url); } return; } // scrolled past
-            Bitmap bmp=null; boolean timeout=false;
-            if(hostDown(url)){ imgErr.put(url,"server too slow ("+hostOf(url)+"), trying again in a few minutes"); }
-            else {
-                try{ bmp=fetchBitmap(url,ua,referer,w); }
-                catch(java.net.SocketTimeoutException|java.net.UnknownHostException|java.net.ConnectException t){ timeout=true; imgErr.put(url,t.getClass().getSimpleName()+": "+t.getMessage());
-                    String h=hostOf(url); hostSlow.merge(h,1,Integer::sum); hostSlowAt.put(h,System.currentTimeMillis()); }
-                catch(Throwable t){ imgErr.put(url,t.getClass().getSimpleName()+": "+t.getMessage()); }
-                if(bmp==null&&!timeout){ String alt=url.startsWith("https://")?"http://"+url.substring(8):url.startsWith("http://")?"https://"+url.substring(7):null;
-                    if(alt!=null&&!imgErr.getOrDefault(url,"").startsWith("HTTP 404")) try{ bmp=fetchBitmap(alt,ua,referer,w); }catch(Throwable ignored){} }
-                if(bmp!=null) hostSlow.remove(hostOf(url));
-            }
-            inFlight.remove(url);
-            List<java.lang.ref.WeakReference<ImageView>> ws; synchronized(waiters){ ws=waiters.remove(url); }
-            List<Runnable> fc; synchronized(failCbs){ fc=failCbs.remove(url); }
-            if(bmp==null){ failedAt.put(url,System.currentTimeMillis()); if(fc!=null) ui.post(()->{ for(Runnable r:fc) r.run(); }); return; }
-            imgErr.remove(url); mem.put(url,bmp); final Bitmap fb=bmp;
-            ui.post(()->{ if(ws!=null) for(java.lang.ref.WeakReference<ImageView> r:ws){ ImageView v=r.get(); if(v!=null&&url.equals(v.getTag())) show(v,fb); } });
+        // saved pictures come from their own quick lane, never behind slow downloads
+        diskIo.execute(()->{
+            Bitmap d=fromDisk(url,w);
+            if(d!=null){ deliver(url,d); return; }
+            imgIo.execute(()->{
+                if(!stillWanted(url)){ inFlight.remove(url); synchronized(waiters){ waiters.remove(url); } synchronized(failCbs){ failCbs.remove(url); } return; }
+                Bitmap bmp=null;
+                if(hostDown(url)) imgErr.put(url,"server too slow ("+hostOf(url)+"), trying again in a few minutes");
+                else if(download(url,ua,referer)) bmp=fromDisk(url,w);
+                deliver(url,bmp);
+            });
         });
     }
+    void deliver(String url,Bitmap bmp){
+        inFlight.remove(url);
+        List<java.lang.ref.WeakReference<ImageView>> ws; synchronized(waiters){ ws=waiters.remove(url); }
+        List<Runnable> fc; synchronized(failCbs){ fc=failCbs.remove(url); }
+        if(bmp==null){ failedAt.put(url,System.currentTimeMillis()); if(fc!=null) ui.post(()->{ for(Runnable r:fc) r.run(); }); return; }
+        imgErr.remove(url); mem.put(url,bmp); final Bitmap fb=bmp;
+        ui.post(()->{ if(ws!=null) for(java.lang.ref.WeakReference<ImageView> r:ws){ ImageView v=r.get(); if(v!=null&&url.equals(v.getTag())) show(v,fb); } });
+    }
+    final java.util.concurrent.ExecutorService diskIo=Executors.newFixedThreadPool(3);
+    final Map<String,String> hostScheme=new ConcurrentHashMap<>(); // host → the scheme that answered (many IPTV picture hosts are http only)
     final Map<String,List<Runnable>> failCbs=new HashMap<>();
     void show(ImageView iv,Bitmap b){
         iv.setColorFilter(null);
@@ -1874,40 +1897,92 @@ public class MainActivity extends Activity {
         iv.setScaleType(logo?ImageView.ScaleType.FIT_CENTER:ImageView.ScaleType.CENTER_CROP);
         iv.setImageBitmap(b);
     }
-    /** Picture bytes: disk cache, else the network with the playlist's User-Agent and its address as Referer;
-        on 403 / 429 / 5xx a second try with a browser User-Agent. Handles ICO logos. */
-    Bitmap fetchBitmap(String url,String ua,String referer,int w) throws Exception {
-        if(url.startsWith("data:image/")){ int c=url.indexOf(','); if(c<0) return null;
-            byte[] bytes=android.util.Base64.decode(url.substring(c+1),android.util.Base64.DEFAULT); return decode(bytes,w); }
-        File f=new File(imgDir(),Integer.toHexString(url.hashCode())+"_"+url.length());
-        if(f.exists()&&f.length()>0){ Bitmap b=decode(java.nio.file.Files.readAllBytes(f.toPath()),w); if(b!=null) return b; f.delete(); }
-        String[] uas={ua,"Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"};
-        for(int att=0;att<uas.length;att++){
-            HttpURLConnection c=null;
-            try{
-                c=Core.openFollowingRedirects(url,uas[att],x->{
-                    x.setConnectTimeout(6000); x.setReadTimeout(10000);
-                    x.setRequestProperty("Accept","image/avif,image/webp,image/png,image/jpeg,image/*,*/*;q=0.8");
-                    x.setRequestProperty("Accept-Encoding","identity");
-                    if(referer!=null&&!referer.isEmpty()){ x.setRequestProperty("Referer",referer);
-                        try{ java.net.URL ru=new java.net.URL(referer); x.setRequestProperty("Origin",ru.getProtocol()+"://"+ru.getHost()+(ru.getPort()>0?":"+ru.getPort():"")); }catch(Exception ignored){} }
-                });
-                int code=c.getResponseCode();
-                if(code==403||code==401||code==429||code>=500){ imgErr.put(url,"HTTP "+code); if(att==0) Thread.sleep(300); continue; }
-                if(code>=400){ imgErr.put(url,"HTTP "+code); return null; }
-                String type=c.getContentType();
-                if(type!=null&&type.toLowerCase(Locale.US).contains("text/html")){ imgErr.put(url,"not a picture (web page)"); return null; }
-                java.io.ByteArrayOutputStream bos=new java.io.ByteArrayOutputStream();
-                try(InputStream in=new java.io.BufferedInputStream(c.getInputStream(),32768)){
-                    byte[] buf=new byte[32768]; int n; while((n=in.read(buf))!=-1){ bos.write(buf,0,n); if(bos.size()>8*1024*1024) break; } }
-                byte[] bytes=bos.toByteArray();
-                Bitmap b=decode(bytes,w);
-                if(b==null){ imgErr.put(url,(type!=null&&type.contains("svg"))?"SVG picture (not supported)":"could not read the picture ("+bytes.length+" bytes, "+type+")"); return null; }
-                try{ java.nio.file.Files.write(f.toPath(),bytes); }catch(Throwable ignored){}
-                return b;
-            }finally{ if(c!=null) try{ c.disconnect(); }catch(Throwable ignored){} }
+    File cacheFile(String url){ return new File(imgDir(),Integer.toHexString(url.hashCode())+"_"+url.length()); }
+    Bitmap fromDisk(String url,int w){
+        try{
+            if(url.startsWith("data:image/")){ int c=url.indexOf(','); if(c<0) return null;
+                return decode(android.util.Base64.decode(url.substring(c+1),android.util.Base64.DEFAULT),w); }
+            File f=cacheFile(url);
+            if(!f.exists()||f.length()==0) return null;
+            Bitmap b=decode(java.nio.file.Files.readAllBytes(f.toPath()),w); if(b==null) f.delete(); return b;
+        }catch(Throwable t){ return null; }
+    }
+    /** Download a picture into the disk cache (saved under the address the playlist gives).
+        Tries the scheme that worked before for this host, then the other one (http / https),
+        then a browser User-Agent when the server refuses. */
+    boolean download(String url,String ua,String referer){
+        if(url.startsWith("data:image/")) return true;
+        String host=hostOf(url), pref=hostScheme.get(host);
+        String other=url.startsWith("https://")?"http://"+url.substring(8):url.startsWith("http://")?"https://"+url.substring(7):null;
+        List<String> tries=new ArrayList<>();
+        if(pref!=null&&other!=null&&other.startsWith(pref+"://")){ tries.add(other); tries.add(url); } else { tries.add(url); if(other!=null) tries.add(other); }
+        boolean allNet=true; String err=null;
+        for(int i=0;i<tries.size();i++){
+            String u=tries.get(i);
+            for(int att=0;att<2;att++){
+                try{
+                    int code=fetchTo(u,att==0?ua:"Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36",referer,cacheFile(url),i==0?7000:4000);
+                    if(code==200){ hostScheme.put(host,u.startsWith("https")?"https":"http"); hostSlow.remove(host); return true; }
+                    allNet=false; err="HTTP "+code;
+                    if(code==404||code==410){ imgErr.put(url,err); return false; }
+                    if(code!=403&&code!=401&&code!=429&&code<500) break; // only refusals get the second User-Agent
+                }catch(java.net.SocketTimeoutException|java.net.UnknownHostException|java.net.ConnectException|javax.net.ssl.SSLException t){
+                    err=t.getClass().getSimpleName()+": "+t.getMessage(); break; // network trouble: try the other scheme, not another User-Agent
+                }catch(Throwable t){ allNet=false; err=t.getClass().getSimpleName()+": "+t.getMessage(); break; }
+            }
         }
-        return null;
+        if(err!=null) imgErr.put(url,err);
+        if(allNet){ hostSlow.merge(host,1,Integer::sum); hostSlowAt.put(host,System.currentTimeMillis()); }
+        return false;
+    }
+    /** One request → file. Returns the HTTP code (200 when the picture was saved). */
+    int fetchTo(String u,String ua,String referer,File target,int connectMs) throws Exception {
+        HttpURLConnection c=null;
+        try{
+            c=Core.openFollowingRedirects(u,ua,x->{
+                x.setConnectTimeout(connectMs); x.setReadTimeout(10000);
+                x.setRequestProperty("Accept","image/avif,image/webp,image/png,image/jpeg,image/*,*/*;q=0.8");
+                x.setRequestProperty("Accept-Encoding","identity");
+                if(referer!=null&&!referer.isEmpty()){ x.setRequestProperty("Referer",referer);
+                    try{ java.net.URL ru=new java.net.URL(referer); x.setRequestProperty("Origin",ru.getProtocol()+"://"+ru.getHost()+(ru.getPort()>0?":"+ru.getPort():"")); }catch(Exception ignored){} }
+            });
+            int code=c.getResponseCode();
+            if(code>=400) return code;
+            String type=c.getContentType();
+            if(type!=null&&type.toLowerCase(Locale.US).contains("text/html")) return 415;
+            File tmp=new File(target.getPath()+".part");
+            try(InputStream in=new java.io.BufferedInputStream(c.getInputStream(),32768); FileOutputStream fo=new FileOutputStream(tmp)){
+                byte[] buf=new byte[32768]; int n; long tot=0; while((n=in.read(buf))!=-1){ fo.write(buf,0,n); tot+=n; if(tot>8L<<20) break; } }
+            if(tmp.length()==0||!tmp.renameTo(target)){ tmp.delete(); return 204; }
+            return 200;
+        }finally{ if(c!=null) try{ c.disconnect(); }catch(Throwable ignored){} }
+    }
+    // ---- pictures saved ahead in the background (like v1): channel logos and the newest movies / series ----
+    final java.util.concurrent.ExecutorService prefetchIo=Executors.newFixedThreadPool(3), prefetchLoop=Executors.newSingleThreadExecutor();
+    volatile int prefetchGen=0;
+    void prefetchPictures(){
+        final Core.Playlist p=active; if(p==null) return;
+        final int gen=++prefetchGen;
+        prefetchLoop.execute(()->{
+            try{
+                android.net.ConnectivityManager cm=(android.net.ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);
+                if(cm!=null&&cm.isActiveNetworkMetered()) return; // only on Wi-Fi: no mobile data spent on pictures nobody opened
+                List<String> urls=new ArrayList<>(); Set<String> seen=new HashSet<>();
+                java.util.function.Consumer<List<Core.Item>> add=l->{ if(l!=null) for(Core.Item it:l){ String u=Core.normalizeLogoUrl(it.logo,Core.logoBase(p)); if(!u.isEmpty()&&seen.add(u)) urls.add(u); } };
+                add.accept(homeMovies); add.accept(homeSeries); add.accept(favItems("movie")); add.accept(favItems("series")); add.accept(favItems("live"));
+                add.accept(data.get("live"));
+                add.accept(newest(data.get("series"),3000,false));
+                add.accept(newest(data.get("movie"),3000,false));
+                final String ua=p.ua(), ref=Core.logoBase(p);
+                for(String u:urls){
+                    if(gen!=prefetchGen||active!=p) return;
+                    if(cacheFile(u).exists()||hostDown(u)) continue;
+                    java.util.concurrent.CountDownLatch done=new java.util.concurrent.CountDownLatch(1);
+                    prefetchIo.execute(()->{ try{ if(!cacheFile(u).exists()&&!inFlight.contains(u)) download(u,ua,ref); }finally{ done.countDown(); } });
+                    if(((java.util.concurrent.ThreadPoolExecutor)prefetchIo).getQueue().size()>6) done.await();
+                }
+            }catch(Throwable ignored){}
+        });
     }
     Bitmap decode(byte[] bytes,int w){
         if(bytes==null||bytes.length==0) return null;
