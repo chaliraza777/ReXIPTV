@@ -51,13 +51,16 @@ import java.util.concurrent.ConcurrentHashMap;
 final class Browser {
     final MainActivity a;
     final Core.Store store;
-    LinearLayout root; FrameLayout pageBox; EditText url; ProgressBar bar; TextView tabCount, dlBadge; View dlFab;
+    LinearLayout root; FrameLayout pageBox; EditText url; ProgressBar bar; TextView tabCount, dlBadge, fabInfo; View dlFab;
+    String groupFilter=null; boolean tabsOpen=false;
     final List<Tab> tabs=new ArrayList<>(); Tab cur;
     View fullView; WebChromeClient.CustomViewCallback fullCb;
 
     static class Found { String url, type, page, ua, cookie; long at; }
     class Tab {
-        WebView web; String title="New tab", url=""; Bitmap shot; boolean home=true;
+        WebView web; String title="New tab", url="", group=""; Bitmap shot; boolean home=true;
+        String playSrc=""; int playH=0; String sizeLabel=""; String sizeFor="";
+        float tx,ty;
         final LinkedHashMap<String,Found> videos=new LinkedHashMap<>();
     }
 
@@ -67,7 +70,7 @@ final class Browser {
     boolean adblock(){ return !"Off".equals(store.pref("br_adblock","On")); }
     boolean noImages(){ return "On".equals(store.pref("br_noimg","Off")); }
     boolean desktop(){ return "On".equals(store.pref("br_desktop","Off")); }
-    boolean dark(){ return !"Off".equals(store.pref("br_dark",MainActivity.LIGHT?"Off":"On")); }
+    boolean dark(){ return "On".equals(store.pref("br_dark","Off")); }
 
     View view(){
         if(root!=null){ if(root.getParent() instanceof ViewGroup) ((ViewGroup)root.getParent()).removeView(root); return root; }
@@ -92,15 +95,27 @@ final class Browser {
         root.addView(bar,new LinearLayout.LayoutParams(-1,a.dp(3)));
         pageBox=new FrameLayout(a);
         root.addView(pageBox,new LinearLayout.LayoutParams(-1,0,1));
-        // video found: floating download button
-        FrameLayout fab=new FrameLayout(a); fab.setBackground(a.round(MainActivity.GOLD,a.dp(28),0,0)); fab.setElevation(a.dp(8));
-        ImageView fi=new ImageView(a); fi.setImageResource(R.drawable.ic_download); fi.setColorFilter(0xFF111111); fi.setPadding(a.dp(15),a.dp(15),a.dp(15),a.dp(15));
-        fab.addView(fi,new FrameLayout.LayoutParams(-1,-1));
-        dlBadge=a.text("",11,Color.WHITE,true); dlBadge.setGravity(Gravity.CENTER); dlBadge.setBackground(a.round(0xFFE53935,a.dp(10),0,0)); dlBadge.setPadding(a.dp(5),0,a.dp(5),0);
-        FrameLayout.LayoutParams bl=new FrameLayout.LayoutParams(-2,a.dp(20),Gravity.TOP|Gravity.END); fab.addView(dlBadge,bl);
-        fab.setOnClickListener(v->showVideos()); fab.setVisibility(View.GONE); dlFab=fab;
-        FrameLayout.LayoutParams fl=new FrameLayout.LayoutParams(a.dp(56),a.dp(56),Gravity.BOTTOM|Gravity.END); fl.setMargins(0,0,a.dp(16),a.dp(16));
+        // video found: round ▶ (plays the video that is playing, in the ReX player) above a download pill with resolution and size
+        LinearLayout fab=a.vbox(); fab.setGravity(Gravity.CENTER_HORIZONTAL);
+        ImageView pl=new ImageView(a); pl.setImageResource(R.drawable.ic_play); pl.setColorFilter(0xFF111111); pl.setPadding(a.dp(12),a.dp(12),a.dp(12),a.dp(12));
+        pl.setBackground(a.round(Color.WHITE,a.dp(24),0,0)); pl.setElevation(a.dp(8)); pl.setContentDescription("Play in ReX player");
+        pl.setOnClickListener(v->playNow());
+        LinearLayout.LayoutParams pll=new LinearLayout.LayoutParams(a.dp(48),a.dp(48)); pll.bottomMargin=a.dp(10); fab.addView(pl,pll);
+        LinearLayout dl=a.vbox(); dl.setGravity(Gravity.CENTER); dl.setBackground(a.round(MainActivity.GOLD,a.dp(28),0,0)); dl.setElevation(a.dp(8)); dl.setPadding(a.dp(10),a.dp(6),a.dp(10),a.dp(6));
+        FrameLayout di=new FrameLayout(a);
+        ImageView fi=new ImageView(a); fi.setImageResource(R.drawable.ic_download); fi.setColorFilter(0xFF111111);
+        di.addView(fi,new FrameLayout.LayoutParams(a.dp(26),a.dp(26),Gravity.CENTER));
+        dlBadge=a.text("",10,Color.WHITE,true); dlBadge.setGravity(Gravity.CENTER); dlBadge.setBackground(a.round(0xFFE53935,a.dp(9),0,0)); dlBadge.setPadding(a.dp(4),0,a.dp(4),0);
+        di.addView(dlBadge,new FrameLayout.LayoutParams(-2,a.dp(18),Gravity.TOP|Gravity.END));
+        dl.addView(di,new LinearLayout.LayoutParams(a.dp(40),a.dp(30)));
+        fabInfo=a.text("",10,0xFF111111,true); fabInfo.setGravity(Gravity.CENTER); fabInfo.setSingleLine();
+        dl.addView(fabInfo,new LinearLayout.LayoutParams(-2,-2));
+        dl.setOnClickListener(v->showVideos()); dl.setMinimumWidth(a.dp(56));
+        fab.addView(dl,new LinearLayout.LayoutParams(-2,-2));
+        fab.setVisibility(View.GONE); dlFab=fab;
+        FrameLayout.LayoutParams fl=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.END); fl.setMargins(0,0,a.dp(14),a.dp(16));
         pageBox.addView(fab,fl);
+        a.ui.postDelayed(poll,2500);
         loadAdList();
         newTab(null);
         return root;
@@ -127,13 +142,15 @@ final class Browser {
         CookieManager.getInstance().setAcceptCookie(true); CookieManager.getInstance().setAcceptThirdPartyCookies(w,true);
         w.setWebViewClient(new Client(t));
         w.setWebChromeClient(new Chrome(t));
+        w.setOnTouchListener((v,e)->{ t.tx=e.getX(); t.ty=e.getY(); return false; });
+        w.setOnLongClickListener(v->longPress(t));
         w.setDownloadListener((u,ua,cd,mime,len)->{
             String name=URLUtil.guessFileName(u,cd,mime);
             String kind=mime!=null&&mime.startsWith("video")?"movie":"file";
             Downloads.get(a).enqueue(name,kind,u,ua,"","Browser","br:"+u,"",len>0?len:0,t.url);
             a.toast("Downloading "+name);
         });
-        tabs.add(t); select(t);
+        tabs.add(t); tabsOpen=false; select(t);
         if(open!=null) go(open); else showHome();
         return t;
     }
@@ -171,38 +188,81 @@ final class Browser {
     }
     void clearPage(){ for(int i=pageBox.getChildCount()-1;i>=0;i--){ View v=pageBox.getChildAt(i); if(v!=dlFab) pageBox.removeViewAt(i); } }
 
-    /** Chrome-style tab grid: a picture of each page, its title, × to close, + for a new one. */
+    /** Chrome-style tab grid inside the browser (no full-screen window): a picture of each page, its title, × to close;
+     *  groups along the bottom (All, your groups, + Group); hold a tab to move it to a group. */
     void showTabs(){
         if(cur!=null) shot(cur);
-        android.app.Dialog d=new android.app.Dialog(a,android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+        tabsOpen=true; dlFab.setVisibility(View.GONE);
+        clearPage();
         LinearLayout col=a.vbox(); col.setBackgroundColor(MainActivity.BG);
-        LinearLayout head=a.hbox(); head.setGravity(Gravity.CENTER_VERTICAL); head.setPadding(a.dp(8),a.dp(8),a.dp(8),a.dp(8));
-        head.addView(a.iconBtn(R.drawable.ic_close,"Close",v->d.dismiss()));
-        TextView ht=a.text(tabs.size()+" tabs",18,MainActivity.TXT,true); ht.setPadding(a.dp(8),0,0,0); head.addView(ht,new LinearLayout.LayoutParams(0,-2,1));
-        head.addView(a.iconBtn(R.drawable.ic_delete,"Close all",v->{ d.dismiss(); for(Tab t:new ArrayList<>(tabs)) close(t); }));
-        head.addView(a.iconBtn(R.drawable.ic_add,"New tab",v->{ d.dismiss(); newTab(null); }));
-        col.addView(head);
-        ScrollView sv=new ScrollView(a); GridLayout g=new GridLayout(a); g.setColumnCount(2); g.setPadding(a.dp(8),0,a.dp(8),a.dp(16)); sv.addView(g);
+        LinearLayout head=a.hbox(); head.setGravity(Gravity.CENTER_VERTICAL); head.setPadding(a.dp(8),0,a.dp(4),0);
+        List<Tab> shown=new ArrayList<>(); for(Tab t:tabs) if(groupFilter==null||groupFilter.equals(t.group)) shown.add(t);
+        TextView ht=a.text(shown.size()+(shown.size()==1?" tab":" tabs")+(groupFilter==null?"":" · "+groupFilter),17,MainActivity.TXT,true); ht.setPadding(a.dp(8),0,0,0);
+        head.addView(ht,new LinearLayout.LayoutParams(0,-2,1));
+        head.addView(a.iconBtn(R.drawable.ic_delete,"Close all shown",v->{ for(Tab t:shown) closeQuiet(t); if(tabs.isEmpty()) newTab(null); showTabs(); }));
+        head.addView(a.iconBtn(R.drawable.ic_add,"New tab",v->{ closeTabs(); Tab n=newTab(null); if(groupFilter!=null) n.group=groupFilter; }));
+        head.addView(a.iconBtn(R.drawable.ic_close,"Done",v->closeTabs()));
+        col.addView(head,new LinearLayout.LayoutParams(-1,a.dp(52)));
+        ScrollView sv=new ScrollView(a); GridLayout g=new GridLayout(a); g.setColumnCount(2); g.setPadding(a.dp(8),0,a.dp(8),a.dp(12)); sv.addView(g);
         int cw=(a.getResources().getDisplayMetrics().widthPixels-a.dp(16))/2;
-        for(Tab t:tabs){
-            LinearLayout card=a.vbox(); card.setBackground(a.round(MainActivity.SURF,a.dp(14),t==cur?MainActivity.GOLD:MainActivity.LINE,t==cur?2:1)); card.setClipToOutline(true);
-            card.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
+        for(Tab t:shown){
+            LinearLayout card=a.vbox(); card.setPadding(a.dp(2),a.dp(2),a.dp(2),a.dp(2));
+            card.setBackground(a.round(MainActivity.SURF,a.dp(14),t==cur?MainActivity.GOLD:MainActivity.LINE,t==cur?2:1));
             LinearLayout tl=a.hbox(); tl.setGravity(Gravity.CENTER_VERTICAL); tl.setPadding(a.dp(10),0,0,0);
             TextView tt=a.text(t.home?"Home":t.title,13,MainActivity.TXT,true); tt.setSingleLine(); tt.setEllipsize(TextUtils.TruncateAt.END);
             tl.addView(tt,new LinearLayout.LayoutParams(0,-2,1));
-            ImageView x=a.iconBtn(R.drawable.ic_close,"Close tab",v->{ d.dismiss(); close(t); showTabs(); }); x.setPadding(a.dp(12),a.dp(12),a.dp(12),a.dp(12));
-            tl.addView(x,new LinearLayout.LayoutParams(a.dp(40),a.dp(40)));
+            ImageView x=a.iconBtn(R.drawable.ic_close,"Close tab",v->{ closeQuiet(t); if(tabs.isEmpty()) newTab(null); showTabs(); }); x.setPadding(a.dp(11),a.dp(11),a.dp(11),a.dp(11));
+            tl.addView(x,new LinearLayout.LayoutParams(a.dp(38),a.dp(38)));
             card.addView(tl);
-            ImageView sh=new ImageView(a); sh.setScaleType(ImageView.ScaleType.CENTER_CROP); sh.setBackgroundColor(MainActivity.SURF2);
+            FrameLayout pic=new FrameLayout(a); pic.setBackground(a.round(MainActivity.SURF2,a.dp(12),0,0)); pic.setClipToOutline(true); pic.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
+            ImageView sh=new ImageView(a); sh.setScaleType(ImageView.ScaleType.CENTER_CROP);
             if(t.shot!=null&&!t.home) sh.setImageBitmap(t.shot); else { sh.setImageResource(R.drawable.ic_home); sh.setScaleType(ImageView.ScaleType.CENTER); sh.setColorFilter(MainActivity.MUT); }
-            card.addView(sh,new LinearLayout.LayoutParams(-1,(int)(cw*1.25f)));
-            card.setOnClickListener(v->{ d.dismiss(); select(t); });
+            pic.addView(sh,new FrameLayout.LayoutParams(-1,-1));
+            if(!t.group.isEmpty()){ TextView gb=a.text(t.group,10,0xFF111111,true); gb.setPadding(a.dp(6),a.dp(2),a.dp(6),a.dp(2)); gb.setBackground(a.round(MainActivity.GOLD,a.dp(6),0,0));
+                FrameLayout.LayoutParams gl=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.START); gl.setMargins(a.dp(6),0,0,a.dp(6)); pic.addView(gb,gl); }
+            card.addView(pic,new LinearLayout.LayoutParams(-1,(int)(cw*1.2f)));
+            card.setOnClickListener(v->{ closeTabs(); select(t); });
+            card.setOnLongClickListener(v->{ moveToGroup(t); return true; });
             GridLayout.LayoutParams lp=new GridLayout.LayoutParams(); lp.width=cw-a.dp(12); lp.setMargins(a.dp(6),a.dp(6),a.dp(6),a.dp(6));
             g.addView(card,lp);
         }
         col.addView(sv,new LinearLayout.LayoutParams(-1,0,1));
-        d.setContentView(col); d.show();
+        // groups along the bottom
+        HorizontalScrollView gs=new HorizontalScrollView(a); gs.setHorizontalScrollBarEnabled(false); gs.setBackgroundColor(MainActivity.SURF);
+        LinearLayout chips=a.hbox(); chips.setPadding(a.dp(10),a.dp(8),a.dp(10),a.dp(8)); gs.addView(chips);
+        List<String> groups=groups();
+        addChip(chips,"All · "+tabs.size(),groupFilter==null,v->{ groupFilter=null; showTabs(); });
+        for(String gname:groups){ int n=0; for(Tab t:tabs) if(gname.equals(t.group)) n++;
+            final String gn=gname; addChip(chips,gname+" · "+n,gname.equals(groupFilter),v->{ groupFilter=gn; showTabs(); }); }
+        addChip(chips,"+ Group",false,v->newGroup(null));
+        col.addView(gs,new LinearLayout.LayoutParams(-1,-2));
+        pageBox.addView(col,0,new FrameLayout.LayoutParams(-1,-1));
     }
+    void addChip(LinearLayout row,String label,boolean on,View.OnClickListener l){
+        TextView c=a.chip(label,on); c.setOnClickListener(l);
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,a.dp(34)); lp.rightMargin=a.dp(8); row.addView(c,lp);
+    }
+    List<String> groups(){ List<String> o=new ArrayList<>(); for(Tab t:tabs) if(!t.group.isEmpty()&&!o.contains(t.group)) o.add(t.group); return o; }
+    void newGroup(Tab move){
+        EditText e=new EditText(a); e.setHint("Group name"); e.setTextColor(MainActivity.TXT); e.setHintTextColor(MainActivity.MUT); e.setSingleLine();
+        a.dialog().setTitle("New group").setView(a.wrap(e)).setPositiveButton("Create",(d,w)->{
+            String n=e.getText().toString().trim(); if(n.isEmpty()) return;
+            if(move!=null) move.group=n; else { Tab t=newTabQuiet(); t.group=n; }
+            groupFilter=n; showTabs(); }).setNegativeButton("Cancel",null).show();
+    }
+    void moveToGroup(Tab t){
+        List<String> g=groups(); List<String> opts=new ArrayList<>(); opts.add("+ New group"); if(!t.group.isEmpty()) opts.add("Remove from group \""+t.group+"\""); opts.addAll(g);
+        a.dialog().setTitle("Move tab to group").setItems(opts.toArray(new String[0]),(d,w)->{
+            String o=opts.get(w);
+            if(w==0) newGroup(t); else if(o.startsWith("Remove from group")){ t.group=""; showTabs(); } else { t.group=o; showTabs(); } }).show();
+    }
+    Tab newTabQuiet(){ Tab keep=cur; Tab n=newTab(null); if(keep!=null) cur=keep; return n; }
+    void closeQuiet(Tab t){
+        tabs.remove(t); try{ t.web.stopLoading(); t.web.destroy(); }catch(Throwable ignored){}
+        if(cur==t) cur=tabs.isEmpty()?null:tabs.get(0);
+        tabCount.setText(String.valueOf(tabs.size()));
+    }
+    void closeTabs(){ tabsOpen=false; if(cur!=null) select(cur); }
 
     // ---------- home: speed dial ----------
     static final String[][] DEFAULT_DIAL={{"Google","https://www.google.com"},{"YouTube","https://m.youtube.com"},{"Facebook","https://m.facebook.com"},{"Instagram","https://www.instagram.com"},{"X","https://x.com"}};
@@ -246,6 +306,39 @@ final class Browser {
         GridLayout.LayoutParams lp=new GridLayout.LayoutParams(); lp.width=w; c.setLayoutParams(lp);
         return c;
     }
+    /** Hold on a link, a picture or a video: open, copy, download, play in ReX player. */
+    boolean longPress(Tab t){
+        WebView.HitTestResult h=t.web.getHitTestResult(); String extra=h==null?null:h.getExtra(); int type=h==null?0:h.getType();
+        if(type==WebView.HitTestResult.SRC_ANCHOR_TYPE&&extra!=null){ linkMenu(extra); return true; }
+        if((type==WebView.HitTestResult.IMAGE_TYPE||type==WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE)&&extra!=null){ imageMenu(extra,t); return true; }
+        float d=a.getResources().getDisplayMetrics().density;
+        t.web.evaluateJavascript("(function(){var r=window.devicePixelRatio||1;var e=document.elementFromPoint("+t.tx+"/r,"+t.ty+"/r);while(e&&e.tagName!=='VIDEO'){var v=e.querySelector&&e.querySelector('video');if(v){e=v;break;}e=e.parentElement;}if(!e)return '';return e.currentSrc||e.src||'blob';})()",r->{
+            if(r==null||r.length()<3) return; String src=r.substring(1,r.length()-1); videoMenu(src,t); });
+        return false;
+    }
+    void copy(String s){ android.content.ClipboardManager cm=(android.content.ClipboardManager)a.getSystemService(android.content.Context.CLIPBOARD_SERVICE); if(cm!=null) cm.setPrimaryClip(android.content.ClipData.newPlainText("link",s)); a.toast("Link copied"); }
+    void linkMenu(String link){
+        a.dialog().setTitle(link).setItems(new String[]{"Open in new tab","Open in background tab","Copy link","Download link","Share link"},(d,w)->{
+            if(w==0) newTab(link);
+            else if(w==1){ Tab keep=cur; Tab n=newTab(link); select(keep); a.toast("Opened in a new tab"); }
+            else if(w==2) copy(link);
+            else if(w==3){ String name=URLUtil.guessFileName(link,null,null); Downloads.get(a).enqueue(name,"file",link,cur==null?null:cur.web.getSettings().getUserAgentString(),"","Browser","br:"+link,"",0,cur==null?null:cur.url); a.toast("Downloading "+name); }
+            else a.startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,link),"Share")); }).show();
+    }
+    void imageMenu(String img,Tab t){
+        a.dialog().setTitle("Picture").setItems(new String[]{"Open picture in new tab","Download picture","Copy picture link"},(d,w)->{
+            if(w==0) newTab(img);
+            else if(w==1){ String name=URLUtil.guessFileName(img,null,"image/*"); Downloads.get(a).enqueue(name,"file",img,t.web.getSettings().getUserAgentString(),"","Browser","br:"+img,"",0,t.url); a.toast("Downloading "+name); }
+            else copy(img); }).show();
+    }
+    void videoMenu(String src,Tab t){
+        Found f=null; if(src.startsWith("http")){ synchronized(t.videos){ f=t.videos.get(src); } if(f==null){ found(t,src,t.url,t.web.getSettings().getUserAgentString()); synchronized(t.videos){ f=t.videos.get(src); } } }
+        if(f==null) f=pick(t);
+        if(f==null){ a.toast("This video's link isn't known yet: let it play for a moment"); return; }
+        final Found ff=f;
+        a.dialog().setTitle("Video").setItems(new String[]{"Play in ReX player","Download","Copy video link","Open video in new tab"},(d,w)->{
+            if(w==0) play(ff.url,ff); else if(w==1) download(ff); else if(w==2) copy(ff.url); else newTab(ff.url); }).show();
+    }
     void addDial(){
         LinearLayout f=a.vbox(); f.setPadding(a.dp(20),a.dp(8),a.dp(20),0);
         EditText n=new EditText(a); n.setHint("Name"); n.setTextColor(MainActivity.TXT); n.setHintTextColor(MainActivity.MUT); f.addView(n);
@@ -274,6 +367,7 @@ final class Browser {
     }
     boolean back(){
         if(fullView!=null){ exitFull(); return true; }
+        if(tabsOpen){ closeTabs(); return true; }
         if(cur==null) return false;
         if(!cur.home&&cur.web.canGoBack()){ cur.web.goBack(); return true; }
         if(!cur.home){ showHome(); return true; }
@@ -298,6 +392,8 @@ final class Browser {
             t.url=u; t.title=v.getTitle()==null?u:v.getTitle();
             if(t==cur){ bar.setVisibility(View.GONE); if(!url.hasFocus()) url.setText(u); }
             addHistory(t.title,u);
+            if(adblock()){ String css=AdFilter.css(Uri.parse(u).getHost());
+                if(!css.isEmpty()) v.evaluateJavascript("(function(){try{var s=document.getElementById('rex-ab');if(!s){s=document.createElement('style');s.id='rex-ab';(document.head||document.documentElement).appendChild(s);}s.textContent="+JSONObject.quote(css)+";}catch(e){}})()",null); }
             // page videos that never go through the network list (blob players): ask the page for <video> sources
             v.evaluateJavascript("(function(){var o=[];document.querySelectorAll('video,video source').forEach(function(e){var s=e.currentSrc||e.src;if(s&&s.indexOf('blob:')!==0)o.push(s);});return o.join('\\n');})()",r->{
                 if(r==null) return; String s=r.replace("\"","").replace("\\n","\n");
@@ -306,7 +402,7 @@ final class Browser {
         }
         @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
             String u=r.getUrl().toString(); String host=r.getUrl().getHost();
-            if(adblock()&&host!=null&&blocked(host)&&!r.isForMainFrame()) return new WebResourceResponse("text/plain","UTF-8",new ByteArrayInputStream(new byte[0]));
+            if(adblock()&&host!=null&&!r.isForMainFrame()&&(blocked(host)||AdFilter.blocked(host,u))) return new WebResourceResponse("text/plain","UTF-8",new ByteArrayInputStream(new byte[0]));
             String low=u.toLowerCase(Locale.US).split("[?#]")[0];
             if(low.endsWith(".m3u8")||low.endsWith(".mpd")||low.endsWith(".mp4")||low.endsWith(".webm")||low.endsWith(".mkv")||low.endsWith(".m4v")||low.endsWith(".mov")){
                 Map<String,String> h=r.getRequestHeaders();
@@ -354,9 +450,34 @@ final class Browser {
     void updateFab(){
         if(dlFab==null) return;
         int n=cur==null?0:cur.videos.size();
-        dlFab.setVisibility(n>0&&!cur.home?View.VISIBLE:View.GONE);
+        dlFab.setVisibility(n>0&&!cur.home&&!tabsOpen?View.VISIBLE:View.GONE);
         dlBadge.setText(String.valueOf(n)); dlBadge.setVisibility(n>1?View.VISIBLE:View.GONE);
+        if(fabInfo!=null&&cur!=null){ String r=cur.playH>0?cur.playH+"p":""; String l=r+(cur.sizeLabel.isEmpty()?"":(r.isEmpty()?"":" · ")+cur.sizeLabel);
+            fabInfo.setText(l); fabInfo.setVisibility(l.isEmpty()?View.GONE:View.VISIBLE); }
     }
+    /** Every few seconds: which video is playing on the page (its address and height) and how big it is. */
+    final Runnable poll=new Runnable(){ public void run(){
+        try{
+            if(root!=null&&root.isAttachedToWindow()&&cur!=null&&!cur.home&&!cur.videos.isEmpty()&&!tabsOpen){
+                final Tab t=cur;
+                t.web.evaluateJavascript("(function(){var b=null,vs=document.querySelectorAll('video');for(var i=0;i<vs.length;i++){var v=vs[i];if(!b||(!v.paused&&b.paused)||v.videoHeight>b.videoHeight)b=v;}if(!b)return '';return (b.currentSrc||b.src||'')+'|'+(b.videoHeight||0);})()",r->{
+                    if(r==null||r.length()<3) return; String v=r.substring(1,r.length()-1); int bar2=v.lastIndexOf('|'); if(bar2<0) return;
+                    t.playSrc=v.substring(0,bar2); try{ t.playH=Integer.parseInt(v.substring(bar2+1)); }catch(Exception ignored){}
+                    Found f=pick(t); if(f!=null&&!f.url.equals(t.sizeFor)){ t.sizeFor=f.url; final String fu=f.url;
+                        Downloads.get(a).probeSize(f.url,f.ua,(bytes,est)->a.ui.post(()->{ if(fu.equals(t.sizeFor)){ t.sizeLabel=bytes>0?(est?"~":"")+Core.formatFileSize(bytes):""; if(t==cur) updateFab(); } })); }
+                    if(t==cur) updateFab(); });
+            }
+        }catch(Throwable ignored){}
+        a.ui.postDelayed(this,2500);
+    }};
+    /** The video to play / size: the one playing now if we know its address, else the newest one found. */
+    Found pick(Tab t){
+        List<Found> l; synchronized(t.videos){ l=new ArrayList<>(t.videos.values()); } if(l.isEmpty()) return null;
+        if(t.playSrc!=null&&t.playSrc.startsWith("http")) for(Found f:l) if(f.url.equals(t.playSrc)) return f;
+        Found best=null; for(Found f:l) if(best==null||"HLS".equals(f.type)&&!"HLS".equals(best.type)||f.at>best.at&&best.type.equals(f.type)) best=f;
+        return best;
+    }
+    void playNow(){ if(cur==null) return; Found f=pick(cur); if(f==null){ a.toast("No video found on this page yet"); return; } play(f.url,f); }
     /** The videos this page played or offered: play in ReX player, or download (HLS: pick the quality). */
     void showVideos(){
         if(cur==null) return;
@@ -415,6 +536,7 @@ final class Browser {
     void loadAdList(){
         if(adsLoaded) return; adsLoaded=true;
         Collections.addAll(ads,BUILT_IN);
+        new Thread(()->{ try{ if(!AdFilter.loaded) AdFilter.load(a,store); AdFilter.update(a,store,false); }catch(Throwable ignored){} },"adfilters").start();
         new Thread(()->{
             try{
                 File f=adFile();
@@ -474,6 +596,7 @@ final class Browser {
             {R.drawable.ic_bookmark,"Bookmarks",(Runnable)()->showList("Bookmarks","br_bm")},
             {R.drawable.ic_download,"Downloads",(Runnable)()->a.go("downloads")},
             {R.drawable.ic_l_shield,"Ad blocker · "+(adblock()?"On":"Off"),(Runnable)()->{ store.setPref("br_adblock",adblock()?"Off":"On"); a.toast("Ad blocker "+(adblock()?"on":"off")); if(cur!=null&&!cur.home) cur.web.reload(); }},
+            {R.drawable.ic_l_shield,"Ad filters",(Runnable)this::showFilters},
             {R.drawable.ic_l_desktop,"Desktop · "+(desktop()?"On":"Off"),(Runnable)()->{ store.setPref("br_desktop",desktop()?"Off":"On"); for(Tab t:tabs) applyUa(t.web); if(cur!=null&&!cur.home) cur.web.reload(); }},
             {R.drawable.ic_theme,"Dark pages · "+(dark()?"On":"Off"),(Runnable)()->{ store.setPref("br_dark",dark()?"Off":"On"); for(Tab t:tabs) applyDark(t.web); }},
             {R.drawable.ic_close,"Images · "+(noImages()?"Off":"On"),(Runnable)()->{ store.setPref("br_noimg",noImages()?"Off":"On"); for(Tab t:tabs) t.web.getSettings().setBlockNetworkImage(noImages()); if(cur!=null&&!cur.home) cur.web.reload(); }},
@@ -492,6 +615,25 @@ final class Browser {
             GridLayout.LayoutParams lp=new GridLayout.LayoutParams(); lp.width=cw; g.addView(c,lp);
         }
         d.show();
+    }
+    /** Filter lists (EasyList, uBlock, AdGuard…): on / off, add your own, update now. */
+    void showFilters(){
+        List<AdFilter.List1> ls=AdFilter.lists(store);
+        String[] names=new String[ls.size()]; boolean[] on=new boolean[ls.size()];
+        for(int i=0;i<names.length;i++){ AdFilter.List1 l=ls.get(i); names[i]=l.name+(l.rules>0?"  ·  "+l.rules:"")+(l.err.isEmpty()?"":"  ·  failed"); on[i]=l.on; }
+        a.dialog().setTitle("Ad filters · "+AdFilter.block.size()+" hosts").setMultiChoiceItems(names,on,(d,w,c)->on[w]=c)
+            .setPositiveButton("Save & update",(d,w)->{ for(int i=0;i<on.length;i++) ls.get(i).on=on[i]; AdFilter.save(store,ls); updateFilters(true); })
+            .setNeutralButton("Add list",(d,w)->{
+                EditText e=new EditText(a); e.setHint("https://…/filters.txt"); e.setTextColor(MainActivity.TXT); e.setHintTextColor(MainActivity.MUT); e.setSingleLine();
+                a.dialog().setTitle("Add a filter list").setView(a.wrap(e)).setPositiveButton("Add",(d2,w2)->{
+                    String u=e.getText().toString().trim(); if(!u.startsWith("http")){ a.toast("Enter a link"); return; }
+                    List<AdFilter.List1> l2=AdFilter.lists(store); AdFilter.List1 n=new AdFilter.List1(); n.url=u; n.on=true; n.name=Uri.parse(u).getHost(); l2.add(n); AdFilter.save(store,l2); updateFilters(true);
+                }).setNegativeButton("Cancel",null).show(); })
+            .setNegativeButton("Close",null).show();
+    }
+    void updateFilters(boolean force){
+        a.toast("Updating ad filters in the background…");
+        new Thread(()->{ String m=AdFilter.update(a,store,force); a.ui.post(()->{ a.toast(m); if(cur!=null&&!cur.home) cur.web.reload(); }); },"adfilters").start();
     }
     void findInPage(){
         if(cur==null||cur.home) return;

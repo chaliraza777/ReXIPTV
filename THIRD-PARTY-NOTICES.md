@@ -24,3 +24,6 @@ Link downloads use youtubedl-android (GPL-3.0) which bundles yt-dlp (Unlicense),
 
 ## StevenBlack/hosts
 The browser ad blocker downloads the unified hosts list from github.com/StevenBlack/hosts (MIT License, Copyright (c) Steven Black).
+
+## Ad block filter lists
+The browser can download filter lists chosen in its Ad filters menu (EasyList, EasyPrivacy, uBlock Origin uAssets, AdGuard, Peter Lowe, Fanboy, OISD, HaGeZi, DandelionSprout and others). They are fetched from their own sites at run time and keep their own licences (GPL-3.0 / CC BY-SA 3.0 / MIT and others); none is included in the app.
