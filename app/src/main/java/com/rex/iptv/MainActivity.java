@@ -876,7 +876,7 @@ public class MainActivity extends Activity {
     String dlTab="dl", dlKind="movie";
     final java.util.LinkedHashSet<String> dlSel=new java.util.LinkedHashSet<>(); Runnable dlRedraw=()->{};
     /** Selecting downloads: "d:<id>" for files, "y:<id>" for link/page videos. */
-    void toggleSel(String k){ if(!dlSel.remove(k)) dlSel.add(k); dlRedraw.run(); }
+    void toggleSel(String k){ if(!dlSel.remove(k)) dlSel.add(k); dlSig=""; dlRedraw.run(); }
     View selectBar(List<Downloads.Entry> list){
         LinearLayout bar=vbox(); bar.setPadding(dp(14),dp(12),dp(10),dp(12)); bar.setBackground(round(SURF,dp(16),GOLD,1));
         LinearLayout top=hbox(); top.setGravity(Gravity.CENTER_VERTICAL);
@@ -952,7 +952,7 @@ public class MainActivity extends Activity {
         Runnable tabs=()->{
             seg.removeAllViews(); kinds.removeAllViews();
             String[][] tb={{"dl","Downloads"},{"recent","Recent"},{"fav","Favorites"}};
-            for(String[] x:tb){ TextView c=chip(x[1],x[0].equals(dlTab)); c.setOnClickListener(v->{ dlTab=x[0]; drawAll[0].run(); });
+            for(String[] x:tb){ TextView c=chip(x[1],x[0].equals(dlTab)); c.setOnClickListener(v->{ dlTab=x[0]; dlSig=""; drawAll[0].run(); });
                 LinearLayout.LayoutParams l=new LinearLayout.LayoutParams(0,dp(38),1); l.rightMargin=dp(8); seg.addView(c,l); }
             kinds.setVisibility(View.GONE); // Recent / Favorites here are the browser's videos (IPTV has its own in each section)
             stats.setVisibility(dlTab.equals("dl")?View.VISIBLE:View.GONE);
@@ -978,6 +978,19 @@ public class MainActivity extends Activity {
             for(int i=0;i<3;i++){ LinearLayout b=vbox(); b.setPadding(dp(12),dp(10),dp(12),dp(10)); b.setBackground(round(SURF,dp(14),0,0));
                 b.addView(text(st[i][0],18,i==0?GOLD:TXT,true)); b.addView(text(st[i][1],11,MUT,false));
                 LinearLayout.LayoutParams l=new LinearLayout.LayoutParams(0,-2,1); if(i>0) l.leftMargin=dp(10); stats.addView(b,l); }
+            List<Ytdl.Job> js0; synchronized(Ytdl.jobs){ js0=new ArrayList<>(Ytdl.jobs); }
+            StringBuilder sig=new StringBuilder().append(dlSel.size()).append('|');
+            for(Ytdl.Job j:js0) sig.append(j.id).append(j.status).append(dlSel.contains("y:"+j.id)).append(j.pic).append(';');
+            for(Downloads.Entry e:list) sig.append(e.id).append(e.status).append(dlSel.contains("d:"+e.id)).append(e.fileName).append(e.logo).append(';');
+            if(sig.toString().equals(dlSig)&&body.getChildCount()>0){
+                for(Ytdl.Job j:js0){ View[] u=dlUi.get("y:"+j.id); if(u==null) continue;
+                    String st=j.status.equals("running")?(j.progress>0?ytLine(j):j.line!=null&&j.line.contains("[download]")?"Connecting…":"Starting…"):null;
+                    if(st!=null) ((TextView)u[0]).setText(st); moveLine(u[1],"y"+j.id,j.status.equals("done")?1:j.progress/100.0); }
+                for(Downloads.Entry e:list){ View[] u=dlUi.get("d:"+e.id); if(u==null) continue;
+                    ((TextView)u[0]).setText(Downloads.statusLabel(e)); moveLine(u[1],"d"+e.id,Downloads.DONE.equals(e.status)?1:Downloads.MISSING.equals(e.status)?0:e.percent()/100.0); }
+                return;
+            }
+            dlSig=sig.toString(); dlUi.clear();
             int keepY=0; if(body.getChildCount()>0&&body.getChildAt(0) instanceof ScrollView) keepY=body.getChildAt(0).getScrollY();
             body.removeAllViews();
             ScrollView sv=new ScrollView(this); LinearLayout l=vbox(); l.setPadding(dp(16),0,dp(16),dp(16)); sv.addView(l);
@@ -1005,7 +1018,7 @@ public class MainActivity extends Activity {
             body.removeAllViews();
             body.addView(browserVideos(dlTab.equals("fav")?"br_vfav":"br_vrecent",drawAll[0]),new FrameLayout.LayoutParams(-1,-1));
         };
-        Ytdl.load(this); // the saved link/page videos must be read before the first drawing (else the list looked empty until opened twice)
+        dlSig=""; Ytdl.load(this); // the saved link/page videos must be read before the first drawing (else the list looked empty until opened twice)
         drawAll[0].run();
         setScreen(col);
         dlListener=()->ui.post(()->{ if(System.currentTimeMillis()-lastDraw[0]>900) draw.run(); else { ui.removeCallbacks(draw); ui.postDelayed(draw,900); } });
@@ -1029,7 +1042,8 @@ public class MainActivity extends Activity {
         boolean done=Downloads.DONE.equals(e.status);
         boolean missing=Downloads.MISSING.equals(e.status);
         if(missing) s.setTextColor(0xFFF87171);
-        tc.addView(smoothLine("d"+e.id,done?1:missing?0:e.percent()/100.0),new LinearLayout.LayoutParams(-1,dp(4)));
+        View pl=smoothLine("d"+e.id,done?1:missing?0:e.percent()/100.0); tc.addView(pl,new LinearLayout.LayoutParams(-1,dp(4)));
+        dlUi.put("d:"+e.id,new View[]{s,pl});
         r.addView(tc,new LinearLayout.LayoutParams(0,-2,1));
         String cat=Downloads.category(e.fileName); boolean media=cat.equals("Videos")||cat.equals("Music");
         boolean app=FileNames.ext(e.fileName).matches("apk|xapk|apks|apkm");
@@ -1131,7 +1145,8 @@ public class MainActivity extends Activity {
             :j.status.equals("missing")?"File not found: it was deleted from the phone"
             :j.status.equals("done")?"Saved in Download/ReXIPTV"+(j.size>0?" · "+Core.formatFileSize(j.size):"")+(j.title.toLowerCase(Locale.US).endsWith(".mp3")?" · MP3":" · MP4"):j.status.equals("cancelled")?"Cancelled":j.status.equals("failed")?"Failed: "+j.error:"Waiting";
         TextView s2=text(st,12,j.status.equals("failed")||j.status.equals("missing")?0xFFF87171:MUT,false); s2.setMaxLines(2); s2.setPadding(0,dp(3),0,dp(6)); tc.addView(s2);
-        tc.addView(smoothLine("y"+j.id,j.status.equals("done")?1:j.progress/100.0),new LinearLayout.LayoutParams(-1,dp(4)));
+        View pl=smoothLine("y"+j.id,j.status.equals("done")?1:j.progress/100.0); tc.addView(pl,new LinearLayout.LayoutParams(-1,dp(4)));
+        dlUi.put("y:"+j.id,new View[]{s2,pl});
         r.addView(tc,new LinearLayout.LayoutParams(0,-2,1));
         if(j.status.equals("done")){
             TextView p=goldButton("Play"); p.setTextSize(13); p.setPadding(dp(14),0,dp(14),0);
@@ -2526,6 +2541,12 @@ public class MainActivity extends Activity {
     }
     /** Progress line that glides from its last value to the new one (no jumping between updates). */
     final Map<String,Float> lastLine=new HashMap<>();
+    String dlSig=""; final Map<String,View[]> dlUi=new HashMap<>();
+    void moveLine(View line,String key,double f){
+        float to=(float)Math.max(0,Math.min(1,f)); Float from=lastLine.get(key); if(from!=null&&from==to) return; lastLine.put(key,to);
+        View fill=((ViewGroup)line).getChildAt(0); fill.animate().cancel();
+        fill.animate().scaleX(to).setDuration(from!=null&&Math.abs(to-from)>0.3f?300:1000).setInterpolator(new android.view.animation.LinearInterpolator()).start();
+    }
     View smoothLine(String key,double f){
         float to=(float)Math.max(0,Math.min(1,f)); Float from=lastLine.get(key); lastLine.put(key,to);
         FrameLayout b=new FrameLayout(this); b.setBackground(round(LINE,dp(2),0,0));
