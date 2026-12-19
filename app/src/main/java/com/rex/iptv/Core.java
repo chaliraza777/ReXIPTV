@@ -522,11 +522,18 @@ public class Core {
         URL u=new URL(url.trim());
         if(!"http".equalsIgnoreCase(u.getProtocol())&&!"https".equalsIgnoreCase(u.getProtocol()))
             throw new Exception("Only http/https links are supported");
+        // App DNS (Settings → DNS): http goes to the IP the chosen DNS gives, with the real Host header
+        String hostHeader=null;
+        if("http".equalsIgnoreCase(u.getProtocol())){
+            String ip=Net.resolve(u.getHost());
+            if(ip!=null){ hostHeader=u.getHost()+(u.getPort()>0&&u.getPort()!=80?":"+u.getPort():""); u=new URL("http",ip,u.getPort(),u.getFile()); }
+        }
         HttpURLConnection c=(HttpURLConnection)u.openConnection();
         c.setConnectTimeout(20000); c.setReadTimeout(90000);
         c.setRequestProperty("User-Agent",ua==null||ua.trim().isEmpty()?"ReX IPTV/0.2":ua.trim());
         c.setRequestProperty("Accept-Encoding","gzip");
-        c.setInstanceFollowRedirects(true);
+        if(hostHeader!=null){ c.setRequestProperty("Host",hostHeader); c.setInstanceFollowRedirects(false); } // redirects: followed by hand (they need the DNS too)
+        else c.setInstanceFollowRedirects(true);
         return c;
     }
     /** Open and follow redirects manually, including http<->https hops
@@ -566,7 +573,7 @@ public class Core {
     }
     public static BufferedReader httpReader(String url) throws Exception { return httpReader(url,null); }
     public static BufferedReader httpReader(String url,String ua) throws Exception {
-        return new BufferedReader(new InputStreamReader(bodyStream(open(url,ua)),StandardCharsets.UTF_8),64*1024);
+        return new BufferedReader(new InputStreamReader(bodyStream(openFollowingRedirects(url,ua,null)),StandardCharsets.UTF_8),64*1024);
     }
     /** Sirf chhote jawabon ke liye (auth, EPG, episodes). Bari list ke liye streaming use karo. */
     public static String httpGet(String url) throws Exception { return httpGet(url,null); }

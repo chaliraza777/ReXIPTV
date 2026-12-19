@@ -1335,10 +1335,10 @@ public class PlayerActivity extends Activity {
         if(player!=null) return;
         // Ek hi player poori zindagi: har channel par naya ExoPlayer banana
         // decoder/memory kha kar TV chalte hue app gira deta tha.
-        DefaultHttpDataSource.Factory http=new DefaultHttpDataSource.Factory()
-            .setUserAgent(userAgent==null||userAgent.trim().isEmpty()?"ReX IPTV/0.2":userAgent.trim())
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(12000).setReadTimeoutMs(20000);
+        // OkHttp with the app DNS (Settings → DNS): streams work where the ISP's DNS blocks the server
+        Net.setMode(store.pref("dns","System"));
+        androidx.media3.datasource.okhttp.OkHttpDataSource.Factory http=new androidx.media3.datasource.okhttp.OkHttpDataSource.Factory((okhttp3.Call.Factory)Net.client())
+            .setUserAgent(userAgent==null||userAgent.trim().isEmpty()?"ReX IPTV/0.2":userAgent.trim());
         java.util.Map<String,String> hd=new java.util.HashMap<>();
         if(referer!=null&&!referer.isEmpty()){ // the server wants a referer with the stream
             hd.put("Referer",referer);

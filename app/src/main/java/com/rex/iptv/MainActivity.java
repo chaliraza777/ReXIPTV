@@ -81,7 +81,7 @@ public class MainActivity extends Activity {
     Core.Playlist active;
     final Map<String,List<Core.Item>> data=new ConcurrentHashMap<>();
     final Map<String,List<Core.Category>> cats=new ConcurrentHashMap<>();
-    volatile boolean loading=false;
+    volatile boolean loading=false, cacheLoading=false, refreshing=false;
     volatile int loadGen=0;
 
     FrameLayout content; LinearLayout navBar;
@@ -103,6 +103,7 @@ public class MainActivity extends Activity {
         Core.Store.installCrashHandler(this);
         store=new Core.Store(this);
         uiTextScale=Core.textScale(store.pref("text_size","Default"));
+        Net.setMode(store.pref("dns","System"));
         applyTheme(store.pref("color_theme","ReX Gold"));
         if(LIGHT&&Build.VERSION.SDK_INT>=26) getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         try{ REG=Typeface.createFromAsset(getAssets(),"fonts/regular.ttf"); BOLD=Typeface.createFromAsset(getAssets(),"fonts/bold.ttf"); }
@@ -132,8 +133,8 @@ public class MainActivity extends Activity {
         String aid=store.activeId();
         for(Core.Playlist p:playlists) if(p.id.equals(aid)) active=p;
         if(active==null&&!playlists.isEmpty()){ active=playlists.get(0); store.setActiveId(active.id); }
-        if(active!=null){ final Core.Playlist p0=active; loading=true;
-            io.execute(()->{ loadCache(p0); computeHome(); ui.post(()->{ loading=false; changed(); prefetchPictures(); if(needsRefresh()) loadActive(false); }); }); }
+        if(active!=null){ final Core.Playlist p0=active; loading=!loadHomeSnap(p0); // with a saved Home there is nothing to wait for on screen
+            io.execute(()->{ cacheLoading=true; loadCache(p0); computeHome(); cacheLoading=false; ui.post(()->{ loading=false; changed(); if(needsRefresh()) loadActive(false); }); }); }
         go("home");
         handleIntent(getIntent());
         ui.postDelayed(()->{ if(!isFinishing()&&!isDestroyed()) Updater.check(this,false); },4000);
@@ -151,7 +152,8 @@ public class MainActivity extends Activity {
     @Override protected void onResume(){
         super.onResume();
         if(active!=null&&!loading&&needsRefresh()) loadActive(false);
-        if(!loading&&!data.isEmpty()&&"home".equals(tab)) io.execute(()->{ homeRecent=recentItems(30); changed(); }); // Recently watched
+        if(!loading&&!data.isEmpty()&&"home".equals(tab)) io.execute(()->{ List<Core.Item> r=recentItems(30);
+            if(!keysOf(r).equals(keysOf(homeRecent))){ homeRecent=r; changed(); } }); // Recently watched: redraw only when it changed (keeps the scroll place)
     }
     @Override public void onBackPressed(){
         if(stack.size()>1){ stack.remove(stack.size()-1); restore(stack.get(stack.size()-1)); return; }
@@ -221,7 +223,6 @@ public class MainActivity extends Activity {
             } else heroBox.addView(hero(slides),new FrameLayout.LayoutParams(-1,-1));
         }
         LinearLayout topCol=vbox(); topCol.addView(homeTop(),new LinearLayout.LayoutParams(-1,dp(60)));
-        if(active!=null) topCol.addView(playlistBar(),new LinearLayout.LayoutParams(-1,-2));
         heroBox.addView(topCol,new FrameLayout.LayoutParams(-1,-2));
         if(active!=null){
             addRow(col,"New movies",homeMovies,"movie");
@@ -248,6 +249,7 @@ public class MainActivity extends Activity {
         TextView a=text("ReX",18,TXT,true); a.setText(android.text.Html.fromHtml("Re<font color='#F5B800'>X</font>",0)); nm.addView(a);
         TextView b=text("IPTV",9,GOLD,true); b.setLetterSpacing(0.3f); nm.addView(b);
         top.addView(nm,new LinearLayout.LayoutParams(-2,-2));
+        LinearLayout.LayoutParams cl=new LinearLayout.LayoutParams(-2,dp(32)); cl.leftMargin=dp(10); if(active!=null) top.addView(capsule(),cl);
         top.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
         top.addView(iconBtn(R.drawable.ic_search,"Search",v->go("movie")));
         top.addView(iconBtn(R.drawable.ic_settings,"Settings",v->push(this::showSettings)));
@@ -311,7 +313,10 @@ public class MainActivity extends Activity {
         drawDots.run();
         vp.registerOnPageChangeCallback(new ViewPager2.OnPageChangeCallback(){ @Override public void onPageSelected(int p){ drawDots.run(); } });
         Runnable[] auto=new Runnable[1];
-        auto[0]=()->{ if(!vp.isAttachedToWindow()) return; if(vp.getScrollState()==ViewPager2.SCROLL_STATE_IDLE) vp.setCurrentItem((vp.getCurrentItem()+1)%slides.size(),true); ui.postDelayed(auto[0],6000); };
+        auto[0]=()->{ ui.removeCallbacks(auto[0]); if(!vp.isAttachedToWindow()) return; if(vp.getScrollState()==ViewPager2.SCROLL_STATE_IDLE) vp.setCurrentItem((vp.getCurrentItem()+1)%slides.size(),true); ui.postDelayed(auto[0],6000); };
+        vp.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){ // back on Home: the slider moves again
+            public void onViewAttachedToWindow(View v){ ui.removeCallbacks(auto[0]); ui.postDelayed(auto[0],6000); }
+            public void onViewDetachedFromWindow(View v){ ui.removeCallbacks(auto[0]); } });
         ui.postDelayed(auto[0],6000);
         return box;
     }
@@ -366,11 +371,12 @@ public class MainActivity extends Activity {
         onDataChanged=draw[0];
     }
     volatile int searchTok=0;
+    static List<String> keysOf(List<Core.Item> l){ List<String> o=new ArrayList<>(); if(l!=null) for(Core.Item it:l) o.add(it.key()); return o; }
     View catsView(String kind){
         if(active==null) return emptyMsg("Add a playlist first","Add playlist",()->addPlaylistSheet());
         List<Core.Item> all=data.get(kind);
         List<Core.Category> cl=cats.get(kind);
-        if((all==null||all.isEmpty())&&loading) return loadingView();
+        if((all==null||all.isEmpty())&&(loading||cacheLoading)) return loadingView();
         if(all==null||all.isEmpty()) return emptyMsg("Nothing here in this playlist",null,null);
         Map<String,Integer> counts=new HashMap<>();
         for(Core.Item it:all) counts.merge(it.categoryId,1,Integer::sum);
@@ -935,9 +941,11 @@ public class MainActivity extends Activity {
         LinearLayout g=group();
         g.addView(setRow(R.drawable.ic_playlist,"Playlists",active==null?"":active.name,v->push(this::showPlaylists)));
         g.addView(setRow(R.drawable.ic_guide,"Program guide","",v->{ List<Core.Item> all=data.get("live"); if(all==null||all.isEmpty()){ toast("No channels yet"); return; } push(()->showGuide("All channels",all)); }));
-        g.addView(setRow(R.drawable.ic_refresh,"Update playlist",loading?"Updating…":"",v->{ if(active!=null) loadActive(true); }));
+        g.addView(setRow(R.drawable.ic_refresh,"Update playlist",refreshing?"Updating…":"",v->{ if(active!=null) loadActive(true); }));
         g.addView(setRow(R.drawable.ic_history,"Update EPG data","",v->{ epg.clear(); epgAt.clear(); toast("The program guide will load fresh"); }));
         g.addView(setRow(R.drawable.ic_tune,"Additional settings","",v->push(this::showAdditional)));
+        g.addView(setRow(R.drawable.ic_l_globe,"DNS",store.pref("dns","System"),v->pick("DNS (for blocked servers, VPN or not)",Net.MODES,store.pref("dns","System"),x->{
+            store.setPref("dns",x); Net.setMode(x); failedAt.clear(); hostSlow.clear(); hostScheme.clear(); toast("DNS: "+x); showSettings(); })));
         g.addView(setRow(R.drawable.ic_backup,"Backup & restore","",v->push(this::showBackup)));
         g.addView(setRow(R.drawable.ic_delete,"Data deletion","",v->push(this::showDataDeletion)));
         g.addView(setRow(R.drawable.ic_theme,"Color theme",store.pref("color_theme","ReX Gold"),v->pick("Color theme",new String[]{"ReX Gold","Black","White"},store.pref("color_theme","ReX Gold"),x->{ store.setPref("color_theme",x); recreate(); })));
@@ -1199,9 +1207,10 @@ public class MainActivity extends Activity {
     void refreshTop(){ if(!stack.isEmpty()) stack.get(stack.size()-1).build.run(); }
     void switchTo(Core.Playlist p){
         if(active!=null&&active.id.equals(p.id)) return;
-        active=p; store.setActiveId(p.id); data.clear(); cats.clear(); loadGen++; loading=false;
-        loading=true; final int g=loadGen;
-        io.execute(()->{ loadCache(p); computeHome(); ui.post(()->{ if(g!=loadGen) return; loading=false; changed(); prefetchPictures(); if(data.isEmpty()||needsRefresh()) loadActive(false); }); });
+        active=p; store.setActiveId(p.id); data.clear(); cats.clear(); loadGen++; loading=false; refreshing=false;
+        homeSlides=new ArrayList<>(); homeMovies=new ArrayList<>(); homeSeries=new ArrayList<>(); homeRecent=new ArrayList<>();
+        loading=!loadHomeSnap(p); final int g=loadGen;
+        io.execute(()->{ cacheLoading=true; loadCache(p); computeHome(); cacheLoading=false; ui.post(()->{ if(g!=loadGen) return; loading=false; changed(); if(data.isEmpty()||needsRefresh()) loadActive(false); }); });
     }
 
     // ================= ADD PLAYLIST =================
@@ -1462,9 +1471,9 @@ public class MainActivity extends Activity {
     }
     void loadActive(boolean manual){
         if(active==null) return;
-        if(loading&&!manual) return;
+        if(refreshing&&!manual) return;
         final Core.Playlist p=active; final int gen=++loadGen;
-        loading=true;
+        loading=data.isEmpty(); refreshing=true; // with a list on screen the update is silent
         for(String k:new String[]{"movie","series","live"}) loadState.put(k,p.kindEnabled(k)?"Waiting…":"Off");
         if(manual) ui.post(()->toast("Updating in the background…")); // never in front: lists fill in as they arrive
         changed();
@@ -1500,7 +1509,7 @@ public class MainActivity extends Activity {
                 p.updatedAt=System.currentTimeMillis(); p.lastError="";
                 store.savePlaylists(playlists);
                 if(gen==loadGen){
-                    computeHome(); loading=false; changed(); ui.post(this::hideUpdating); ui.post(this::prefetchPictures);
+                    computeHome(); loading=false; refreshing=false; changed(); ui.post(this::hideUpdating);
                     if(manual) ui.post(()->toast("Playlist updated"));
                     saveList(p); // after the screen is free: a big list takes a while to write
                 }
@@ -1509,7 +1518,7 @@ public class MainActivity extends Activity {
                 p.lastError=String.valueOf(e.getMessage()); store.savePlaylists(playlists);
                 ui.post(()->toast(data.isEmpty()?"Playlist could not load: "+e.getMessage():"Update failed, the saved list is still here"));
             }finally{
-                if(gen==loadGen&&loading){ loading=false; changed(); ui.post(this::hideUpdating); }
+                if(gen==loadGen){ refreshing=false; if(loading){ loading=false; changed(); ui.post(this::hideUpdating); } }
             }
         });
     }
@@ -1603,13 +1612,16 @@ public class MainActivity extends Activity {
             View dv=new View(this); dv.setBackgroundColor(LINE); LinearLayout.LayoutParams dl=new LinearLayout.LayoutParams(-1,1); dl.leftMargin=dp(20); list.addView(dv,dl);
         }
         int maxH=(int)(getResources().getDisplayMetrics().heightPixels*0.5f);
-        col.addView(sv,new LinearLayout.LayoutParams(-1,Math.min(maxH,dp(74)*Math.max(1,playlists.size()))));
+        col.addView(sv,new LinearLayout.LayoutParams(-1,Math.min(maxH,Math.max(dp(74)*Math.max(1,playlists.size()),dp(300)))));
         TextView add=goldButton("+  Add playlist"); add.setOnClickListener(v->{ d.dismiss(); addPlaylistSheet(); });
         LinearLayout.LayoutParams al=new LinearLayout.LayoutParams(-1,dp(48)); al.setMargins(dp(16),dp(14),dp(16),0); col.addView(add,al);
         d.setContentView(col);
         android.view.Window w=d.getWindow();
         if(w!=null){ w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
-            w.setLayout(getResources().getDisplayMetrics().widthPixels-dp(28),-2); w.setDimAmount(0.6f); w.addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND); }
+            w.setLayout(getResources().getDisplayMetrics().widthPixels-dp(28),-2); w.setDimAmount(0.6f); w.addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            w.setGravity(Gravity.TOP|Gravity.CENTER_HORIZONTAL); // drops down under the capsule, like v1
+            android.view.WindowManager.LayoutParams a=w.getAttributes(); a.y=dp(58); w.setAttributes(a);
+            w.setWindowAnimations(android.R.style.Animation_Dialog); }
         d.show();
     }
     void playlistSheet(){
@@ -1660,7 +1672,25 @@ public class MainActivity extends Activity {
             for(Core.Item it:merge(m,s)) if(it.logo!=null&&!it.logo.trim().isEmpty()) sl.add(it);
             Collections.sort(sl,(x,y)->Long.compare(y.added,x.added));
             homeSlides=sl.size()>8?new ArrayList<>(sl.subList(0,8)):sl; homeMovies=m; homeSeries=s; homeRecent=recentItems(30);
+            saveHomeSnap();
         }catch(Throwable ignored){}
+    }
+    /** Small copy of Home (slider + rows) so it shows the moment the app opens; the big list loads behind it. */
+    File homeSnapFile(Core.Playlist p){ return new File(getFilesDir(),"home_"+Integer.toHexString(p.id.hashCode())+".json"); }
+    static JSONArray itemsJson(List<Core.Item> l) throws Exception { JSONArray a=new JSONArray(); if(l!=null) for(Core.Item it:l)
+        a.put(new JSONArray().put(nz(it.id)).put(nz(it.name)).put(nz(it.logo)).put(nz(it.category)).put(nz(it.categoryId)).put(nz(it.url)).put(nz(it.kind)).put(nz(it.ext)).put(it.added).put(nz(it.rating))); return a; }
+    static List<Core.Item> itemsFrom(JSONArray a){ List<Core.Item> o=new ArrayList<>(); if(a!=null) for(int i=0;i<a.length();i++){ JSONArray r=a.optJSONArray(i); if(r==null) continue;
+        Core.Item it=new Core.Item(r.optString(0),r.optString(1),r.optString(2),r.optString(3),r.optString(4),r.optString(5),r.optString(6)); it.ext=r.optString(7); it.added=r.optLong(8); it.rating=r.optString(9); o.add(it); } return o; }
+    void saveHomeSnap(){
+        Core.Playlist p=active; if(p==null||(homeSlides.isEmpty()&&homeMovies.isEmpty()&&homeSeries.isEmpty())) return; // never write over a good Home with an empty one
+        try{ JSONObject o=new JSONObject(); o.put("slides",itemsJson(homeSlides)); o.put("movies",itemsJson(homeMovies)); o.put("series",itemsJson(homeSeries)); o.put("recent",itemsJson(homeRecent));
+            File f=homeSnapFile(p), t=new File(f.getPath()+".tmp"); try(FileOutputStream fo=new FileOutputStream(t)){ fo.write(o.toString().getBytes("UTF-8")); } t.renameTo(f); }catch(Throwable ignored){}
+    }
+    boolean loadHomeSnap(Core.Playlist p){
+        try{ File f=homeSnapFile(p); if(!f.exists()) return false;
+            JSONObject o=new JSONObject(new String(java.nio.file.Files.readAllBytes(f.toPath()),"UTF-8"));
+            homeSlides=itemsFrom(o.optJSONArray("slides")); homeMovies=itemsFrom(o.optJSONArray("movies")); homeSeries=itemsFrom(o.optJSONArray("series")); homeRecent=itemsFrom(o.optJSONArray("recent"));
+            return !homeSlides.isEmpty()||!homeMovies.isEmpty(); }catch(Throwable t){ return false; }
     }
     static List<Core.Item> merge(List<Core.Item> a,List<Core.Item> b){
         List<Core.Item> o=new ArrayList<>(); if(a!=null) o.addAll(a); if(b!=null) o.addAll(b); return o;
