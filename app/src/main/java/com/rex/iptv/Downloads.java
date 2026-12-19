@@ -43,7 +43,8 @@ import java.util.concurrent.Executors;
 public class Downloads {
     public static final String QUEUED="queued", DOWNLOADING="downloading",
         PAUSED="paused", CANCELLED="cancelled", FAILED="failed", DONE="done",
-        WAITING="waiting"; // Wi-Fi only and the phone is on mobile data
+        WAITING="waiting", // Wi-Fi only and the phone is on mobile data
+        MISSING="missing"; // downloaded, then deleted outside the app (gallery, file manager)
 
     public static class Entry {
         public String id="", title="", kind="movie", url="", userAgent="",
@@ -122,9 +123,9 @@ public class Downloads {
             JSONArray a=new JSONArray(store.getSecret("downloads","[]"));
             for(int i=0;i<a.length();i++){
                 Entry e=Entry.fromJson(a.optJSONObject(i));
-                if(e.id.isEmpty()||e.url.isEmpty()) continue;
+                if(e.id.isEmpty()||(e.url.isEmpty()&&!e.key.startsWith("local:"))) continue;
                 long len=fileLength(e);
-                if(DONE.equals(e.status)&&len<0) e.status=FAILED;
+                if((DONE.equals(e.status)||FAILED.equals(e.status)&&e.downloaded>0&&e.downloaded>=e.total&&e.total>0)&&len<0) e.status=MISSING;
                 if(!DONE.equals(e.status)&&e.partProgress.isEmpty())
                     e.downloaded=Math.max(0,len);
                 entries.add(e);
@@ -637,6 +638,21 @@ public class Downloads {
         persist(true); changed(); updateNotification();
     }
     /** Resume by the user: allowed on mobile data even with Wi-Fi only on. */
+    /** Look again for downloaded files (they may have been deleted in the gallery). */
+    public void recheck(){
+        boolean ch=false;
+        for(Entry e:list()){ if(DONE.equals(e.status)&&!e.error.startsWith("Making")&&fileLength(e)<0){ e.status=MISSING; ch=true; } else if(MISSING.equals(e.status)&&fileLength(e)>=0){ e.status=DONE; ch=true; } }
+        if(ch){ persist(true); changed(); }
+    }
+    /** Start a finished / missing / failed download again from zero. */
+    public void redownload(String id){
+        Entry e=byId(id); if(e==null||e.url.isEmpty()) return;
+        try{ deleteFile(e); }catch(Throwable ignored){}
+        e.uri=""; e.downloaded=0; e.total=0; e.segmentsDone=0; e.partProgress=""; e.error=""; e.status=QUEUED;
+        e.pauseFlag=false; e.cancelFlag=false;
+        persist(true); changed(); startService();
+        pool.execute(()->runDownload(e));
+    }
     public void resume(String id){
         Entry e=byId(id); if(e==null||DONE.equals(e.status)) return;
         e.allowData=true;
@@ -677,37 +693,54 @@ public class Downloads {
         return e;
     }
     // ---- videos that many players cannot open (TS, FLV, AVI, MPEG…) become MP4, without re-encoding when possible ----
-    static final String CONVERT_EXT="ts|m2ts|mts|flv|f4v|avi|mpg|mpeg|vob|3g2";
+    static final String CONVERT_EXT="ts|m2ts|mts|flv|f4v|avi|mpg|mpeg|vob|3g2|wmv|asf|m4v|mov";
     public static boolean convertOn(Core.Store st){ return !"Off".equals(st.pref("dl_to_mp4","On")); }
     void maybeConvert(Entry e){
         try{ if(!convertOn(store)||!FileNames.ext(e.fileName).matches(CONVERT_EXT)) return; }catch(Throwable t){ return; }
-        new android.os.Handler(android.os.Looper.getMainLooper()).post(()->convertToMp4(e));
+        convertToMp4(e);
     }
-    @androidx.annotation.OptIn(markerClass=androidx.media3.common.util.UnstableApi.class)
+    /** ffmpeg (bundled with the link downloader) rewrites the file as MP4 without re-encoding. It also mends the
+     *  timestamp jumps of joined HLS pieces, which made TS files run too fast and then stop. */
     void convertToMp4(Entry e){
-        String in=playUri(e); if(in==null) return;
-        final java.io.File out=new java.io.File(ctx.getCacheDir(),"conv_"+e.id+".mp4");
-        out.delete();
-        e.error="Converting to MP4…"; changed();
-        try{
-            androidx.media3.transformer.Transformer t=new androidx.media3.transformer.Transformer.Builder(ctx)
-                .addListener(new androidx.media3.transformer.Transformer.Listener(){
-                    @Override public void onCompleted(androidx.media3.transformer.Composition c,androidx.media3.transformer.ExportResult r){
-                        pool.execute(()->{ try{
-                            String nx=FileNames.ext(e.fileName); String base=e.fileName.substring(0,e.fileName.length()-nx.length()-1);
-                            try(InputStream i2=new FileInputStream(out);
-                                java.io.OutputStream o2=(e.uri!=null&&e.uri.startsWith("content://"))?ctx.getContentResolver().openOutputStream(Uri.parse(e.uri),"wt"):new FileOutputStream(e.path)){
-                                byte[] b=new byte[1<<20]; int n; while((n=i2.read(b))>0) o2.write(b,0,n); }
-                            e.total=out.length(); e.downloaded=e.total;
-                            renameEntry(e,base+".mp4"); e.error="";
-                        }catch(Throwable x){ e.error="Could not convert: plays as it is"; } finally{ out.delete(); persist(true); changed(); } });
-                    }
-                    @Override public void onError(androidx.media3.transformer.Composition c,androidx.media3.transformer.ExportResult r,androidx.media3.transformer.ExportException x){
-                        out.delete(); e.error="Could not convert: plays as it is"; persist(true); changed();
-                    }
-                }).build();
-            t.start(androidx.media3.common.MediaItem.fromUri(Uri.parse(in)),out.getAbsolutePath());
-        }catch(Throwable x){ e.error=""; changed(); }
+        pool.execute(()->{
+            String in=playUri(e); if(in==null) return;
+            File out=new File(ctx.getCacheDir(),"conv_"+e.id+".mp4"); out.delete();
+            e.error="Making MP4…"; changed();
+            boolean ok=false;
+            try{ ok=ffmpegToMp4(ctx,Uri.parse(in),out,false); if(!ok){ out.delete(); ok=ffmpegToMp4(ctx,Uri.parse(in),out,true); } }catch(Throwable ignored){}
+            try{
+                if(ok&&out.length()>0){
+                    String nx=FileNames.ext(e.fileName); String base=e.fileName.substring(0,e.fileName.length()-nx.length()-1);
+                    try(InputStream i2=new FileInputStream(out);
+                        java.io.OutputStream o2=(e.uri!=null&&e.uri.startsWith("content://"))?ctx.getContentResolver().openOutputStream(Uri.parse(e.uri),"wt"):new FileOutputStream(e.path)){
+                        byte[] b=new byte[1<<20]; int n; while((n=i2.read(b))>0) o2.write(b,0,n); }
+                    e.total=out.length(); e.downloaded=e.total;
+                    renameEntry(e,base+".mp4"); e.error="";
+                } else e.error="Kept as it was (could not make MP4)";
+            }catch(Throwable x){ e.error="Kept as it was (could not make MP4)"; }
+            finally{ out.delete(); persist(true); changed(); }
+        });
+    }
+    /** Runs ffmpeg with the file on its input pipe (works for content:// files too). audio=true re-encodes the sound to AAC. */
+    static boolean ffmpegToMp4(Context c,Uri src,File out,boolean audio) throws Exception {
+        Ytdl.init(c);
+        File bin=new File(c.getApplicationInfo().nativeLibraryDir,"libffmpeg.so");
+        if(!bin.exists()) return false;
+        File pk=new File(c.getNoBackupFilesDir(),"youtubedl-android/packages");
+        List<String> cmd=new ArrayList<>(java.util.Arrays.asList(bin.getAbsolutePath(),"-hide_banner","-nostdin","-y","-fflags","+genpts+discardcorrupt","-i","pipe:0","-map","0:v?","-map","0:a?","-c:v","copy"));
+        cmd.addAll(audio?java.util.Arrays.asList("-c:a","aac","-b:a","160k"):java.util.Arrays.asList("-c:a","copy"));
+        cmd.addAll(java.util.Arrays.asList("-avoid_negative_ts","make_zero","-movflags","+faststart","-f","mp4",out.getAbsolutePath()));
+        cmd.remove("-nostdin");
+        ProcessBuilder pb=new ProcessBuilder(cmd); pb.redirectErrorStream(true);
+        pb.environment().put("LD_LIBRARY_PATH",new File(pk,"python/usr/lib").getAbsolutePath()+":"+new File(pk,"ffmpeg/usr/lib").getAbsolutePath());
+        Process p=pb.start();
+        Thread drain=new Thread(()->{ try(InputStream es=p.getInputStream()){ byte[] b=new byte[8192]; while(es.read(b)>0){} }catch(Throwable ignored){} }); drain.start();
+        try(InputStream i=c.getContentResolver().openInputStream(src); java.io.OutputStream o=p.getOutputStream()){
+            byte[] b=new byte[1<<20]; int n; while((n=i.read(b))>0) o.write(b,0,n);
+        }catch(Throwable ignored){}
+        boolean done=p.waitFor(30,java.util.concurrent.TimeUnit.MINUTES);
+        if(!done){ p.destroy(); return false; }
+        return p.exitValue()==0&&out.length()>1000;
     }
     public void delete(String id){
         Entry e=byId(id); if(e==null) return;
@@ -851,7 +884,8 @@ public class Downloads {
     }
 
     static final int HLS_PARALLEL=16;   // stream pieces are small: 16 at once
-    static final int PARALLEL_PARTS=8;   // 8 connections at once (faster); older downloads keep their own count
+    static final int PARALLEL_PARTS=8;   // default connections at once; Settings → "Connections per download"
+    int threads(){ try{ return Math.max(1,Math.min(16,Integer.parseInt(store.pref("dl_threads","8").trim()))); }catch(Throwable t){ return PARALLEL_PARTS; } }
     static final long PARALLEL_MIN=16L*1024*1024;
     static long[] parseParts(String v){
         if(v==null||v.trim().isEmpty()) return null;
@@ -916,7 +950,7 @@ public class Downloads {
             }
             if(total>=PARALLEL_MIN){
                 e.total=total;
-                downloadParallel(e,total,new long[PARALLEL_PARTS]);
+                downloadParallel(e,total,new long[threads()]);
                 return;
             }
             downloadSingle(e,0,null);
@@ -994,9 +1028,9 @@ public class Downloads {
         persist(true); changed();
         try(Output out=openOutput(e)){
             if(first==0){ out.channel.truncate(0); writeFully(out.channel,new byte[1],1,total-1); }
-            ExecutorService workers=Executors.newFixedThreadPool(PARALLEL_PARTS);
+            final int T=threads(); ExecutorService workers=Executors.newFixedThreadPool(T);
             List<java.util.concurrent.Future<?>> futures=new ArrayList<>();
-            for(int w=0;w<PARALLEL_PARTS;w++) futures.add(workers.submit(()->{
+            for(int w=0;w<T;w++) futures.add(workers.submit(()->{
                 byte[] buf=new byte[256*1024];
                 while(!e.pauseFlag&&!e.cancelFlag&&failure.get()==null){
                     long k=next.getAndIncrement(); if(k>=n) break;
@@ -1063,7 +1097,7 @@ public class Downloads {
     }
     private void downloadParallel(Entry e,long total,long[] progress) throws Exception {
         // a download started with 4 parts resumes with 4 (its saved ranges), new ones use 8
-        int parts=progress.length>0?progress.length:PARALLEL_PARTS;
+        int parts=progress.length>0?progress.length:threads();
         long[][] ranges=partRanges(total,parts);
         final long[] prog=progress;
         e.total=total;
@@ -1475,6 +1509,7 @@ public class Downloads {
             case PAUSED: return "Paused"+(e.total>0?" · "+e.percent()+"% of "+Core.formatFileSize(e.total):"");
             case CANCELLED: return "Cancelled";
             case FAILED: return "Failed";
+            case MISSING: return "File not found: it was deleted from the phone";
             case DONE: { String x=FileNames.ext(e.fileName); return "Downloaded"+(e.total>0?" · "+Core.formatFileSize(e.total):"")+(x.isEmpty()?"":" · "+x.toUpperCase(java.util.Locale.US))+(e.error!=null&&!e.error.isEmpty()?" · "+e.error:""); }
             default: return e.status;
         }

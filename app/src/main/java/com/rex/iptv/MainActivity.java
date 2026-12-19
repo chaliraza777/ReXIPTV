@@ -951,6 +951,14 @@ public class MainActivity extends Activity {
             body.removeAllViews();
             ScrollView sv=new ScrollView(this); LinearLayout l=vbox(); l.setPadding(dp(16),0,dp(16),dp(16)); sv.addView(l);
             l.addView(linkCard());
+            try{ android.os.PowerManager pm=(android.os.PowerManager)getSystemService(POWER_SERVICE);
+                if(pm!=null&&!pm.isIgnoringBatteryOptimizations(getPackageName())&&!"1".equals(store.pref("dl_batt_hide","0"))){
+                    LinearLayout bt=hbox(); bt.setGravity(Gravity.CENTER_VERTICAL); bt.setPadding(dp(14),dp(10),dp(6),dp(10)); bt.setBackground(round(SURF,dp(14),0,0));
+                    TextView bx=text("Battery saving can stop downloads when the app is in the background.",12,MUT,false); bt.addView(bx,new LinearLayout.LayoutParams(0,-2,1));
+                    TextView allow=text("Allow",13,GOLD,true); allow.setPadding(dp(10),dp(6),dp(10),dp(6));
+                    allow.setOnClickListener(v->{ try{ startActivity(new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,android.net.Uri.parse("package:"+getPackageName()))); }catch(Throwable t){ try{ startActivity(new Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); }catch(Throwable ignored){} } });
+                    bt.addView(allow); bt.addView(iconBtn(R.drawable.ic_close,"Hide",v->{ store.setPref("dl_batt_hide","1"); bt.setVisibility(View.GONE); }));
+                    LinearLayout.LayoutParams bl=new LinearLayout.LayoutParams(-1,-2); bl.bottomMargin=dp(10); l.addView(bt,bl); } }catch(Throwable ignored){}
             List<Ytdl.Job> js; synchronized(Ytdl.jobs){ js=new ArrayList<>(Ytdl.jobs); }
             for(Ytdl.Job j:js) l.addView(jobRow(j));
             if(list.isEmpty()&&js.isEmpty()){ TextView t=text("No downloads yet. Open a movie or episode and tap download, or paste a video link above.",13,MUT,false); t.setPadding(0,dp(10),0,0); l.addView(t); }
@@ -969,6 +977,7 @@ public class MainActivity extends Activity {
         dlListener=()->ui.post(()->{ if(System.currentTimeMillis()-lastDraw[0]>900) draw.run(); else { ui.removeCallbacks(draw); ui.postDelayed(draw,900); } });
         dm.addListener(dlListener);
         Ytdl.load(this);
+        io.execute(()->dm.recheck());
         Downloads.Listener dl0=dlListener; Ytdl.listener=()->dl0.onDownloadsChanged();
         if(!stack.isEmpty()) stack.get(stack.size()-1).keep=false;
     }
@@ -984,12 +993,17 @@ public class MainActivity extends Activity {
         TextView t=text(e.title,14,TXT,true); t.setSingleLine(); t.setEllipsize(TextUtils.TruncateAt.END); tc.addView(t);
         TextView s=text(Downloads.statusLabel(e),12,MUT,false); s.setPadding(0,dp(3),0,dp(6)); s.setMaxLines(2); tc.addView(s);
         boolean done=Downloads.DONE.equals(e.status);
-        tc.addView(progressLine(done?1:e.percent()/100.0),new LinearLayout.LayoutParams(-1,dp(4)));
+        boolean missing=Downloads.MISSING.equals(e.status);
+        if(missing) s.setTextColor(0xFFF87171);
+        tc.addView(smoothLine("d"+e.id,done?1:missing?0:e.percent()/100.0),new LinearLayout.LayoutParams(-1,dp(4)));
         r.addView(tc,new LinearLayout.LayoutParams(0,-2,1));
         String cat=Downloads.category(e.fileName); boolean media=cat.equals("Videos")||cat.equals("Music");
         boolean app=FileNames.ext(e.fileName).matches("apk|xapk|apks|apkm");
         if(!media){ img.setImageResource(app?R.drawable.ic_download:R.drawable.ic_folder); img.setScaleType(ImageView.ScaleType.CENTER); img.setColorFilter(GOLD); }
-        if(done){
+        if(missing){
+            TextView p=goldButton("Download again"); p.setTextSize(12); p.setPadding(dp(12),0,dp(12),0); p.setOnClickListener(v->dm.redownload(e.id));
+            r.addView(p,new LinearLayout.LayoutParams(-2,dp(36)));
+        } else if(done){
             TextView p=goldButton(media?"Play":app?"Install":"Open"); p.setTextSize(13); p.setPadding(dp(14),0,dp(14),0); p.setOnClickListener(v->{ if(media) playDownloaded(e); else openDownloaded(e); });
             r.addView(p,new LinearLayout.LayoutParams(-2,dp(36)));
         } else if(Downloads.DOWNLOADING.equals(e.status)||Downloads.QUEUED.equals(e.status)){
@@ -1001,11 +1015,16 @@ public class MainActivity extends Activity {
         } else {
             r.addView(iconBtn(R.drawable.ic_play,"Resume",v->dm.resume(e.id)));
         }
-        r.setOnLongClickListener(v->{ dialog().setTitle(e.title).setItems(new String[]{done?(media?"Play":"Open"):"Watch now","Open with another app","Delete"},(d,w)->{
-            if(w==0){ if(done){ if(media) playDownloaded(e); else openDownloaded(e); } else watchWhileDownloading(e); }
-            else if(w==1) openDownloaded(e);
-            else confirm("Delete "+e.title+"? The file is removed from your phone too.",()->dm.delete(e.id)); }).show(); return true; });
-        r.setOnClickListener(v->{ if(done){ if(media) playDownloaded(e); else openDownloaded(e); } else if(media) watchWhileDownloading(e); });
+        r.setOnLongClickListener(v->{
+            List<String> it=new ArrayList<>(); List<Runnable> run=new ArrayList<>();
+            if(done){ it.add(media?"Play":app?"Install":"Open"); run.add(()->{ if(media) playDownloaded(e); else openDownloaded(e); });
+                it.add("Open with another app"); run.add(()->openDownloaded(e)); }
+            else if(!missing&&media){ it.add("Watch now"); run.add(()->watchWhileDownloading(e)); }
+            if(!e.url.isEmpty()){ it.add("Download again"); run.add(()->confirm(done?"Download "+e.title+" again? The saved file is replaced.":"Download "+e.title+" again from the start?",()->dm.redownload(e.id)));
+                it.add("Copy link"); run.add(()->{ android.content.ClipboardManager cm=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE); if(cm!=null) cm.setPrimaryClip(android.content.ClipData.newPlainText("link",e.url)); toast("Copied"); }); }
+            it.add("Delete"); run.add(()->confirm("Delete "+e.title+"?"+(done?" The file is removed from your phone too.":""),()->dm.delete(e.id)));
+            dialog().setTitle(e.title).setItems(it.toArray(new String[0]),(d,w)->run.get(w).run()).show(); return true; });
+        r.setOnClickListener(v->{ if(missing) dm.redownload(e.id); else if(done){ if(media) playDownloaded(e); else openDownloaded(e); } else if(media) watchWhileDownloading(e); });
         return r;
     }
     // ---- downloads from any link (yt-dlp) ----
@@ -1071,7 +1090,7 @@ public class MainActivity extends Activity {
         String st=j.status.equals("running")?(j.progress>0?ytLine(j):"Starting…")
             :j.status.equals("done")?"Saved in Download/ReXIPTV":j.status.equals("cancelled")?"Cancelled":j.status.equals("failed")?"Failed: "+j.error:"Waiting";
         TextView s2=text(st,12,j.status.equals("failed")?0xFFF87171:MUT,false); s2.setMaxLines(2); s2.setPadding(0,dp(3),0,dp(6)); tc.addView(s2);
-        tc.addView(progressLine(j.status.equals("done")?1:j.progress/100.0),new LinearLayout.LayoutParams(-1,dp(4)));
+        tc.addView(smoothLine("y"+j.id,j.status.equals("done")?1:j.progress/100.0),new LinearLayout.LayoutParams(-1,dp(4)));
         r.addView(tc,new LinearLayout.LayoutParams(0,-2,1));
         if(j.status.equals("done")){
             TextView p=goldButton("Play"); p.setTextSize(13); p.setPadding(dp(14),0,dp(14),0);
@@ -1220,6 +1239,7 @@ public class MainActivity extends Activity {
         g.addView(setRow(0,"Hidden categories","",v->push(this::showHidden)));
         prefRow(g,"Downloads on Wi-Fi only","dl_wifi_only","Off",new String[]{"Off","On"});
         prefRow(g,"Turn TS, FLV, AVI, MPEG into MP4","dl_to_mp4","On",new String[]{"On","Off"});
+        prefRow(g,"Connections per download","dl_threads","8",new String[]{"1","2","4","8","16"});
         g.addView(setRow(0,"Update link downloader (yt-dlp)","",v->updateYtdl()));
         l.addView(g);
         l.addView(section("PICTURES")); g=group();
@@ -2440,6 +2460,17 @@ public class MainActivity extends Activity {
         e.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         e.setCompoundDrawablesWithIntrinsicBounds(tint(R.drawable.ic_search,MUT),null,null,null); e.setCompoundDrawablePadding(dp(10));
         e.setPadding(dp(14),0,dp(14),0); e.setBackground(round(SURF,dp(23),LINE,1)); return e;
+    }
+    /** Progress line that glides from its last value to the new one (no jumping between updates). */
+    final Map<String,Float> lastLine=new HashMap<>();
+    View smoothLine(String key,double f){
+        float to=(float)Math.max(0,Math.min(1,f)); Float from=lastLine.get(key); lastLine.put(key,to);
+        FrameLayout b=new FrameLayout(this); b.setBackground(round(LINE,dp(2),0,0));
+        View fill=new View(this); fill.setBackground(round(GOLD,dp(2),0,0)); fill.setPivotX(0);
+        b.addView(fill,new FrameLayout.LayoutParams(-1,-1));
+        fill.setScaleX(from==null?to:from);
+        if(from!=null&&from!=to) fill.animate().scaleX(to).setDuration(Math.abs(to-from)>0.3f?300:1000).setInterpolator(new android.view.animation.LinearInterpolator()).start();
+        return b;
     }
     View progressLine(double f){
         FrameLayout b=new FrameLayout(this); b.setBackground(round(LINE,dp(2),0,0));
