@@ -9,6 +9,8 @@ A fresh ReX IPTV for Android (private).
 - **Downloads**: saved in Download/ReXIPTV. **Watch** starts playing while the file is still downloading.
 - **Posters**: the picture your provider gives, cached on the phone. Movies play on tap; hold a movie for Details, Download or Favorites.
 - **TV guide**: open a channel category and tap the guide button: 3 hours of programmes with a gold line at now. Channel lists show what is on now.
+- **Download from a link**: paste a video link from any site in Downloads: Watch it now, or save video (best / 720p / 480p) or sound only (MP3). Uses yt-dlp.
+- **Sort, hide, lock**: sort categories and lists; hold a category to hide it or lock it with a PIN.
 - **Settings**: playlists (Xtream or M3U), refresh, update schedule, Wi-Fi only downloads, clear picture cache.
 
 Builds run in GitHub Actions: a commit with `[beta]` makes a test pre-release, `[release]` makes a release.

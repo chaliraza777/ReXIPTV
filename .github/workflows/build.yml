@@ -76,8 +76,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          APK=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
-          test -n "$APK"
+          ls app/build/outputs/apk/release/*.apk
           VER=$(grep -o 'versionName = "[^"]*"' app/build.gradle.kts | cut -d'"' -f2)
           VC=$(( ${{ github.run_number }} + 100 ))
           # release notes: the commit message without the [beta]/[release] tag, plus the build number for the in-app updater
@@ -85,10 +84,10 @@ jobs:
           printf '\n\nvc:%s\n' "$VC" >> notes.md
           if [ "${{ steps.mode.outputs.kind }}" = "beta" ]; then
             TAG="v$VER-test.${{ github.run_number }}"
-            cp "$APK" "ReXIPTV-$TAG.apk"
-            gh release create "$TAG" "ReXIPTV-$TAG.apk" --prerelease --title "ReX IPTV $VER test ${{ github.run_number }}" --notes-file notes.md
+            for f in app/build/outputs/apk/release/*.apk; do case "$f" in *arm64*) cp "$f" "ReXIPTV-$TAG-arm64.apk";; *armeabi*) cp "$f" "ReXIPTV-$TAG-arm32.apk";; esac; done
+            gh release create "$TAG" ReXIPTV-$TAG-*.apk --prerelease --title "ReX IPTV $VER test ${{ github.run_number }}" --notes-file notes.md
           else
             TAG="v$VER"
-            cp "$APK" "ReXIPTV-$TAG.apk"
-            gh release create "$TAG" "ReXIPTV-$TAG.apk" --title "ReX IPTV $TAG" --notes-file notes.md
+            for f in app/build/outputs/apk/release/*.apk; do case "$f" in *arm64*) cp "$f" "ReXIPTV-$TAG-arm64.apk";; *armeabi*) cp "$f" "ReXIPTV-$TAG-arm32.apk";; esac; done
+            gh release create "$TAG" ReXIPTV-$TAG-*.apk --title "ReX IPTV $TAG" --notes-file notes.md
           fi

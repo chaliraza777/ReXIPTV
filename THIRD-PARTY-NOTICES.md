@@ -18,3 +18,6 @@ having the right to use it.
 
 ## Plus Jakarta Sans
 The app font is Plus Jakarta Sans (SIL Open Font License 1.1), fetched from github.com/google/fonts at build time.
+
+## yt-dlp, youtubedl-android, Python, FFmpeg
+Link downloads use youtubedl-android (GPL-3.0) which bundles yt-dlp (Unlicense), Python (PSF) and FFmpeg (LGPL/GPL).

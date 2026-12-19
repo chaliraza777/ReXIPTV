@@ -79,10 +79,15 @@ public class MainActivity extends Activity {
 
     FrameLayout content; LinearLayout navBar;
     static Typeface REG, BOLD;
+    float uiTextScale=1f;
     FrameLayout overlay; boolean overlayOn=false;
     final Map<String,String> loadState=new ConcurrentHashMap<>();
     String tab="home";
-    final ArrayList<Runnable> stack=new ArrayList<>();
+    /** A screen on the back stack: kept as built, so Back returns to the same scroll place. */
+    static class Screen { Runnable build; View view; Runnable onData; int ver; boolean keep=true; }
+    final ArrayList<Screen> stack=new ArrayList<>();
+    int dataVer=0;
+    Screen scr(Runnable r){ Screen s=new Screen(); s.build=r; return s; }
     Runnable onDataChanged; // the open screen redraws itself when the list changes
     Downloads.Listener dlListener;
 
@@ -90,6 +95,7 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         Core.Store.installCrashHandler(this);
         store=new Core.Store(this);
+        uiTextScale=Core.textScale(store.pref("text_size","Default"));
         try{ REG=Typeface.createFromAsset(getAssets(),"fonts/regular.ttf"); BOLD=Typeface.createFromAsset(getAssets(),"fonts/bold.ttf"); }
         catch(Throwable t){ REG=Typeface.create("sans-serif",Typeface.NORMAL); BOLD=Typeface.create("sans-serif",Typeface.BOLD); }
         getWindow().setStatusBarColor(BG); getWindow().setNavigationBarColor(SURF);
@@ -137,7 +143,7 @@ public class MainActivity extends Activity {
         if(!loading&&!data.isEmpty()&&"home".equals(tab)) io.execute(()->{ homeRecent=recentItems(30); changed(); }); // Recently watched
     }
     @Override public void onBackPressed(){
-        if(stack.size()>1){ stack.remove(stack.size()-1); stack.get(stack.size()-1).run(); return; }
+        if(stack.size()>1){ stack.remove(stack.size()-1); restore(stack.get(stack.size()-1)); return; }
         if(!"home".equals(tab)){ go("home"); return; }
         super.onBackPressed();
     }
@@ -153,7 +159,18 @@ public class MainActivity extends Activity {
             default: push(this::showHome);
         }
     }
-    void push(Runnable screen){ stack.add(screen); screen.run(); }
+    void push(Runnable screen){
+        if(!stack.isEmpty()) stack.get(stack.size()-1).onData=onDataChanged;
+        stack.add(scr(screen)); screen.run();
+    }
+    void restore(Screen sc){
+        if(sc.view==null||!sc.keep){ sc.build.run(); return; }
+        if(dlListener!=null){ Downloads.get(this).removeListener(dlListener); dlListener=null; }
+        if(sc.view.getParent() instanceof ViewGroup) ((ViewGroup)sc.view.getParent()).removeView(sc.view);
+        content.removeAllViews(); content.addView(sc.view,new FrameLayout.LayoutParams(-1,-1));
+        onDataChanged=sc.onData;
+        if(sc.ver!=dataVer&&onDataChanged!=null) onDataChanged.run();
+    }
     void drawNav(){
         navBar.removeAllViews();
         String[][] items={{"home","Home"},{"live","Live TV"},{"movie","Movies"},{"series","Series"},{"downloads","Downloads"}};
@@ -169,9 +186,10 @@ public class MainActivity extends Activity {
         }
     }
     void setScreen(View v){
-        if(dlListener!=null){ Downloads.get(this).removeListener(dlListener); dlListener=null; }
+        if(dlListener!=null){ Downloads.get(this).removeListener(dlListener); dlListener=null; Ytdl.listener=null; }
         onDataChanged=null;
         content.removeAllViews(); content.addView(v,new FrameLayout.LayoutParams(-1,-1));
+        if(!stack.isEmpty()){ Screen top=stack.get(stack.size()-1); top.view=v; top.ver=dataVer; }
     }
 
     // ================= HOME =================
@@ -186,7 +204,7 @@ public class MainActivity extends Activity {
             List<Core.Item> slides=homeSlides;
             if(slides.isEmpty()){
                 LinearLayout w=vbox(); w.setGravity(Gravity.CENTER);
-                if(loading){ w.addView(new ProgressBar(this),new LinearLayout.LayoutParams(-2,-2)); TextView lt=text("Loading your playlist…",14,MUT,false); lt.setPadding(0,dp(10),0,0); w.addView(lt,new LinearLayout.LayoutParams(-2,-2)); }
+                if(loading){ w.addView(new ProgressBar(this),new LinearLayout.LayoutParams(-2,-2)); TextView lt=text("Loading your playlist…\n"+statusLine(),14,MUT,false); lt.setGravity(Gravity.CENTER); lt.setLineSpacing(dp(4),1f); lt.setPadding(0,dp(10),0,0); w.addView(lt,new LinearLayout.LayoutParams(-2,-2)); }
                 else w.addView(text("No movies or series in this playlist",14,MUT,false),new LinearLayout.LayoutParams(-2,-2));
                 heroBox.addView(w,new FrameLayout.LayoutParams(-1,-1));
             } else heroBox.addView(hero(slides),new FrameLayout.LayoutParams(-1,-1));
@@ -297,7 +315,7 @@ public class MainActivity extends Activity {
         LinearLayout head=hbox(); head.setPadding(dp(16),dp(14),dp(16),dp(8)); head.setGravity(Gravity.CENTER_VERTICAL);
         head.addView(text(title,17,TXT,true),new LinearLayout.LayoutParams(0,-2,1));
         if(seeAllKind!=null){ TextView all=text("See all",13,GOLD,true); all.setPadding(dp(8),dp(6),0,dp(6));
-            all.setOnClickListener(v->{ tab=seeAllKind; drawNav(); stack.clear(); stack.add(()->showCats(seeAllKind)); push(()->showList(seeAllKind,"__new","New "+(seeAllKind.equals("movie")?"movies":"series"))); });
+            all.setOnClickListener(v->{ tab=seeAllKind; drawNav(); stack.clear(); Screen cs=scr(()->showCats(seeAllKind)); stack.add(cs); push(()->showList(seeAllKind,"__new","New "+(seeAllKind.equals("movie")?"movies":"series"))); });
             head.addView(all); }
         col.addView(head);
         RecyclerView rv=new RecyclerView(this);
@@ -310,7 +328,7 @@ public class MainActivity extends Activity {
     // ================= CATEGORIES =================
     void showCats(String kind){
         LinearLayout col=vbox();
-        col.addView(topBar(kindTitle(kind),false,kind.equals("live")?null:null));
+        col.addView(topBar(kindTitle(kind),false,iconBtn(R.drawable.ic_sort,"Sort",v->pickSort("Sort categories","sort_cats",new String[]{"original","name_asc","name_desc","count_desc","count_asc"},new String[]{"As the provider sends","Name A–Z","Name Z–A","Most items first","Fewest items first"}))));
         EditText search=searchBox("Search "+kindTitle(kind).toLowerCase(Locale.US));
         LinearLayout.LayoutParams sl=new LinearLayout.LayoutParams(-1,dp(46)); sl.setMargins(dp(16),0,dp(16),dp(10));
         col.addView(search,sl);
@@ -344,7 +362,12 @@ public class MainActivity extends Activity {
         rows.add(new String[]{"__fav","Favorites",fmtN(favItems(kind).size()),"fav"});
         rows.add(new String[]{"__recent",kind.equals("live")?"Recently watched":"Continue watching",fmtN(recentOf(kind).size()),"recent"});
         if(!kind.equals("live")) rows.add(new String[]{"__new",kind.equals("movie")?"New releases":"New series","","new"});
-        if(cl!=null) for(Core.Category c:cl){ Integer n=counts.get(c.id); if(n!=null&&n>0) rows.add(new String[]{c.id,c.name,fmtN(n),""}); }
+        Set<String> hid=active==null?new HashSet<>():store.hiddenCats(active.id,kind);
+        int pinned=rows.size();
+        if(cl!=null) for(Core.Category c:cl){ Integer n=counts.get(c.id); if(n!=null&&n>0&&!hid.contains(c.id)) rows.add(new String[]{c.id,c.name,String.valueOf(n),""}); }
+        Core.sortCategoryRows(rows,store.pref("sort_cats","original"),pinned);
+        for(int i=pinned;i<rows.size();i++) rows.get(i)[2]=fmtN(Integer.parseInt(rows.get(i)[2]));
+        Set<String> locked=active==null?new HashSet<>():store.lockedCats(active.id,kind);
         RecyclerView rv=new RecyclerView(this); rv.setLayoutManager(new LinearLayoutManager(this));
         rv.setPadding(dp(16),0,dp(16),dp(16)); rv.setClipToPadding(false);
         rv.setAdapter(new RecyclerView.Adapter<RecyclerView.ViewHolder>(){
@@ -371,7 +394,10 @@ public class MainActivity extends Activity {
                 else { badge.setText(initials(r[1])); badge.setTextColor(MUT); }
                 ((TextView)v.findViewById(2)).setText(r[1]);
                 TextView c=v.findViewById(3); c.setText(r[2]); c.setVisibility(r[2].isEmpty()?View.GONE:View.VISIBLE);
-                v.setOnClickListener(x->push(()->showList(kind,r[0],r[1])));
+                boolean lk=locked.contains(r[0]);
+                ((TextView)v.findViewById(2)).setText(lk?"🔒 "+r[1]:r[1]);
+                v.setOnClickListener(x->{ if(lk) askPin(()->push(()->showList(kind,r[0],r[1]))); else push(()->showList(kind,r[0],r[1])); });
+                v.setOnLongClickListener(x->{ if(r[0].startsWith("__")) return false; catMenu(kind,r[0],r[1]); return true; });
             }
             @Override public int getItemCount(){ return rows.size(); }
         });
@@ -388,9 +414,11 @@ public class MainActivity extends Activity {
     // ================= LIST =================
     void showList(String kind,String catId,String title){
         LinearLayout col=vbox();
-        List<Core.Item> items=itemsFor(kind,catId);
-        View guideBtn=kind.equals("live")&&!items.isEmpty()&&isXtream()?iconBtn(R.drawable.ic_guide,"TV guide",v->push(()->showGuide(title,items))):null;
-        col.addView(topBar(title+(items.isEmpty()?"":" · "+fmtN(items.size())),true,guideBtn));
+        List<Core.Item> items=sorted(itemsFor(kind,catId),catId);
+        LinearLayout right=hbox();
+        if(kind.equals("live")&&!items.isEmpty()&&isXtream()) right.addView(iconBtn(R.drawable.ic_guide,"TV guide",v->push(()->showGuide(title,items))));
+        right.addView(iconBtn(R.drawable.ic_sort,"Sort",v->pickSort("Sort list","sort_items",new String[]{"original","name_asc","name_desc","newest","rating"},new String[]{"As the provider sends","Name A–Z","Name Z–A","Newest first","Best rated first"})));
+        col.addView(topBar(title+(items.isEmpty()?"":" · "+fmtN(items.size())),true,right));
         FrameLayout body=new FrameLayout(this); col.addView(body,new LinearLayout.LayoutParams(-1,0,1));
         body.addView(items.isEmpty()?emptyMsg(catId.equals("__fav")?"No favorites yet. Tap the heart on anything to add it.":catId.equals("__recent")?"Nothing watched yet":"Nothing in this category",null,null):itemsView(kind,items),new FrameLayout.LayoutParams(-1,-1));
         setScreen(col);
@@ -458,7 +486,7 @@ public class MainActivity extends Activity {
             star.setImageResource(fav?R.drawable.ic_star:R.drawable.ic_star_border); star.setColorFilter(fav?GOLD:MUT);
             star.setOnClickListener(x->{ toggleFav(it); notifyItemChanged(h.getBindingAdapterPosition()); });
             v.setOnClickListener(x->play(it,items,null));
-            v.setOnLongClickListener(x->{ toggleFav(it); notifyItemChanged(h.getBindingAdapterPosition()); toast(favSet().contains(it.key())?"Added to Favorites":"Removed from Favorites"); return true; });
+            v.setOnLongClickListener(x->{ itemMenu(it); return true; });
         }
         @Override public int getItemCount(){ return items.size(); }
     }
@@ -514,13 +542,18 @@ public class MainActivity extends Activity {
     }
     void itemMenu(Core.Item it){
         boolean fav=favSet().contains(it.key());
-        if("series".equals(it.kind)){
-            dialog().setTitle(cleanName(it.name)).setItems(new String[]{"Open",fav?"Remove from Favorites":"Add to Favorites"},(d,w)->{
-                if(w==0) push(()->showSeries(it)); else toggleFav(it); }).show();
+        if("live".equals(it.kind)){
+            dialog().setTitle(it.name).setItems(new String[]{"Play",fav?"Remove from Favorites":"Add to Favorites","Picture"},(d,w)->{
+                if(w==0) play(it,null,null); else if(w==1){ toggleFav(it); changed(); } else toast(pictureInfo(it)); }).show();
             return;
         }
-        dialog().setTitle(cleanName(it.name)).setItems(new String[]{"Play","Details","Download",fav?"Remove from Favorites":"Add to Favorites"},(d,w)->{
-            if(w==0) play(it,null,null); else if(w==1) push(()->showMovie(it)); else if(w==2) download(it,it.name,"movie"); else toggleFav(it); }).show();
+        if("series".equals(it.kind)){
+            dialog().setTitle(cleanName(it.name)).setItems(new String[]{"Open",fav?"Remove from Favorites":"Add to Favorites","Picture"},(d,w)->{
+                if(w==0) push(()->showSeries(it)); else if(w==1) toggleFav(it); else toast(pictureInfo(it)); }).show();
+            return;
+        }
+        dialog().setTitle(cleanName(it.name)).setItems(new String[]{"Play","Details","Download",fav?"Remove from Favorites":"Add to Favorites","Picture"},(d,w)->{
+            if(w==0) play(it,null,null); else if(w==1) push(()->showMovie(it)); else if(w==2) download(it,it.name,"movie"); else if(w==3) toggleFav(it); else toast(pictureInfo(it)); }).show();
     }
     String badgeOf(Core.Item it){
         String n=it.name==null?"":it.name.toUpperCase(Locale.US);
@@ -737,8 +770,11 @@ public class MainActivity extends Activity {
                 b.addView(text(st[i][0],18,i==0?GOLD:TXT,true)); b.addView(text(st[i][1],11,MUT,false));
                 LinearLayout.LayoutParams l=new LinearLayout.LayoutParams(0,-2,1); if(i>0) l.leftMargin=dp(10); stats.addView(b,l); }
             body.removeAllViews();
-            if(list.isEmpty()){ body.addView(emptyMsg("No downloads yet. Open a movie or episode and tap the download button.",null,null)); return; }
             ScrollView sv=new ScrollView(this); LinearLayout l=vbox(); l.setPadding(dp(16),0,dp(16),dp(16)); sv.addView(l);
+            l.addView(linkCard());
+            List<Ytdl.Job> js; synchronized(Ytdl.jobs){ js=new ArrayList<>(Ytdl.jobs); }
+            for(Ytdl.Job j:js) l.addView(jobRow(j));
+            if(list.isEmpty()&&js.isEmpty()){ TextView t=text("No downloads yet. Open a movie or episode and tap download, or paste a video link above.",13,MUT,false); t.setPadding(0,dp(10),0,0); l.addView(t); }
             for(Downloads.Entry e:list) l.addView(downloadRow(e));
             TextView note=text("Saved in Download/ReXIPTV. Tap Watch to play while it is still downloading.",12,MUT,false); note.setPadding(0,dp(8),0,0); l.addView(note);
             body.addView(sv);
@@ -747,6 +783,9 @@ public class MainActivity extends Activity {
         setScreen(col);
         dlListener=()->ui.post(()->{ if(System.currentTimeMillis()-lastDraw[0]>900) draw.run(); else { ui.removeCallbacks(draw); ui.postDelayed(draw,900); } });
         dm.addListener(dlListener);
+        Ytdl.load(this);
+        Downloads.Listener dl0=dlListener; Ytdl.listener=()->dl0.onDownloadsChanged();
+        if(!stack.isEmpty()) stack.get(stack.size()-1).keep=false;
     }
     View downloadRow(Downloads.Entry e){
         Downloads dm=Downloads.get(this);
@@ -780,6 +819,70 @@ public class MainActivity extends Activity {
         r.setOnClickListener(v->{ if(done) playDownloaded(e); else watchWhileDownloading(e); });
         return r;
     }
+    // ---- downloads from any link (yt-dlp) ----
+    String linkText="";
+    View linkCard(){
+        LinearLayout c=vbox(); c.setPadding(dp(14),dp(12),dp(14),dp(14)); c.setBackground(round(SURF,dp(16),0x66F5B800,1));
+        LinearLayout.LayoutParams cl=new LinearLayout.LayoutParams(-1,-2); cl.bottomMargin=dp(12); c.setLayoutParams(cl);
+        c.addView(text("Download from a link",15,TXT,true));
+        TextView sub=text("Paste a video link from any site: watch it now, or save the video or its sound.",12,MUT,false); sub.setPadding(0,dp(4),0,dp(10)); c.addView(sub);
+        EditText e=new EditText(this); e.setHint("https://…"); e.setText(linkText); e.setTextColor(TXT); e.setHintTextColor(0xFF6B6F78); e.setTextSize(14); e.setSingleLine();
+        e.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI); e.setPadding(dp(12),0,dp(12),0); e.setBackground(round(SURF2,dp(12),LINE,1));
+        e.addTextChangedListener(new TextWatcher(){ public void beforeTextChanged(CharSequence a,int b,int c2,int d){} public void onTextChanged(CharSequence a,int b,int c2,int d){} public void afterTextChanged(Editable x){ linkText=x.toString(); } });
+        LinearLayout row=hbox(); row.setGravity(Gravity.CENTER_VERTICAL);
+        row.addView(e,new LinearLayout.LayoutParams(0,dp(46),1));
+        TextView paste=text("Paste",13,GOLD,true); paste.setPadding(dp(12),0,dp(4),0); paste.setGravity(Gravity.CENTER);
+        paste.setOnClickListener(v->{ android.content.ClipboardManager cm=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+            if(cm!=null&&cm.hasPrimaryClip()&&cm.getPrimaryClip().getItemCount()>0){ CharSequence t=cm.getPrimaryClip().getItemAt(0).coerceToText(this); e.setText(t==null?"":t.toString().trim()); } });
+        row.addView(paste,new LinearLayout.LayoutParams(-2,dp(46)));
+        c.addView(row);
+        LinearLayout btns=hbox(); btns.setPadding(0,dp(10),0,0);
+        TextView watch=goldButton("Watch"); TextView save=text("Download",15,GOLD,true); save.setGravity(Gravity.CENTER); save.setBackground(round(Color.TRANSPARENT,dp(14),GOLD,2));
+        btns.addView(watch,new LinearLayout.LayoutParams(0,dp(46),1));
+        LinearLayout.LayoutParams sl=new LinearLayout.LayoutParams(0,dp(46),1); sl.leftMargin=dp(10); btns.addView(save,sl);
+        c.addView(btns);
+        watch.setOnClickListener(v->{ String u=e.getText().toString().trim(); if(!u.startsWith("http")){ toast("Paste a link first"); return; }
+            toast("Getting the video…");
+            io.execute(()->{ try{ String[] r=Ytdl.watchUrl(this,u);
+                    ui.post(()->{ Intent in=new Intent(this,PlayerActivity.class); in.putExtra("url",r[0]); in.putExtra("title",r[1]); in.putExtra("kind","movie");
+                        in.putExtra("key","link:"+u); in.putExtra("streamId",""); in.putExtra("logo",""); in.putExtra("noMini",true);
+                        try{ startActivity(in); }catch(Throwable t){ toast("Video could not start"); } }); }
+                catch(Throwable t){ String m=Ytdl.cause(t); ui.post(()->toast("Could not play this link: "+m)); } }); });
+        save.setOnClickListener(v->{ String u=e.getText().toString().trim(); if(!u.startsWith("http")){ toast("Paste a link first"); return; }
+            String[] labels={"Video · best (up to 1080p)","Video · 720p","Video · 480p","Sound only (MP3)"}; String[] modes={"best","720","480","audio"};
+            dialog().setTitle("Download").setItems(labels,(d,w)->{
+                Ytdl.Job j=new Ytdl.Job(); j.id="L"+System.currentTimeMillis(); j.url=u; j.mode=modes[w]; j.title=u;
+                synchronized(Ytdl.jobs){ Ytdl.jobs.add(0,j); }
+                linkText=""; Ytdl.changed(this);
+                io.execute(()->Ytdl.run(getApplicationContext(),j));
+                toast("Downloading. The first time takes a little longer.");
+            }).show(); });
+        return c;
+    }
+    View jobRow(Ytdl.Job j){
+        LinearLayout r=hbox(); r.setGravity(Gravity.CENTER_VERTICAL); r.setPadding(dp(12),dp(10),dp(6),dp(10)); r.setBackground(round(SURF,dp(16),0,0));
+        LinearLayout.LayoutParams rl=new LinearLayout.LayoutParams(-1,-2); rl.bottomMargin=dp(10); r.setLayoutParams(rl);
+        ImageView ic=new ImageView(this); ic.setImageResource("audio".equals(j.mode)?R.drawable.ic_audio:R.drawable.ic_l_link); ic.setColorFilter(GOLD);
+        r.addView(ic,new LinearLayout.LayoutParams(dp(28),dp(28)));
+        LinearLayout tc=vbox(); tc.setPadding(dp(12),0,dp(6),0);
+        TextView t=text(j.title,14,TXT,true); t.setMaxLines(2); t.setEllipsize(TextUtils.TruncateAt.END); tc.addView(t);
+        String st=j.status.equals("running")?(j.progress>0?String.format(Locale.US,"%.0f%%",j.progress)+(j.eta>0?" · "+j.eta+" s left":""):"Starting…")
+            :j.status.equals("done")?"Saved in Download/ReXIPTV":j.status.equals("cancelled")?"Cancelled":j.status.equals("failed")?"Failed: "+j.error:"Waiting";
+        TextView s2=text(st,12,j.status.equals("failed")?0xFFF87171:MUT,false); s2.setMaxLines(2); s2.setPadding(0,dp(3),0,dp(6)); tc.addView(s2);
+        tc.addView(progressLine(j.status.equals("done")?1:j.progress/100.0),new LinearLayout.LayoutParams(-1,dp(4)));
+        r.addView(tc,new LinearLayout.LayoutParams(0,-2,1));
+        if(j.status.equals("done")){
+            TextView p=goldButton("Play"); p.setTextSize(13); p.setPadding(dp(14),0,dp(14),0);
+            p.setOnClickListener(v->{ Intent in=new Intent(this,PlayerActivity.class); in.putExtra("url",j.uri); in.putExtra("title",j.title); in.putExtra("kind","movie");
+                in.putExtra("key","link:"+j.url); in.putExtra("streamId",""); in.putExtra("logo",""); in.putExtra("noMini",true); try{ startActivity(in); }catch(Throwable t2){ toast("Could not open"); } });
+            r.addView(p,new LinearLayout.LayoutParams(-2,dp(36)));
+        } else if(j.status.equals("running")) r.addView(iconBtn(R.drawable.ic_close,"Cancel",v->Ytdl.cancel(j)));
+        r.setOnLongClickListener(v->{ dialog().setTitle(j.title).setItems(new String[]{"Remove from list","Copy link"},(d,w)->{
+            if(w==0){ if(j.status.equals("running")) Ytdl.cancel(j); synchronized(Ytdl.jobs){ Ytdl.jobs.remove(j); } Ytdl.changed(this); }
+            else { android.content.ClipboardManager cm=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE); if(cm!=null) cm.setPrimaryClip(android.content.ClipData.newPlainText("link",j.url)); toast("Copied"); } }).show(); return true; });
+        return r;
+    }
+    void updateYtdl(){ toast("Updating yt-dlp…"); io.execute(()->{ String m=Ytdl.update(this); ui.post(()->toast(m)); }); }
     void watchWhileDownloading(Downloads.Entry e){
         Downloads dm=Downloads.get(this);
         boolean windowed=e.partProgress!=null&&e.partProgress.startsWith("w:");
@@ -816,49 +919,256 @@ public class MainActivity extends Activity {
         LinearLayout g=group();
         for(Core.Playlist p:playlists){
             boolean on=active!=null&&p.id.equals(active.id);
-            g.addView(setRow(R.drawable.ic_playlist,p.name+(on?"  ✓":""),p.expiry.isEmpty()?(p.lastError.isEmpty()?"":"Error"):p.expiry,v->playlistMenu(p)));
+            g.addView(setRow(on?R.drawable.ic_check:R.drawable.ic_playlist,p.name,p.expiry.isEmpty()?(p.lastError.isEmpty()?"":"Error"):p.expiry,v->playlistMenu(p)));
         }
         g.addView(setRow(R.drawable.ic_add,"Add playlist","",v->addPlaylistSheet()));
-        l.addView(g);
-        l.addView(section("PLAYLIST"));
-        g=group();
-        g.addView(setRow(R.drawable.ic_refresh,"Refresh now",loading?"Loading…":"",v->{ if(active!=null) loadActive(true); }));
+        g.addView(setRow(R.drawable.ic_refresh,"Update media",loading?"Updating…":"",v->{ if(active!=null) loadActive(true); }));
         String freq=active==null?"Everyday":active.updateFreq;
-        g.addView(setRow(R.drawable.ic_history,"Update every",freq,v->{
+        g.addView(setRow(R.drawable.ic_history,"How often to update?",freq,v->{
             if(active==null) return; String[] opts={"Everyday","Every 3 days","Every week","Never"};
-            dialog().setTitle("Update every").setItems(opts,(d,w)->{ active.updateFreq=opts[w]; store.savePlaylists(playlists); showSettings(); }).show(); }));
+            pick("How often to update?",opts,active.updateFreq,x->{ active.updateFreq=x; store.savePlaylists(playlists); showSettings(); }); }));
         l.addView(g);
-        l.addView(section("DOWNLOADS"));
+        l.addView(section("APP"));
+        g=group();
+        g.addView(setRow(R.drawable.ic_tune,"Additional settings","",v->push(this::showAdditional)));
+        g.addView(setRow(R.drawable.ic_lock,"Parental lock",hasPin()?"PIN is set":"Off",v->push(this::showParental)));
+        g.addView(setRow(R.drawable.ic_close,"Hidden categories","",v->push(this::showHidden)));
+        g.addView(setRow(R.drawable.ic_backup,"Backup & restore","",v->push(this::showBackup)));
+        g.addView(setRow(R.drawable.ic_delete,"Data deletion","",v->push(this::showDataDeletion)));
+        l.addView(g);
+        l.addView(section("DOWNLOADS & PICTURES"));
         g=group();
         String wifi=store.pref("dl_wifi_only","Off");
         g.addView(setRow(R.drawable.ic_download,"Download on Wi-Fi only",wifi,v->{ store.setPref("dl_wifi_only","On".equals(wifi)?"Off":"On"); showSettings(); }));
-        l.addView(g);
-        l.addView(section("PICTURES"));
-        g=group();
-        g.addView(setRow(R.drawable.ic_delete,"Clear picture cache","",v->{ mem.evictAll(); failedAt.clear();
-            io.execute(()->{ File[] fs=imgDir().listFiles(); if(fs!=null) for(File f:fs) f.delete(); });
+        String fr=store.pref("frames","On");
+        g.addView(setRow(R.drawable.ic_movie,"Pictures from the video",fr,v->{ store.setPref("frames","On".equals(fr)?"Off":"On"); showSettings(); }));
+        g.addView(setRow(R.drawable.ic_delete,"Clear picture cache","",v->{ mem.evictAll(); failedAt.clear(); imgErr.clear();
+            io.execute(()->{ for(File d:new File[]{imgDir(),frameDir()}){ File[] fs=d.listFiles(); if(fs!=null) for(File f:fs) f.delete(); } });
             toast("Pictures will load again"); }));
+        g.addView(setRow(R.drawable.ic_refresh,"Update link downloader","yt-dlp",v->updateYtdl()));
         l.addView(g);
         l.addView(section("ABOUT"));
         g=group();
+        g.addView(setRow(R.drawable.ic_help,"Help","",v->dialog().setTitle("Help").setMessage(
+            "• Tap a movie to play it, hold it for Details, Download, Favorites.\n• Hold a category to hide or lock it.\n• The sort button orders categories and lists.\n• Downloads: tap Watch to play while it saves. Paste any video link at the top of Downloads.\n• The playlist capsule on Home switches playlists.").setPositiveButton("OK",null).show()));
         String ver="";
         try{ android.content.pm.PackageInfo pi=getPackageManager().getPackageInfo(getPackageName(),0); ver=pi.versionName+" · build "+(Build.VERSION.SDK_INT>=28?pi.getLongVersionCode():pi.versionCode); }catch(Exception ignored){}
         g.addView(setRow(R.drawable.ic_info,"ReX IPTV",ver,null));
         l.addView(g);
         setScreen(col);
     }
+    interface Picked{ void on(String v); }
+    void pick(String title,String[] opts,String cur,Picked cb){
+        int sel=Math.max(0,java.util.Arrays.asList(opts).indexOf(cur));
+        dialog().setTitle(title).setSingleChoiceItems(opts,sel,(d,w)->{ d.dismiss(); cb.on(opts[w]); }).setNegativeButton("Cancel",null).show();
+    }
+    void prefRow(LinearLayout g,String title,String key,String def,String[] opts){
+        g.addView(setRow(0,title,store.pref(key,def),v->pick(title,opts,store.pref(key,def),x->{ store.setPref(key,x);
+            if(key.equals("text_size")) uiTextScale=Core.textScale(x); showAdditional(); })));
+    }
+    void showAdditional(){
+        LinearLayout col=vbox(); col.addView(topBar("Additional settings",true,null));
+        ScrollView sv=new ScrollView(this); LinearLayout l=vbox(); l.setPadding(dp(16),0,dp(16),dp(24)); sv.addView(l);
+        col.addView(sv,new LinearLayout.LayoutParams(-1,0,1));
+        l.addView(section("PLAYBACK")); LinearLayout g=group();
+        prefRow(g,"Video binding","video_binding","Current playlist",new String[]{"Current playlist","All playlists"});
+        prefRow(g,"Network buffer size","network_buffer","Default",new String[]{"Small","Default","Large","Very large"});
+        prefRow(g,"Sleep timer","sleep_timer","Off",new String[]{"Off","15 minutes","30 minutes","45 minutes","60 minutes","90 minutes","120 minutes","End of episode"});
+        prefRow(g,"Quality on mobile data","q_mobile","Best",new String[]{"240p","360p","480p","720p","1080p","Best"});
+        prefRow(g,"Quality on Wi-Fi","q_wifi","Best",new String[]{"360p","480p","720p","1080p","Best"});
+        prefRow(g,"Hold speed","hold_speed","2x",new String[]{"Off","1.5x","2x","3x"});
+        prefRow(g,"Skip intro button","skip_intro","85 seconds",new String[]{"Off","30 seconds","60 seconds","85 seconds","90 seconds","120 seconds"});
+        l.addView(g);
+        l.addView(section("PLAYER")); g=group();
+        prefRow(g,"Mini player","mini_player","On",new String[]{"On","Off"});
+        prefRow(g,"Auto picture-in-picture","auto_pip","On",new String[]{"On","Off"});
+        prefRow(g,"Video rewind step","rewind_step","10 seconds",new String[]{"5 seconds","10 seconds","15 seconds","30 seconds","60 seconds"});
+        prefRow(g,"Video scaling (full screen)","scaling_fullscreen","Fit",new String[]{"Fit","Fill","Zoom"});
+        prefRow(g,"Video scaling (window)","scaling_window","Fit",new String[]{"Fit","Fill","Zoom"});
+        prefRow(g,"Video & audio processing","processing_default","Prefer hardware",Core.PROCESSING_OPTIONS);
+        prefRow(g,"Information panel duration","info_panel_duration","4 seconds",new String[]{"2 seconds","3 seconds","4 seconds","5 seconds","10 seconds","Always"});
+        prefRow(g,"Clock","clock","Off",new String[]{"Off","Show in player","Show everywhere"});
+        l.addView(g);
+        l.addView(section("DISPLAY")); g=group();
+        prefRow(g,"Text size","text_size","Default",new String[]{"Small","Default","Large","Extra large"});
+        l.addView(g);
+        setScreen(col);
+    }
+    // ---- parental lock ----
+    boolean hasPin(){ return !store.pref("pin_hash","").isEmpty(); }
+    void askPin(Runnable ok){
+        if(!hasPin()){ ok.run(); return; }
+        EditText e=pinField();
+        dialog().setTitle("Enter PIN").setView(wrap(e)).setPositiveButton("OK",(d,w)->{
+            if(Core.pinHash(e.getText().toString(),store.pref("pin_salt","")).equals(store.pref("pin_hash",""))) ok.run(); else toast("Wrong PIN"); })
+            .setNegativeButton("Cancel",null).show();
+    }
+    EditText pinField(){ EditText e=new EditText(this); e.setInputType(InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_VARIATION_PASSWORD); e.setTextColor(TXT); e.setHint("PIN"); e.setHintTextColor(MUT); return e; }
+    View wrap(View v){ FrameLayout f=new FrameLayout(this); f.setPadding(dp(22),dp(8),dp(22),0); f.addView(v); return f; }
+    void setPin(Runnable after){
+        EditText e=pinField();
+        dialog().setTitle("New PIN (4 or more digits)").setView(wrap(e)).setPositiveButton("Save",(d,w)->{
+            String p=e.getText().toString(); if(p.length()<4){ toast("Use at least 4 digits"); return; }
+            String salt=Long.toHexString(new java.security.SecureRandom().nextLong());
+            store.setPref("pin_salt",salt); store.setPref("pin_hash",Core.pinHash(p,salt)); toast("PIN saved"); if(after!=null) after.run(); })
+            .setNegativeButton("Cancel",null).show();
+    }
+    void showParental(){
+        LinearLayout col=vbox(); col.addView(topBar("Parental lock",true,null));
+        LinearLayout l=vbox(); l.setPadding(dp(16),0,dp(16),0); col.addView(l);
+        LinearLayout g=group();
+        if(!hasPin()) g.addView(setRow(R.drawable.ic_lock,"Set a PIN","",v->setPin(this::showParental)));
+        else {
+            g.addView(setRow(R.drawable.ic_lock,"Change PIN","",v->askPin(()->setPin(this::showParental))));
+            g.addView(setRow(R.drawable.ic_close,"Remove PIN","",v->askPin(()->{ store.setPref("pin_hash",""); toast("PIN removed"); showParental(); })));
+        }
+        l.addView(g);
+        help(l,"Hold a category in Live TV, Movies or Series and choose Lock. A locked category asks for the PIN before it opens.");
+        setScreen(col);
+    }
+    void catMenu(String kind,String id,String name){
+        if(active==null) return;
+        Set<String> lk=store.lockedCats(active.id,kind); boolean isLocked=lk.contains(id);
+        dialog().setTitle(name).setItems(new String[]{"Hide this category",isLocked?"Unlock":"Lock with PIN"},(d,w)->{
+            if(w==0){ Set<String> h=store.hiddenCats(active.id,kind); h.add(id); store.setHiddenCats(active.id,kind,h); toast("Hidden. Settings → Hidden categories brings it back."); changed(); }
+            else { Runnable doIt=()->{ Set<String> x=store.lockedCats(active.id,kind); if(isLocked) x.remove(id); else x.add(id); store.setLockedCats(active.id,kind,x); changed(); };
+                if(!hasPin()) setPin(doIt); else askPin(doIt); }
+        }).show();
+    }
+    void showHidden(){
+        LinearLayout col=vbox(); col.addView(topBar("Hidden categories",true,null));
+        ScrollView sv=new ScrollView(this); LinearLayout l=vbox(); l.setPadding(dp(16),0,dp(16),dp(24)); sv.addView(l);
+        col.addView(sv,new LinearLayout.LayoutParams(-1,0,1));
+        boolean any=false;
+        if(active!=null) for(String kind:new String[]{"live","movie","series"}){
+            Set<String> h=store.hiddenCats(active.id,kind); if(h.isEmpty()) continue; any=true;
+            l.addView(section(kindTitle(kind).toUpperCase(Locale.US))); LinearLayout g=group();
+            Map<String,String> names=new HashMap<>(); List<Core.Category> cl=cats.get(kind); if(cl!=null) for(Core.Category c:cl) names.put(c.id,c.name);
+            for(String id:h){ String n=names.containsKey(id)?names.get(id):id;
+                g.addView(setRow(R.drawable.ic_close,n,"Show",v->{ Set<String> x=store.hiddenCats(active.id,kind); x.remove(id); store.setHiddenCats(active.id,kind,x); changed(); showHidden(); })); }
+            l.addView(g);
+        }
+        if(!any) help(l,"No hidden categories. Hold a category to hide it.");
+        setScreen(col);
+    }
+    // ---- backup / data ----
+    String backupPw="";
+    void showBackup(){
+        LinearLayout col=vbox(); col.addView(topBar("Backup & restore",true,null));
+        LinearLayout l=vbox(); l.setPadding(dp(16),0,dp(16),0); col.addView(l);
+        LinearLayout g=group();
+        g.addView(setRow(R.drawable.ic_backup,"Save application data","",v->{
+            EditText e=new EditText(this); e.setHint("Password (empty = none)"); e.setTextColor(TXT); e.setHintTextColor(MUT); e.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+            dialog().setTitle("Backup password").setMessage("The file has your playlist logins. A password protects it.").setView(wrap(e)).setPositiveButton("Next",(d,w)->{
+                backupPw=e.getText().toString();
+                Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT); i.addCategory(Intent.CATEGORY_OPENABLE); i.setType("application/json"); i.putExtra(Intent.EXTRA_TITLE,"rex-iptv-backup.json");
+                try{ startActivityForResult(i,42); }catch(Throwable t){ toast("No file manager found"); } }).setNegativeButton("Cancel",null).show(); }));
+        g.addView(setRow(R.drawable.ic_folder,"Load application data","",v->{
+            Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT); i.addCategory(Intent.CATEGORY_OPENABLE); i.setType("*/*");
+            try{ startActivityForResult(i,43); }catch(Throwable t){ toast("No file manager found"); } }));
+        l.addView(g);
+        help(l,"The backup has your playlists, favorites, history and all settings.");
+        setScreen(col);
+    }
+    void writeBackup(Uri uri){
+        io.execute(()->{
+            try{
+                JSONObject root=new JSONObject(); root.put("app","ReX IPTV"); root.put("backupVersion",3);
+                JSONArray a=new JSONArray(); for(Core.Playlist pl:playlists) a.put(pl.toJson()); root.put("playlists",a);
+                JSONObject prefs=new JSONObject();
+                for(Map.Entry<String,Object> e:store.allPrefs().entrySet()){ Object v=e.getValue();
+                    if(v instanceof java.util.Set) prefs.put(e.getKey(),new JSONArray((java.util.Set<?>)v)); else prefs.put(e.getKey(),v); }
+                root.put("prefs",prefs);
+                root.put("favourites",new JSONArray(new ArrayList<>(store.favs()))); root.put("recent",new JSONArray(store.recent()));
+                String out=backupPw.isEmpty()?root.toString(2):Core.encryptBackup(root.toString(2),backupPw); backupPw="";
+                try(java.io.OutputStream os=getContentResolver().openOutputStream(uri)){ os.write(out.getBytes("UTF-8")); }
+                ui.post(()->toast("Application data saved"));
+            }catch(Throwable t){ ui.post(()->toast("Save failed")); }
+        });
+    }
+    void readBackup(Uri uri){
+        io.execute(()->{
+            try{
+                StringBuilder sb=new StringBuilder();
+                try(java.io.BufferedReader r=new java.io.BufferedReader(new java.io.InputStreamReader(getContentResolver().openInputStream(uri),"UTF-8"))){
+                    char[] buf=new char[32768]; int n; while((n=r.read(buf))!=-1){ sb.append(buf,0,n); if(sb.length()>20*1024*1024) throw new Exception("too big"); } }
+                String text=sb.toString().trim();
+                if(Core.isEncryptedBackup(text)){
+                    ui.post(()->{ EditText e=new EditText(this); e.setTextColor(TXT); e.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+                        dialog().setTitle("Backup password").setView(wrap(e)).setPositiveButton("OK",(d,w)->io.execute(()->{
+                            String plain=Core.decryptBackup(text,e.getText().toString());
+                            if(plain==null) ui.post(()->toast("Wrong password")); else applyBackup(plain); })).setNegativeButton("Cancel",null).show(); });
+                } else applyBackup(text);
+            }catch(Throwable t){ ui.post(()->toast("That is not a ReX IPTV backup")); }
+        });
+    }
+    void applyBackup(String text){
+        try{
+            List<Core.Playlist> imported=new ArrayList<>(); Map<String,Object> prefs=new HashMap<>();
+            JSONObject root=text.startsWith("[")?null:new JSONObject(text);
+            JSONArray a=root==null?new JSONArray(text):root.optJSONArray("playlists");
+            if(a!=null) for(int i=0;i<a.length();i++) imported.add(Core.Playlist.fromJson(a.getJSONObject(i)));
+            if(root!=null){ JSONObject pj=root.optJSONObject("prefs");
+                if(pj!=null){ java.util.Iterator<String> ks=pj.keys(); while(ks.hasNext()){ String k=ks.next(); Object v=pj.get(k);
+                    if(v instanceof JSONArray){ Set<String> st=new HashSet<>(); JSONArray ja=(JSONArray)v; for(int i=0;i<ja.length();i++) st.add(ja.optString(i)); prefs.put(k,st); } else prefs.put(k,v); } }
+                JSONArray fv=root.optJSONArray("favourites"); if(fv!=null){ Set<String> f=new HashSet<>(); for(int i=0;i<fv.length();i++) f.add(fv.optString(i)); store.setFavs(f); favCache=null; } }
+            if(!prefs.isEmpty()) store.restorePrefs(prefs);
+            ui.post(()->{
+                Set<String> have=new HashSet<>(); for(Core.Playlist p:playlists) have.add(p.id);
+                for(Core.Playlist p:imported) if(!have.contains(p.id)) playlists.add(p);
+                store.savePlaylists(playlists);
+                if(active==null&&!playlists.isEmpty()) switchTo(playlists.get(0));
+                uiTextScale=Core.textScale(store.pref("text_size","Default"));
+                toast("Loaded: "+imported.size()+" playlist(s) and settings"); go("home"); });
+        }catch(Throwable t){ ui.post(()->toast("That is not a ReX IPTV backup")); }
+    }
+    void showDataDeletion(){
+        LinearLayout col=vbox(); col.addView(topBar("Data deletion",true,null));
+        LinearLayout l=vbox(); l.setPadding(dp(16),0,dp(16),0); col.addView(l);
+        LinearLayout g=group();
+        g.addView(setRow(R.drawable.ic_delete,"Most viewed history",Core.formatFileSize(store.mostViewedSize()),v->confirm("Remove most viewed history?",()->{ store.clearMostViewed(); showDataDeletion(); })));
+        g.addView(setRow(R.drawable.ic_delete,"Recently watched history",Core.formatFileSize(store.recentSize()),v->confirm("Remove recently watched history?",()->{ store.clearRecent(); homeRecent=new ArrayList<>(); showDataDeletion(); })));
+        g.addView(setRow(R.drawable.ic_delete,"Last video stops",Core.formatFileSize(store.lastStopsSize()),v->confirm("Remove where videos stopped?",()->{ store.clearLastStops(); showDataDeletion(); })));
+        g.addView(setRow(R.drawable.ic_delete,"Favorites",String.valueOf(favSet().size()),v->confirm("Remove all favorites?",()->{ store.setFavs(new HashSet<>()); favCache=null; showDataDeletion(); })));
+        l.addView(g);
+        setScreen(col);
+    }
+    void confirm(String title,Runnable r){ dialog().setTitle(title).setPositiveButton("Delete",(d,w)->r.run()).setNegativeButton("Cancel",null).show(); }
+    // ---- sort ----
+    void pickSort(String title,String key,String[] modes,String[] labels){
+        String cur=store.pref(key,"original"); int sel=Math.max(0,java.util.Arrays.asList(modes).indexOf(cur));
+        dialog().setTitle(title).setSingleChoiceItems(labels,sel,(d,w)->{ d.dismiss(); store.setPref(key,modes[w]); refreshTop(); }).show();
+    }
+    List<Core.Item> sorted(List<Core.Item> src,String catId){
+        String m=store.pref("sort_items","original");
+        if("__recent".equals(catId)||"__new".equals(catId)||"original".equals(m)) return src;
+        List<Core.Item> o=new ArrayList<>(src);
+        if(m.startsWith("name")) Core.sortItems(o,m);
+        else if(m.equals("newest")) Collections.sort(o,(x,y)->Long.compare(y.added,x.added));
+        else if(m.equals("rating")) Collections.sort(o,(x,y)->Double.compare(num(y.rating),num(x.rating)));
+        return o;
+    }
+    static double num(String v){ try{ return Double.parseDouble(v); }catch(Exception e){ return 0; } }
+    String statusLine(){
+        StringBuilder b=new StringBuilder();
+        String[][] ks={{"movie","Movies"},{"series","Series"},{"live","Live TV"}};
+        for(String[] k:ks){ String st=loadState.get(k[0]); if(st==null||st.equals("Off")) continue; if(b.length()>0) b.append("  ·  "); b.append(k[1]).append(": ").append(st); }
+        return b.toString();
+    }
+
     void playlistMenu(Core.Playlist p){
         String[] opts={"Use this playlist","Refresh","Edit","Delete"};
         dialog().setTitle(p.name).setItems(opts,(d,w)->{
-            if(w==0){ switchTo(p); showSettings(); }
+            if(w==0){ switchTo(p); refreshTop(); }
             else if(w==1){ switchTo(p); loadActive(true); }
             else if(w==2) push(()->showAddPlaylist(p,p.type));
             else dialog().setTitle("Delete "+p.name+"?").setMessage("Its list is removed from this phone. Downloads stay.")
                 .setPositiveButton("Delete",(d2,w2)->{ playlists.remove(p); store.savePlaylists(playlists); store.deleteCache(p.id); listFile(p).delete();
                     if(active!=null&&active.id.equals(p.id)){ active=null; data.clear(); cats.clear(); if(!playlists.isEmpty()) switchTo(playlists.get(0)); else store.setActiveId(""); }
-                    showSettings(); }).setNegativeButton("Cancel",null).show();
+                    refreshTop(); }).setNegativeButton("Cancel",null).show();
         }).show();
     }
+    void refreshTop(){ if(!stack.isEmpty()) stack.get(stack.size()-1).build.run(); }
     void switchTo(Core.Playlist p){
         if(active!=null&&active.id.equals(p.id)) return;
         active=p; store.setActiveId(p.id); data.clear(); cats.clear(); loadGen++; loading=false;
@@ -897,6 +1207,7 @@ public class MainActivity extends Activity {
     String pickedFile=null, pickedName=null; Runnable onPicked;
     @Override protected void onActivityResult(int req,int res,Intent data){
         super.onActivityResult(req,res,data);
+        if(res==RESULT_OK&&data!=null&&data.getData()!=null){ if(req==42){ writeBackup(data.getData()); return; } if(req==43){ readBackup(data.getData()); return; } }
         if(req!=41||res!=RESULT_OK||data==null||data.getData()==null) return;
         Uri u=data.getData();
         io.execute(()->{
@@ -1096,8 +1407,7 @@ public class MainActivity extends Activity {
         final Core.Playlist p=active; final int gen=++loadGen;
         loading=true;
         for(String k:new String[]{"movie","series","live"}) loadState.put(k,p.kindEnabled(k)?"Waiting…":"Off");
-        if(data.isEmpty()) showUpdating(); // first time only; with a saved list it updates quietly behind
-        else if(manual) ui.post(()->toast("Updating in the background…"));
+        if(manual) ui.post(()->toast("Updating in the background…")); // never in front: lists fill in as they arrive
         changed();
         io.execute(()->{
             try{
@@ -1144,7 +1454,7 @@ public class MainActivity extends Activity {
             }
         });
     }
-    void changed(){ ui.post(()->{ if(overlayOn) drawUpdating(); if(onDataChanged!=null&&!overlayOn) onDataChanged.run(); }); }
+    void changed(){ ui.post(()->{ dataVer++; if(!stack.isEmpty()) stack.get(stack.size()-1).ver=dataVer; if(overlayOn) drawUpdating(); if(onDataChanged!=null&&!overlayOn) onDataChanged.run(); }); }
 
     // ================= UPDATING SCREEN =================
     void showUpdating(){ ui.post(()->{ overlayOn=true; overlay.setAlpha(1f); overlay.setVisibility(View.VISIBLE); drawUpdating(); }); }
@@ -1405,68 +1715,165 @@ public class MainActivity extends Activity {
     final Map<String,Long> failedAt=new ConcurrentHashMap<>();
     File imgDir(){ File d=new File(getCacheDir(),"img"); d.mkdirs(); return d; }
 
-    /** Poster: only the picture the provider gives; none → a quiet film / TV mark. */
+    /** Poster: the provider's picture; if there is none (or it fails), a frame from the video itself. */
     void poster(Core.Item it,ImageView iv,int w){
-        loadImage(it.logo,iv,w,"live".equals(it.kind)?R.drawable.ic_tv:R.drawable.ic_movie);
+        int ph="live".equals(it.kind)?R.drawable.ic_tv:R.drawable.ic_movie;
+        boolean frameOk=!"live".equals(it.kind)&&!"series".equals(it.kind)&&it.url!=null&&!it.url.isEmpty()&&"On".equals(store.pref("frames","On"));
+        String url=Core.normalizeLogoUrl(it.logo,active==null?null:Core.logoBase(active));
+        if(url.isEmpty()||(failedAt.containsKey(url)&&System.currentTimeMillis()-failedAt.get(url)<10*60*1000)){
+            if(frameOk) frame(it,iv,ph); else { iv.setTag(null); placeholder(iv,ph); }
+            return;
+        }
+        loadImage(it.logo,iv,w,ph,frameOk?()->{ if(url.equals(iv.getTag())) frame(it,iv,ph); }:null);
+    }
+    void loadImage(String raw,ImageView iv,int w,int ph){ loadImage(raw,iv,w,ph,null); }
+    final Map<String,String> imgErr=new ConcurrentHashMap<>();
+    String pictureInfo(Core.Item it){
+        String u=Core.normalizeLogoUrl(it.logo,active==null?null:Core.logoBase(active));
+        if(u.isEmpty()) return "No picture link from the provider"+(frameFile(it).exists()?" · using a frame from the video":"");
+        String st=mem.get(u)!=null?"Loaded":imgErr.containsKey(u)?imgErr.get(u):inFlight.contains(u)?"Loading…":"Not loaded yet";
+        String host=""; try{ host=Uri.parse(u).getHost(); }catch(Throwable ignored){}
+        return st+(host==null||host.isEmpty()?"":"\nfrom "+host);
     }
     void placeholder(ImageView iv,int res){
         iv.setScaleType(ImageView.ScaleType.CENTER); iv.setImageResource(res); iv.setColorFilter(0xFF4A4E57);
     }
-    void loadImage(String raw,ImageView iv,int w,int ph){
+    void loadImage(String raw,ImageView iv,int w,int ph,Runnable onFail){
         String url=Core.normalizeLogoUrl(raw,active==null?null:Core.logoBase(active));
-        if(url==null||url.isEmpty()){ iv.setTag(null); placeholder(iv,ph); return; }
+        if(url==null||url.isEmpty()){ iv.setTag(null); placeholder(iv,ph); if(onFail!=null) onFail.run(); return; }
         iv.setTag(url);
         Bitmap b=mem.get(url);
         if(b!=null){ show(iv,b); return; }
         placeholder(iv,ph);
-        Long f=failedAt.get(url); if(f!=null&&System.currentTimeMillis()-f<5*60*1000) return;
+        Long f=failedAt.get(url); if(f!=null&&System.currentTimeMillis()-f<10*60*1000){ if(onFail!=null) onFail.run(); return; }
         synchronized(waiters){ List<java.lang.ref.WeakReference<ImageView>> ws=waiters.get(url); if(ws==null){ ws=new ArrayList<>(); waiters.put(url,ws); } ws.add(new java.lang.ref.WeakReference<>(iv)); }
+        if(onFail!=null) synchronized(failCbs){ List<Runnable> l=failCbs.get(url); if(l==null){ l=new ArrayList<>(); failCbs.put(url,l); } l.add(onFail); }
         if(!inFlight.add(url)) return;
-        final String ua=active==null?"ReX IPTV/2.0":active.ua();
+        final String ua=active==null?"ReX IPTV/0.2":active.ua();
+        final String referer=active==null?null:Core.logoBase(active);
         imgIo.execute(()->{
             Bitmap bmp=null;
-            try{ bmp=fetchBitmap(url,ua,w); }catch(Throwable ignored){}
-            if(bmp==null&&url.startsWith("https://")) try{ bmp=fetchBitmap("http://"+url.substring(8),ua,w); }catch(Throwable ignored){}
-            else if(bmp==null&&url.startsWith("http://")) try{ bmp=fetchBitmap("https://"+url.substring(7),ua,w); }catch(Throwable ignored){}
+            try{ bmp=fetchBitmap(url,ua,referer,w); }catch(Throwable t){ imgErr.put(url,t.getClass().getSimpleName()+": "+t.getMessage()); }
+            if(bmp==null){ String alt=url.startsWith("https://")?"http://"+url.substring(8):url.startsWith("http://")?"https://"+url.substring(7):null;
+                if(alt!=null) try{ bmp=fetchBitmap(alt,ua,referer,w); }catch(Throwable ignored){} }
             inFlight.remove(url);
             List<java.lang.ref.WeakReference<ImageView>> ws; synchronized(waiters){ ws=waiters.remove(url); }
-            if(bmp==null){ failedAt.put(url,System.currentTimeMillis()); return; }
-            mem.put(url,bmp); final Bitmap fb=bmp;
+            List<Runnable> fc; synchronized(failCbs){ fc=failCbs.remove(url); }
+            if(bmp==null){ failedAt.put(url,System.currentTimeMillis()); if(fc!=null) ui.post(()->{ for(Runnable r:fc) r.run(); }); return; }
+            imgErr.remove(url); mem.put(url,bmp); final Bitmap fb=bmp;
             ui.post(()->{ if(ws!=null) for(java.lang.ref.WeakReference<ImageView> r:ws){ ImageView v=r.get(); if(v!=null&&url.equals(v.getTag())) show(v,fb); } });
         });
     }
+    final Map<String,List<Runnable>> failCbs=new HashMap<>();
     void show(ImageView iv,Bitmap b){
         iv.setColorFilter(null);
-        boolean logo=iv.getScaleType()==ImageView.ScaleType.FIT_CENTER||iv.getPaddingLeft()>0;
+        boolean logo=iv.getPaddingLeft()>0;
         iv.setScaleType(logo?ImageView.ScaleType.FIT_CENTER:ImageView.ScaleType.CENTER_CROP);
         iv.setImageBitmap(b);
     }
-    Bitmap fetchBitmap(String url,String ua,int w) throws Exception {
+    /** Picture bytes: disk cache, else the network with the playlist's User-Agent and its address as Referer;
+        on 403 / 429 / 5xx a second try with a browser User-Agent. Handles ICO logos. */
+    Bitmap fetchBitmap(String url,String ua,String referer,int w) throws Exception {
+        if(url.startsWith("data:image/")){ int c=url.indexOf(','); if(c<0) return null;
+            byte[] bytes=android.util.Base64.decode(url.substring(c+1),android.util.Base64.DEFAULT); return decode(bytes,w); }
         File f=new File(imgDir(),Integer.toHexString(url.hashCode())+"_"+url.length());
-        if(!f.exists()||f.length()==0){
-            HttpURLConnection c=Core.openFollowingRedirects(url,ua,x->{ x.setRequestProperty("Accept","image/*,*/*"); x.setConnectTimeout(12000); x.setReadTimeout(20000); });
-            int code=c.getResponseCode();
-            if(code>=400){ c.disconnect(); if(code==403||code==401){ c=Core.openFollowingRedirects(url,"Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124 Mobile Safari/537.36",null); if(c.getResponseCode()>=400){ c.disconnect(); return null; } } else return null; }
-            File tmp=new File(f.getPath()+".tmp");
-            try(InputStream in=Core.bodyStream(c); FileOutputStream out=new FileOutputStream(tmp)){
-                byte[] buf=new byte[16384]; int n; long total=0;
-                while((n=in.read(buf))>0){ out.write(buf,0,n); total+=n; if(total>8L<<20) throw new Exception("too big"); }
-            }finally{ c.disconnect(); }
-            if(!tmp.renameTo(f)){ tmp.delete(); return null; }
+        if(f.exists()&&f.length()>0){ Bitmap b=decode(java.nio.file.Files.readAllBytes(f.toPath()),w); if(b!=null) return b; f.delete(); }
+        String[] uas={ua,"Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"};
+        for(int att=0;att<uas.length;att++){
+            HttpURLConnection c=null;
+            try{
+                c=Core.openFollowingRedirects(url,uas[att],x->{
+                    x.setConnectTimeout(8000); x.setReadTimeout(12000);
+                    x.setRequestProperty("Accept","image/avif,image/webp,image/png,image/jpeg,image/*,*/*;q=0.8");
+                    x.setRequestProperty("Accept-Encoding","identity");
+                    if(referer!=null&&!referer.isEmpty()){ x.setRequestProperty("Referer",referer);
+                        try{ java.net.URL ru=new java.net.URL(referer); x.setRequestProperty("Origin",ru.getProtocol()+"://"+ru.getHost()+(ru.getPort()>0?":"+ru.getPort():"")); }catch(Exception ignored){} }
+                });
+                int code=c.getResponseCode();
+                if(code==403||code==401||code==429||code>=500){ imgErr.put(url,"HTTP "+code); if(att==0) Thread.sleep(300); continue; }
+                if(code>=400){ imgErr.put(url,"HTTP "+code); return null; }
+                String type=c.getContentType();
+                if(type!=null&&type.toLowerCase(Locale.US).contains("text/html")){ imgErr.put(url,"not a picture (web page)"); return null; }
+                java.io.ByteArrayOutputStream bos=new java.io.ByteArrayOutputStream();
+                try(InputStream in=new java.io.BufferedInputStream(c.getInputStream(),32768)){
+                    byte[] buf=new byte[32768]; int n; while((n=in.read(buf))!=-1){ bos.write(buf,0,n); if(bos.size()>8*1024*1024) break; } }
+                byte[] bytes=bos.toByteArray();
+                Bitmap b=decode(bytes,w);
+                if(b==null){ imgErr.put(url,(type!=null&&type.contains("svg"))?"SVG picture (not supported)":"could not read the picture ("+bytes.length+" bytes, "+type+")"); return null; }
+                try{ java.nio.file.Files.write(f.toPath(),bytes); }catch(Throwable ignored){}
+                return b;
+            }finally{ if(c!=null) try{ c.disconnect(); }catch(Throwable ignored){} }
         }
-        BitmapFactory.Options o=new BitmapFactory.Options(); o.inJustDecodeBounds=true;
-        BitmapFactory.decodeFile(f.getPath(),o);
-        if(o.outWidth<=0){ f.delete(); return null; }
-        int s=1; int want=Math.max(64,dp(w)/2); while(o.outWidth/(s*2)>=want) s*=2;
-        BitmapFactory.Options o2=new BitmapFactory.Options(); o2.inSampleSize=s;
-        if(o.outMimeType!=null&&o.outMimeType.contains("jpeg")) o2.inPreferredConfig=Bitmap.Config.RGB_565;
-        return BitmapFactory.decodeFile(f.getPath(),o2);
+        return null;
+    }
+    Bitmap decode(byte[] bytes,int w){
+        if(bytes==null||bytes.length==0) return null;
+        if(bytes.length>6&&bytes[0]==0&&bytes[1]==0&&(bytes[2]==1||bytes[2]==2)&&bytes[3]==0){ // ICO: largest entry
+            try{ int count=(bytes[4]&0xff)|((bytes[5]&0xff)<<8); int bo=-1,bs=0,bw=-1;
+                for(int i=0;i<count;i++){ int e=6+i*16; if(e+16>bytes.length) break; int ww=bytes[e]==0?256:(bytes[e]&0xff);
+                    int size=(bytes[e+8]&0xff)|((bytes[e+9]&0xff)<<8)|((bytes[e+10]&0xff)<<16)|((bytes[e+11]&0xff)<<24);
+                    int off=(bytes[e+12]&0xff)|((bytes[e+13]&0xff)<<8)|((bytes[e+14]&0xff)<<16)|((bytes[e+15]&0xff)<<24);
+                    if(off>=0&&size>0&&off+size<=bytes.length&&ww>bw){ bw=ww; bo=off; bs=size; } }
+                if(bo>=0) return BitmapFactory.decodeByteArray(bytes,bo,bs); }catch(Throwable ignored){}
+            return null;
+        }
+        try{
+            BitmapFactory.Options o=new BitmapFactory.Options(); o.inJustDecodeBounds=true;
+            BitmapFactory.decodeByteArray(bytes,0,bytes.length,o);
+            if(o.outWidth<=0||o.outHeight<=0) return null;
+            int want=Math.max(96,dp(w)/2); o.inSampleSize=1;
+            while(o.outWidth/(o.inSampleSize*2)>=want) o.inSampleSize*=2;
+            o.inJustDecodeBounds=false;
+            boolean jpeg=bytes.length>2&&(bytes[0]&0xff)==0xFF&&(bytes[1]&0xff)==0xD8;
+            o.inPreferredConfig=jpeg?Bitmap.Config.RGB_565:Bitmap.Config.ARGB_8888;
+            return BitmapFactory.decodeByteArray(bytes,0,bytes.length,o);
+        }catch(Throwable e){ return null; }
+    }
+    // ---- frames from the video (movies / episodes with no picture) ----
+    final java.util.concurrent.ThreadPoolExecutor frameIo=new java.util.concurrent.ThreadPoolExecutor(2,2,30,java.util.concurrent.TimeUnit.SECONDS,new java.util.concurrent.LinkedBlockingDeque<Runnable>(){
+        @Override public boolean offer(Runnable r){ return offerFirst(r); } }); // newest first: what is on screen now
+    final Set<String> frameFailed=Collections.newSetFromMap(new ConcurrentHashMap<>());
+    File frameDir(){ File d=new File(getCacheDir(),"frames"); d.mkdirs(); return d; }
+    File frameFile(Core.Item it){ return new File(frameDir(),Integer.toHexString(it.key().hashCode())+".jpg"); }
+    void frame(Core.Item it,ImageView iv,int ph){
+        String tag="frame:"+it.key(); iv.setTag(tag);
+        Bitmap b=mem.get(tag); if(b!=null){ show(iv,b); return; }
+        placeholder(iv,ph);
+        if(frameFailed.contains(tag)||!inFlight.add(tag)) { if(inFlight.contains(tag)) synchronized(waiters){ List<java.lang.ref.WeakReference<ImageView>> ws=waiters.get(tag); if(ws==null){ ws=new ArrayList<>(); waiters.put(tag,ws);} ws.add(new java.lang.ref.WeakReference<>(iv)); } return; }
+        synchronized(waiters){ List<java.lang.ref.WeakReference<ImageView>> ws=waiters.get(tag); if(ws==null){ ws=new ArrayList<>(); waiters.put(tag,ws);} ws.add(new java.lang.ref.WeakReference<>(iv)); }
+        final String ua=active==null?"ReX IPTV/0.2":active.ua();
+        frameIo.execute(()->{
+            Bitmap bmp=null; File f=frameFile(it);
+            boolean wanted=true;
+            synchronized(waiters){ List<java.lang.ref.WeakReference<ImageView>> ws=waiters.get(tag); wanted=false;
+                if(ws!=null) for(java.lang.ref.WeakReference<ImageView> r:ws){ ImageView v=r.get(); if(v!=null&&tag.equals(v.getTag())&&v.isAttachedToWindow()) wanted=true; } }
+            if(f.exists()) bmp=BitmapFactory.decodeFile(f.getPath());
+            else if(wanted){
+                android.media.MediaMetadataRetriever mr=new android.media.MediaMetadataRetriever();
+                try{
+                    Map<String,String> h=new HashMap<>(); h.put("User-Agent",ua);
+                    mr.setDataSource(it.url,h);
+                    long dur=0; try{ dur=Long.parseLong(mr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)); }catch(Exception ignored){}
+                    long at=dur>0?Math.min(dur/5,10*60*1000L):5*60*1000L;
+                    Bitmap raw=mr.getFrameAtTime(at*1000,android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+                    if(raw!=null){ int tw=360, th=Math.max(1,raw.getHeight()*tw/Math.max(1,raw.getWidth()));
+                        bmp=Bitmap.createScaledBitmap(raw,tw,th,true); if(bmp!=raw) raw.recycle();
+                        try(FileOutputStream fo=new FileOutputStream(f)){ bmp.compress(Bitmap.CompressFormat.JPEG,82,fo); } }
+                }catch(Throwable t){ imgErr.put(tag,String.valueOf(t.getMessage())); }
+                finally{ try{ mr.release(); }catch(Throwable ignored){} }
+            }
+            inFlight.remove(tag);
+            List<java.lang.ref.WeakReference<ImageView>> ws; synchronized(waiters){ ws=waiters.remove(tag); }
+            if(bmp==null){ if(wanted) frameFailed.add(tag); return; }
+            mem.put(tag,bmp); final Bitmap fb=bmp;
+            ui.post(()->{ if(ws!=null) for(java.lang.ref.WeakReference<ImageView> r:ws){ ImageView v=r.get(); if(v!=null&&tag.equals(v.getTag())) show(v,fb); } });
+        });
     }
 
     // ================= SMALL UI HELPERS =================
     int dp(int v){ return Math.round(v*getResources().getDisplayMetrics().density); }
     TextView text(String s,float sp,int color,boolean bold){
-        TextView t=new TextView(this); t.setText(s); t.setTextSize(sp); t.setTextColor(color);
+        TextView t=new TextView(this); t.setText(s); t.setTextSize(sp*uiTextScale); t.setTextColor(color);
         t.setTypeface(bold?(BOLD!=null?BOLD:Typeface.DEFAULT_BOLD):(REG!=null?REG:Typeface.DEFAULT)); t.setIncludeFontPadding(false); return t;
     }
     LinearLayout vbox(){ LinearLayout l=new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL); return l; }
@@ -1522,8 +1929,8 @@ public class MainActivity extends Activity {
     LinearLayout group(){ LinearLayout g=vbox(); g.setBackground(round(SURF,dp(14),0,0)); return g; }
     View setRow(int icon,String title,String value,View.OnClickListener l){
         LinearLayout r=hbox(); r.setGravity(Gravity.CENTER_VERTICAL); r.setPadding(dp(14),0,dp(10),0); r.setMinimumHeight(dp(54));
-        ImageView iv=new ImageView(this); iv.setImageResource(icon); iv.setColorFilter(GOLD); r.addView(iv,new LinearLayout.LayoutParams(dp(20),dp(20)));
-        TextView t=text(title,15,TXT,false); t.setPadding(dp(14),0,dp(8),0); r.addView(t,new LinearLayout.LayoutParams(0,-2,1));
+        if(icon!=0){ ImageView iv=new ImageView(this); iv.setImageResource(icon); iv.setColorFilter(GOLD); r.addView(iv,new LinearLayout.LayoutParams(dp(20),dp(20))); }
+        TextView t=text(title,15,TXT,false); t.setPadding(icon!=0?dp(14):0,0,dp(8),0); r.addView(t,new LinearLayout.LayoutParams(0,-2,1));
         if(value!=null&&!value.isEmpty()) r.addView(text(value,13,MUT,false));
         if(l!=null){ ImageView ch=new ImageView(this); ch.setImageResource(R.drawable.ic_chevron); ch.setColorFilter(MUT); r.addView(ch,new LinearLayout.LayoutParams(dp(24),dp(18))); r.setOnClickListener(l); r.setBackground(ripple()); }
         return r;
