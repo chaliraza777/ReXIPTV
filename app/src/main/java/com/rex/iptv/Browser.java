@@ -79,6 +79,7 @@ final class Browser {
         // one compact top row (the app's own bottom bar stays as it is): back, address, tabs, menu
         LinearLayout top=a.hbox(); top.setGravity(Gravity.CENTER_VERTICAL); top.setPadding(a.dp(2),a.dp(6),a.dp(2),a.dp(6));
         top.addView(a.iconBtn(R.drawable.ic_back,"Back",v->back()));
+        top.addView(a.iconBtn(R.drawable.ic_home,"Home",v->{ if(tabsOpen) closeTabs(); if(cur!=null&&!cur.home){ shot(cur); showHome(); } }));
         url=new EditText(a); url.setHint("Search or type URL"); url.setSingleLine(); url.setTextSize(14); url.setTextColor(MainActivity.TXT); url.setHintTextColor(MainActivity.MUT);
         url.setImeOptions(EditorInfo.IME_ACTION_GO); url.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);
         url.setSelectAllOnFocus(true); url.setPadding(a.dp(14),0,a.dp(14),0); url.setBackground(a.round(MainActivity.SURF,a.dp(20),0,0));
@@ -197,6 +198,24 @@ final class Browser {
         tabCount.setText(String.valueOf(tabs.size()));
         url.setText(t.home?"":t.url); updateFab(); updateStrip();
     }
+    void close(Tab t){
+        int i=tabs.indexOf(t); tabs.remove(t); a.ui.post(this::saveTabs);
+        try{ t.web.stopLoading(); t.web.destroy(); }catch(Throwable ignored){}
+        if(tabs.isEmpty()){ cur=null; newTab(null); return; }
+        if(cur==t) select(tabs.get(Math.max(0,i-1))); else tabCount.setText(String.valueOf(tabs.size()));
+    }
+    void shot(Tab t){
+        try{ if(t.home||t.web.getWidth()==0) return; Bitmap b=Bitmap.createBitmap(t.web.getWidth()/3,t.web.getHeight()/3,Bitmap.Config.RGB_565);
+            android.graphics.Canvas c=new android.graphics.Canvas(b); c.scale(1/3f,1/3f); t.web.draw(c); t.shot=b; }catch(Throwable ignored){}
+    }
+    void showPage(){
+        if(cur==null) return;
+        clearPage();
+        if(cur.web.getParent() instanceof ViewGroup) ((ViewGroup)cur.web.getParent()).removeView(cur.web);
+        pageBox.addView(cur.web,0,new FrameLayout.LayoutParams(-1,-1));
+    }
+    void clearPage(){ for(int i=pageBox.getChildCount()-1;i>=0;i--){ View v=pageBox.getChildAt(i); if(v!=dlFab) pageBox.removeViewAt(i); } }
+
     /** Chrome / Brave group bar along the bottom: ^ opens the group, a round icon per tab (ring = this tab, × closes it), + adds to the group. */
     void updateStrip(){
         if(strip==null) return;
@@ -522,6 +541,10 @@ final class Browser {
         if(cur==null) return false;
         if(!cur.home&&cur.web.canGoBack()){ cur.web.goBack(); return true; }
         if(!cur.home){ showHome(); return true; }
+        // on Home after leaving a site: Back returns to that same site (still loaded in this tab)
+        String wu=cur.web.getUrl();
+        if(wu!=null&&wu.startsWith("http")){ cur.home=false; cur.url=wu; String ti=cur.web.getTitle(); cur.title=ti==null||ti.isEmpty()?wu:ti;
+            showPage(); url.setText(wu); updateFab(); updateStrip(); saveTabs(); return true; }
         return false;
     }
 
