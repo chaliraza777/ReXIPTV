@@ -66,7 +66,7 @@ public class MainActivity extends Activity {
     // ---- look ----
     static int GOLD=0xFFF5B800, BG=0xFF0F1013, SURF=0xFF1A1C21, SURF2=0xFF23262D,
         LINE=0xFF2E3139, TXT=0xFFF4F4F5, MUT=0xFFA1A5AE;
-    static boolean LIGHT=false;
+    static boolean LIGHT=false; static volatile boolean HIDE_ADULT=false;
     static void applyTheme(String t){
         LIGHT="White".equals(t);
         if(LIGHT){ GOLD=0xFFD39B00; BG=0xFFF4F5F7; SURF=0xFFFFFFFF; SURF2=0xFFECEEF1; LINE=0xFFDADCE0; TXT=0xFF1A1B1E; MUT=0xFF5F6368; }
@@ -103,7 +103,8 @@ public class MainActivity extends Activity {
         Core.Store.installCrashHandler(this);
         store=new Core.Store(this);
         uiTextScale=Core.textScale(store.pref("text_size","Default"));
-        Net.setMode(store.pref("dns","System"));
+        Net.setMode(store.pref("dns","Auto"));
+        HIDE_ADULT=hideAdult();
         applyTheme(store.pref("color_theme","ReX Gold"));
         if(LIGHT&&Build.VERSION.SDK_INT>=26) getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         try{ REG=Typeface.createFromAsset(getAssets(),"fonts/regular.ttf"); BOLD=Typeface.createFromAsset(getAssets(),"fonts/bold.ttf"); }
@@ -138,7 +139,8 @@ public class MainActivity extends Activity {
         go("home");
         handleIntent(getIntent());
         ui.postDelayed(()->{ if(!isFinishing()&&!isDestroyed()) Updater.check(this,false); },4000);
-        io.execute(()->{ File[] old=getFilesDir().listFiles((d,n)->n.startsWith("list2_")); if(old!=null) for(File f:old) f.delete(); });
+        io.execute(()->{ File[] old=getFilesDir().listFiles((d,n)->n.startsWith("list2_")); if(old!=null) for(File f:old) f.delete();
+            Epg.load(getApplicationContext()); });
         String crash=store.takeCrash();
         if(crash!=null&&!crash.isEmpty()) ui.postDelayed(()->toast("Last time the app closed by mistake. It is fixed itself now."),800);
     }
@@ -387,7 +389,8 @@ public class MainActivity extends Activity {
         if(!kind.equals("live")) rows.add(new String[]{"__new",kind.equals("movie")?"New releases":"New series","","new"});
         Set<String> hid=active==null?new HashSet<>():store.hiddenCats(active.id,kind);
         int pinned=rows.size();
-        if(cl!=null) for(Core.Category c:cl){ Integer n=counts.get(c.id); if(n!=null&&n>0&&!hid.contains(c.id)) rows.add(new String[]{c.id,c.name,String.valueOf(n),""}); }
+        boolean noAdult=hideAdult();
+        if(cl!=null) for(Core.Category c:cl){ Integer n=counts.get(c.id); if(n!=null&&n>0&&!hid.contains(c.id)&&!(noAdult&&adult(c.name))) rows.add(new String[]{c.id,c.name,String.valueOf(n),""}); }
         Core.sortCategoryRows(rows,store.pref("sort_cats","original"),pinned);
         for(int i=pinned;i<rows.size();i++) rows.get(i)[2]=fmtN(Integer.parseInt(rows.get(i)[2]));
         Set<String> locked=active==null?new HashSet<>():store.lockedCats(active.id,kind);
@@ -414,6 +417,7 @@ public class MainActivity extends Activity {
                 badge.setBackground(round(sp?0x24F5B800:SURF2,dp(10),0,0));
                 if(sp){ int ic=r[3].equals("fav")?R.drawable.ic_star:r[3].equals("recent")?R.drawable.ic_history:r[3].equals("new")?R.drawable.ic_rocket:(kind.equals("live")?R.drawable.ic_tv:R.drawable.ic_movie);
                     badge.setText(""); badge.setCompoundDrawablesWithIntrinsicBounds(null,null,null,null); badge.setBackground(layered(sp,ic)); }
+                else if(adult(r[1])){ badge.setText("18+"); badge.setTextColor(Color.WHITE); badge.setBackground(round(0xFFE53935,dp(10),0,0)); }
                 else { badge.setText(initials(r[1])); badge.setTextColor(MUT); }
                 ((TextView)v.findViewById(2)).setText(r[1]);
                 TextView c=v.findViewById(3); c.setText(r[2]); c.setVisibility(r[2].isEmpty()?View.GONE:View.VISIBLE);
@@ -463,6 +467,7 @@ public class MainActivity extends Activity {
     }
     List<Core.Item> itemsFor(String kind,String catId){
         List<Core.Item> all=data.get(kind); if(all==null) all=new ArrayList<>();
+        if(hideAdult()){ List<Core.Item> f=new ArrayList<>(all.size()); for(Core.Item it:all) if(!adult(it)) f.add(it); all=f; }
         switch(catId){
             case "__all": return all;
             case "__fav": return favItems(kind);
@@ -504,7 +509,7 @@ public class MainActivity extends Activity {
             ((TextView)v.findViewById(3)).setText(it.name);
             bindNow(it,v.findViewById(5),v.findViewById(6),v.findViewById(7));
             ImageView logo=v.findViewById(2);
-            loadImage(it.logo,logo,240,R.drawable.ic_tv);
+            if((it.logo==null||it.logo.trim().isEmpty())&&adult(it)){ logo.setTag(null); adultPlaceholder(logo); } else loadImage(it.logo,logo,240,R.drawable.ic_tv);
             ImageView star=v.findViewById(4); boolean fav=favSet().contains(it.key());
             star.setImageResource(fav?R.drawable.ic_star:R.drawable.ic_star_border); star.setColorFilter(fav?GOLD:MUT);
             star.setOnClickListener(x->{ toggleFav(it); notifyItemChanged(h.getBindingAdapterPosition()); });
@@ -566,17 +571,17 @@ public class MainActivity extends Activity {
     void itemMenu(Core.Item it){
         boolean fav=favSet().contains(it.key());
         if("live".equals(it.kind)){
-            dialog().setTitle(it.name).setItems(new String[]{"Play",fav?"Remove from Favorites":"Add to Favorites","Picture"},(d,w)->{
-                if(w==0) play(it,null,null); else if(w==1){ toggleFav(it); changed(); } else toast(pictureInfo(it)); }).show();
+            dialog().setTitle(it.name).setItems(new String[]{"Play",fav?"Remove from Favorites":"Add to Favorites"},(d,w)->{
+                if(w==0) play(it,null,null); else { toggleFav(it); changed(); } }).show();
             return;
         }
         if("series".equals(it.kind)){
-            dialog().setTitle(cleanName(it.name)).setItems(new String[]{"Open",fav?"Remove from Favorites":"Add to Favorites","Picture"},(d,w)->{
-                if(w==0) push(()->showSeries(it)); else if(w==1) toggleFav(it); else toast(pictureInfo(it)); }).show();
+            dialog().setTitle(cleanName(it.name)).setItems(new String[]{"Open",fav?"Remove from Favorites":"Add to Favorites"},(d,w)->{
+                if(w==0) push(()->showSeries(it)); else toggleFav(it); }).show();
             return;
         }
-        dialog().setTitle(cleanName(it.name)).setItems(new String[]{"Play","Details","Download",fav?"Remove from Favorites":"Add to Favorites","Picture"},(d,w)->{
-            if(w==0) play(it,null,null); else if(w==1) push(()->showMovie(it)); else if(w==2) download(it,it.name,"movie"); else if(w==3) toggleFav(it); else toast(pictureInfo(it)); }).show();
+        dialog().setTitle(cleanName(it.name)).setItems(new String[]{"Play","Details","Download",fav?"Remove from Favorites":"Add to Favorites"},(d,w)->{
+            if(w==0) play(it,null,null); else if(w==1) push(()->showMovie(it)); else if(w==2) download(it,it.name,"movie"); else toggleFav(it); }).show();
     }
     String badgeOf(Core.Item it){
         String n=it.name==null?"":it.name.toUpperCase(Locale.US);
@@ -940,11 +945,11 @@ public class MainActivity extends Activity {
         col.addView(sv,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout g=group();
         g.addView(setRow(R.drawable.ic_playlist,"Playlists",active==null?"":active.name,v->push(this::showPlaylists)));
-        g.addView(setRow(R.drawable.ic_guide,"Program guide","",v->{ List<Core.Item> all=data.get("live"); if(all==null||all.isEmpty()){ toast("No channels yet"); return; } push(()->showGuide("All channels",all)); }));
+        g.addView(setRow(R.drawable.ic_guide,"Program guide","",v->push(this::showEpgSources)));
         g.addView(setRow(R.drawable.ic_refresh,"Update playlist",refreshing?"Updating…":"",v->{ if(active!=null) loadActive(true); }));
-        g.addView(setRow(R.drawable.ic_history,"Update EPG data","",v->{ epg.clear(); epgAt.clear(); toast("The program guide will load fresh"); }));
+        g.addView(setRow(R.drawable.ic_history,"Update EPG data",Epg.updatedAt>0?new java.text.SimpleDateFormat("d MMM, HH:mm",Locale.getDefault()).format(new java.util.Date(Epg.updatedAt)):"",v->updateEpg()));
         g.addView(setRow(R.drawable.ic_tune,"Additional settings","",v->push(this::showAdditional)));
-        g.addView(setRow(R.drawable.ic_l_globe,"DNS",store.pref("dns","System"),v->pick("DNS (for blocked servers, VPN or not)",Net.MODES,store.pref("dns","System"),x->{
+        g.addView(setRow(R.drawable.ic_l_globe,"DNS",store.pref("dns","Auto"),v->pick("DNS (for blocked servers, VPN or not)",Net.MODES,store.pref("dns","Auto"),x->{
             store.setPref("dns",x); Net.setMode(x); failedAt.clear(); hostSlow.clear(); hostScheme.clear(); toast("DNS: "+x); showSettings(); })));
         g.addView(setRow(R.drawable.ic_backup,"Backup & restore","",v->push(this::showBackup)));
         g.addView(setRow(R.drawable.ic_delete,"Data deletion","",v->push(this::showDataDeletion)));
@@ -964,21 +969,25 @@ public class MainActivity extends Activity {
         ScrollView sv=new ScrollView(this); LinearLayout l=vbox(); l.setPadding(dp(16),dp(4),dp(16),dp(24)); sv.addView(l);
         col.addView(sv,new LinearLayout.LayoutParams(-1,0,1));
         if(playlists.isEmpty()) help(l,"No playlists yet. Tap + to add Xtream or M3U.");
+        java.text.SimpleDateFormat df=new java.text.SimpleDateFormat("d MMMM yyyy — hh:mm a",Locale.US);
         for(Core.Playlist p:playlists){
-            boolean on=active!=null&&p.id.equals(active.id);
-            LinearLayout r=hbox(); r.setGravity(Gravity.CENTER_VERTICAL); r.setPadding(dp(14),dp(12),dp(4),dp(12)); r.setBackground(round(on?SURF2:SURF,dp(14),on?GOLD:0,1));
+            boolean on=active!=null&&p.id.equals(active.id), failed=!p.lastError.isEmpty();
+            LinearLayout r=hbox(); r.setGravity(Gravity.CENTER_VERTICAL); r.setPadding(dp(14),dp(12),dp(6),dp(12));
+            r.setBackground(round(failed?0x33E53935:(on?SURF2:SURF),dp(14),on?GOLD:0,1));
             LinearLayout tc=vbox();
             tc.addView(text(p.name,16,on?GOLD:TXT,true));
-            String sub=("m3u".equals(p.type)?(p.m3uFileName.isEmpty()?p.m3u:p.m3uFileName):p.server);
+            String sub="m3u".equals(p.type)?(p.m3uFileName.isEmpty()?p.m3u:p.m3uFileName):p.server;
             TextView st=text(sub,13,MUT,false); st.setSingleLine(); st.setEllipsize(TextUtils.TruncateAt.END); st.setPadding(0,dp(3),0,0); tc.addView(st);
-            String info=(p.enabled?"":"Off · ")+(p.expiry.isEmpty()?"":"Expires "+p.expiry)+(p.lastError.isEmpty()?"":"  ·  Last update failed")
-                +(p.updatedAt>0?"\nUpdated "+new java.text.SimpleDateFormat("dd MMM yyyy, HH:mm",Locale.getDefault()).format(new java.util.Date(p.updatedAt)):"");
-            if(!info.trim().isEmpty()){ TextView it=text(info.trim(),12,p.lastError.isEmpty()?MUT:0xFFF87171,false); it.setPadding(0,dp(4),0,0); tc.addView(it); }
+            String upd=p.updatedAt>0?df.format(new java.util.Date(p.updatedAt)):"never";
+            String info=failed?"Update failed, latest version: "+upd:"Updated: "+upd+(p.expiry.isEmpty()?"":", expires: "+p.expiry)+(p.enabled?"":"  ·  Off");
+            TextView it=text(info,12,failed?0xFFF87171:MUT,false); it.setPadding(0,dp(4),0,0); tc.addView(it);
             r.addView(tc,new LinearLayout.LayoutParams(0,-2,1));
-            r.addView(iconBtn(R.drawable.ic_more,"More",v->playlistMenu(p)));
-            r.setOnClickListener(v->{ if(!on){ switchTo(p); showPlaylists(); } });
+            ImageView ch=new ImageView(this); ch.setImageResource(R.drawable.ic_chevron); ch.setColorFilter(MUT); r.addView(ch,new LinearLayout.LayoutParams(dp(26),dp(20)));
+            r.setOnClickListener(v->push(()->showAddPlaylist(p,p.type)));   // tap: edit (like Televizo)
+            r.setOnLongClickListener(v->{ playlistMenu(p); return true; });
             LinearLayout.LayoutParams rl=new LinearLayout.LayoutParams(-1,-2); rl.bottomMargin=dp(10); l.addView(r,rl);
         }
+        help(l,"Tap a playlist to edit it. Hold it to use, update or delete it.");
         setScreen(col);
     }
     interface Picked{ void on(String v); }
@@ -1058,8 +1067,11 @@ public class MainActivity extends Activity {
             g.addView(setRow(R.drawable.ic_lock,"Change PIN","",v->askPin(()->setPin(this::showParental))));
             g.addView(setRow(R.drawable.ic_close,"Remove PIN","",v->askPin(()->{ store.setPref("pin_hash",""); toast("PIN removed"); showParental(); })));
         }
+        g.addView(setRow(R.drawable.ic_close,"Hide 18+ content",store.pref("hide_adult","Off"),v->{
+            Runnable flip=()->{ String nv="On".equals(store.pref("hide_adult","Off"))?"Off":"On"; store.setPref("hide_adult",nv); HIDE_ADULT="On".equals(nv); computeHomeAsync(); showParental(); };
+            if("On".equals(store.pref("hide_adult","Off"))&&hasPin()) askPin(flip); else flip.run(); }));
         l.addView(g);
-        help(l,"Hold a category in Live TV, Movies or Series and choose Lock. A locked category asks for the PIN before it opens.");
+        help(l,"Hide 18+ content removes channels, movies and series whose name or category says 18+, XXX or Adult. Hold a category in Live TV, Movies or Series and choose Lock. A locked category asks for the PIN before it opens.");
         setScreen(col);
     }
     void catMenu(String kind,String id,String name){
@@ -1214,15 +1226,23 @@ public class MainActivity extends Activity {
     }
 
     // ================= ADD PLAYLIST =================
+    /** Like Televizo: a small card in the middle, two choices with a line between, round corners. */
     void addPlaylistSheet(){
-        android.app.Dialog d=sheet();
-        LinearLayout col=(LinearLayout)d.findViewById(android.R.id.content).getTag();
-        col.addView(text("Add playlist",18,TXT,true));
-        LinearLayout g=group(); g.setBackground(round(SURF2,dp(14),0,0));
-        LinearLayout.LayoutParams gl=new LinearLayout.LayoutParams(-1,-2); gl.topMargin=dp(12);
-        g.addView(setRow(R.drawable.ic_account,"Xtream Codes","Server, username, password",v->{ d.dismiss(); push(()->showAddPlaylist(null,"xtream")); }));
-        g.addView(setRow(R.drawable.ic_l_link,"M3U playlist","Link or file",v->{ d.dismiss(); push(()->showAddPlaylist(null,"m3u")); }));
-        col.addView(g,gl);
+        android.app.Dialog d=new android.app.Dialog(this);
+        d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        LinearLayout col=vbox(); col.setBackground(round(SURF,dp(20),LINE,1)); col.setPadding(0,dp(6),0,dp(6));
+        TextView a=text("New M3U playlist",17,TXT,false), b=text("New Xtream Codes playlist",17,TXT,false);
+        for(TextView t:new TextView[]{a,b}){ t.setGravity(Gravity.CENTER); t.setBackground(ripple()); }
+        col.addView(a,new LinearLayout.LayoutParams(-1,dp(60)));
+        View line=new View(this); line.setBackgroundColor((GOLD&0x00FFFFFF)|0x99000000);
+        LinearLayout.LayoutParams ll=new LinearLayout.LayoutParams(-1,1); ll.setMargins(dp(28),0,dp(28),0); col.addView(line,ll);
+        col.addView(b,new LinearLayout.LayoutParams(-1,dp(60)));
+        a.setOnClickListener(v->{ d.dismiss(); push(()->showAddPlaylist(null,"m3u")); });
+        b.setOnClickListener(v->{ d.dismiss(); push(()->showAddPlaylist(null,"xtream")); });
+        d.setContentView(col);
+        android.view.Window w=d.getWindow();
+        if(w!=null){ w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            w.setLayout(Math.min(getResources().getDisplayMetrics().widthPixels-dp(64),dp(360)),-2); w.setDimAmount(0.6f); w.addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND); }
         d.show();
     }
     /** Bottom sheet: rounded top, slides up. Its column is the content view's tag. */
@@ -1316,6 +1336,12 @@ public class MainActivity extends Activity {
             opts.addView(toggleRow("Use all program guides",p.useAllGuides,on->p.useAllGuides=on));
         };
         draw[0].run();
+        if(edit!=null){ TextView rm=text("Remove this playlist",16,0xFFE53935,false); rm.setGravity(Gravity.CENTER); rm.setBackground(ripple());
+            LinearLayout.LayoutParams rml=new LinearLayout.LayoutParams(-1,dp(56)); rml.topMargin=dp(28); l.addView(rm,rml);
+            rm.setOnClickListener(v->dialog().setTitle("Remove "+edit.name+"?").setMessage("Its list is removed from this phone. Downloads stay.")
+                .setPositiveButton("Remove",(d2,w2)->{ playlists.remove(edit); store.savePlaylists(playlists); store.deleteCache(edit.id); listFile(edit).delete(); homeSnapFile(edit).delete();
+                    if(active!=null&&active.id.equals(edit.id)){ active=null; data.clear(); cats.clear(); if(!playlists.isEmpty()) switchTo(playlists.get(0)); else store.setActiveId(""); }
+                    onBackPressed(); }).setNegativeButton("Cancel",null).show()); }
         final EditText fUrl=url,fUser=user,fPass=pass,fServer=server;
         ok.setOnClickListener(v->{
             Core.Playlist t=edit!=null?edit:new Core.Playlist();
@@ -1692,6 +1718,7 @@ public class MainActivity extends Activity {
             homeSlides=itemsFrom(o.optJSONArray("slides")); homeMovies=itemsFrom(o.optJSONArray("movies")); homeSeries=itemsFrom(o.optJSONArray("series")); homeRecent=itemsFrom(o.optJSONArray("recent"));
             return !homeSlides.isEmpty()||!homeMovies.isEmpty(); }catch(Throwable t){ return false; }
     }
+    void computeHomeAsync(){ io.execute(()->{ computeHome(); changed(); }); }
     static List<Core.Item> merge(List<Core.Item> a,List<Core.Item> b){
         List<Core.Item> o=new ArrayList<>(); if(a!=null) o.addAll(a); if(b!=null) o.addAll(b); return o;
     }
@@ -1703,8 +1730,10 @@ public class MainActivity extends Activity {
         List<Core.Item> s=new ArrayList<>(src);
         if(hasAdded) Collections.sort(s,(x,y)->Long.compare(y.added,x.added)); else Collections.reverse(s);
         Set<String> seen=new HashSet<>();
+        boolean noAdult=hideAdult();
         for(Core.Item it:s){
             if(needPicture&&(it.logo==null||it.logo.trim().isEmpty())) continue;
+            if(noAdult&&adult(it)) continue;
             String nm=cleanName(it.name).toLowerCase(Locale.US); if(!seen.add(it.kind+nm)) continue;
             o.add(it); if(o.size()>=n) break;
         }
@@ -1731,8 +1760,57 @@ public class MainActivity extends Activity {
     }
     static List<Core.Item> filter(List<Core.Item> src,String q){
         List<Core.Item> o=new ArrayList<>(); if(src==null) return o; String ql=q.toLowerCase(Locale.US);
-        for(Core.Item it:src) if(it.name!=null&&it.name.toLowerCase(Locale.US).contains(ql)){ o.add(it); if(o.size()>=500) break; }
+        boolean noAdult=HIDE_ADULT;
+        for(Core.Item it:src) if(it.name!=null&&it.name.toLowerCase(Locale.US).contains(ql)&&!(noAdult&&adult(it))){ o.add(it); if(o.size()>=500) break; }
         return o;
+    }
+
+    // ================= PROGRAM GUIDE SOURCES (like Televizo) =================
+    void showEpgSources(){
+        List<Epg.Source> src=Epg.withAuto(store,playlists);
+        LinearLayout col=vbox(); col.addView(topBar("Program guide",true,iconBtn(R.drawable.ic_add,"Add a guide link",v->addEpgSource())));
+        ScrollView sv=new ScrollView(this); LinearLayout l=vbox(); l.setPadding(dp(16),dp(4),dp(16),dp(24)); sv.addView(l);
+        col.addView(sv,new LinearLayout.LayoutParams(-1,0,1));
+        LinearLayout lim=hbox(); lim.setGravity(Gravity.CENTER_VERTICAL); lim.setPadding(dp(14),dp(12),dp(14),dp(12)); lim.setBackground(round(SURF,dp(14),0,0));
+        LinearLayout lt=vbox(); lt.addView(text("Active EPG limit",16,TXT,true));
+        TextView ld=text("Guides take space and time to load. On weak phones keep 1 or 2 on.",12,MUT,false); ld.setPadding(0,dp(4),0,0); lt.addView(ld);
+        lim.addView(lt,new LinearLayout.LayoutParams(0,-2,1)); lim.addView(text(Epg.activeCount(src)+" / "+Epg.LIMIT,15,GOLD,true));
+        l.addView(lim);
+        for(Epg.Source s:src){
+            LinearLayout r=hbox(); r.setGravity(Gravity.CENTER_VERTICAL); r.setPadding(dp(14),dp(10),dp(8),dp(10)); r.setBackground(round(SURF,dp(14),s.on?GOLD:0,1));
+            LinearLayout tc=vbox();
+            tc.addView(text(s.name,15,s.on?TXT:MUT,true));
+            TextView u=text(s.url.replaceAll("password=[^&]*","password=••••"),12,MUT,false); u.setMaxLines(2); u.setEllipsize(TextUtils.TruncateAt.END); u.setPadding(0,dp(3),0,0); tc.addView(u);
+            r.addView(tc,new LinearLayout.LayoutParams(0,-2,1));
+            android.widget.Switch sw=new android.widget.Switch(this); sw.setChecked(s.on);
+            int[][] st={{android.R.attr.state_checked},{}};
+            sw.setThumbTintList(new android.content.res.ColorStateList(st,new int[]{GOLD,0xFF9CA0A8})); sw.setTrackTintList(new android.content.res.ColorStateList(st,new int[]{0x80F5B800,0xFF4A4E57}));
+            sw.setOnCheckedChangeListener((b,on)->{ List<Epg.Source> all=Epg.sources(store);
+                if(on&&Epg.activeCount(all)>=Epg.LIMIT){ b.setChecked(false); toast("Up to "+Epg.LIMIT+" guides at a time"); return; }
+                for(Epg.Source x:all) if(x.url.equals(s.url)) x.on=on; Epg.save(store,all);
+                if(on) updateEpg(); showEpgSources(); });
+            r.addView(sw);
+            r.setOnLongClickListener(v->{ dialog().setTitle(s.name).setItems(new String[]{"Remove"},(d,w)->{ List<Epg.Source> all=Epg.sources(store); all.removeIf(x->x.url.equals(s.url)); Epg.save(store,all); showEpgSources(); }).show(); return true; });
+            LinearLayout.LayoutParams rl=new LinearLayout.LayoutParams(-1,-2); rl.topMargin=dp(10); l.addView(r,rl);
+        }
+        help(l,"Turn a guide on and it downloads; Update EPG data in Settings loads them again. Without a guide on, channels still show what is on now from the server.");
+        setScreen(col);
+    }
+    void addEpgSource(){
+        EditText e=new EditText(this); e.setHint("http://…/xmltv.php or .xml / .xml.gz"); e.setTextColor(TXT); e.setHintTextColor(MUT); e.setSingleLine();
+        e.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
+        dialog().setTitle("Add a guide link").setView(wrap(e)).setPositiveButton("Add",(d,w)->{
+            String u=e.getText().toString().trim(); if(!u.startsWith("http")){ toast("Enter a link that starts with http"); return; }
+            List<Epg.Source> all=Epg.sources(store); Epg.Source s=new Epg.Source(); s.url=u; try{ s.name=new java.net.URL(u).getHost(); }catch(Exception x){ s.name=u; }
+            s.on=Epg.activeCount(all)<Epg.LIMIT; all.add(s); Epg.save(store,all); if(s.on) updateEpg(); showEpgSources(); }).setNegativeButton("Cancel",null).show();
+    }
+    volatile boolean epgBusy=false;
+    void updateEpg(){
+        if(epgBusy){ toast("The program guide is already updating"); return; }
+        epgBusy=true; toast("Updating the program guide in the background…");
+        final String ua=active==null?"ReX IPTV/0.2":active.ua();
+        new Thread(()->{ String m; try{ m=Epg.update(getApplicationContext(),store,ua); }catch(Throwable t){ m="Program guide failed"; } epgBusy=false;
+            final String fm=m; ui.post(()->{ toast(fm); changed(); }); },"epg").start();
     }
 
     // ================= TV GUIDE =================
@@ -1763,13 +1841,18 @@ public class MainActivity extends Activity {
             ui.post(done);
         });
     }
-    Prog nowOf(String id){
-        List<Prog> l=epg.get(id); if(l==null) return null; long t=System.currentTimeMillis();
+    /** Programmes of a channel: from an XMLTV guide (by its EPG id) when one is on, else the server's short guide. */
+    List<Prog> progs(Core.Item it){
+        if(it.epgId!=null&&!it.epgId.isEmpty()){ List<Prog> x=Epg.data.get(it.epgId); if(x!=null&&!x.isEmpty()) return x; }
+        return epg.get(it.id);
+    }
+    Prog nowOf(Core.Item it){
+        List<Prog> l=progs(it); if(l==null) return null; long t=System.currentTimeMillis();
         for(Prog g:l) if(g.start<=t&&t<g.end) return g; return null;
     }
     void bindNow(Core.Item it,TextView now,View bar,View fill){
         now.setTag(it.id);
-        Prog g=nowOf(it.id);
+        Prog g=nowOf(it);
         if(g!=null){
             SimpleFmt f=new SimpleFmt();
             now.setText(g.title+"  ·  "+f.t(g.start)+"–"+f.t(g.end)); bar.setVisibility(View.VISIBLE);
@@ -1777,7 +1860,7 @@ public class MainActivity extends Activity {
             bar.post(()->{ ViewGroup.LayoutParams lp=fill.getLayoutParams(); lp.width=(int)(bar.getWidth()*Math.max(0,Math.min(1,fr))); fill.setLayoutParams(lp); });
         } else {
             now.setText(it.category==null?"":it.category); bar.setVisibility(View.INVISIBLE);
-            if(!epg.containsKey(it.id)) epgFor(it,()->{ if(it.id.equals(now.getTag())) bindNow(it,now,bar,fill); });
+            if(progs(it)==null) epgFor(it,()->{ if(it.id.equals(now.getTag())) bindNow(it,now,bar,fill); });
         }
     }
     static class SimpleFmt { final java.text.SimpleDateFormat f=new java.text.SimpleDateFormat("HH:mm",Locale.getDefault()); String t(long ms){ return f.format(new java.util.Date(ms)); } }
@@ -1811,7 +1894,7 @@ public class MainActivity extends Activity {
                 loadImage(it.logo,v.findViewById(2),120,R.drawable.ic_tv);
                 ((TextView)v.findViewById(3)).setText(it.name);
                 LinearLayout cells=v.findViewById(4); cells.removeAllViews(); cells.setTag(it.id);
-                List<Prog> l=epg.get(it.id);
+                List<Prog> l=progs(it);
                 if(l==null){ epgFor(it,()->{ int ap=h.getBindingAdapterPosition(); if(ap>=0&&it.id.equals(cells.getTag())) notifyItemChanged(ap); });
                     cells.addView(cell("Loading…",false,1)); }
                 else {
@@ -1864,6 +1947,7 @@ public class MainActivity extends Activity {
     /** Poster: the provider's picture; if there is none (or it fails), a frame from the video itself. */
     void poster(Core.Item it,ImageView iv,int w){
         int ph="live".equals(it.kind)?R.drawable.ic_tv:R.drawable.ic_movie;
+        if((it.logo==null||it.logo.trim().isEmpty())&&adult(it)){ iv.setTag(null); adultPlaceholder(iv); return; }
         boolean frameOk=!"live".equals(it.kind)&&!"series".equals(it.kind)&&it.url!=null&&!it.url.isEmpty()&&"On".equals(store.pref("frames","On"));
         String url=Core.normalizeLogoUrl(it.logo,active==null?null:Core.logoBase(active));
         if(url.isEmpty()||(failedAt.containsKey(url)&&System.currentTimeMillis()-failedAt.get(url)<3*60*1000)){
@@ -1884,6 +1968,21 @@ public class MainActivity extends Activity {
     void placeholder(ImageView iv,int res){
         iv.setScaleType(ImageView.ScaleType.CENTER); iv.setImageResource(res); iv.setColorFilter(0xFF4A4E57);
     }
+    static final java.util.regex.Pattern ADULT=java.util.regex.Pattern.compile("(?i)(18\\s*\\+|\\+\\s*18|\\bxxx\\b|\\badults?\\b|\\bporn|\\berotic|\\bplayboy|\\bhustler|\\bbrazzers|\\bredlight|\\bpenthouse)");
+    static boolean adult(String... names){ for(String n:names) if(n!=null&&ADULT.matcher(n).find()) return true; return false; }
+    static boolean adult(Core.Item it){ return adult(it.name,it.category); }
+    /** A clear 18+ mark where the provider gave no picture for adult content. */
+    android.graphics.drawable.Drawable adultMark(){
+        android.graphics.drawable.ShapeDrawable sd=new android.graphics.drawable.ShapeDrawable(new android.graphics.drawable.shapes.OvalShape()){
+            @Override public void draw(android.graphics.Canvas c){
+                android.graphics.Rect b=getBounds(); android.graphics.Paint p=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+                float r=Math.min(b.width(),b.height())/2f-dp(2); p.setColor(0xFFE53935); c.drawCircle(b.exactCenterX(),b.exactCenterY(),r,p);
+                p.setColor(Color.WHITE); p.setTextAlign(android.graphics.Paint.Align.CENTER); p.setTypeface(BOLD!=null?BOLD:Typeface.DEFAULT_BOLD); p.setTextSize(r*0.85f);
+                c.drawText("18+",b.exactCenterX(),b.exactCenterY()-(p.descent()+p.ascent())/2f,p); } };
+        sd.setIntrinsicWidth(dp(34)); sd.setIntrinsicHeight(dp(34)); return sd;
+    }
+    void adultPlaceholder(ImageView iv){ iv.setScaleType(ImageView.ScaleType.CENTER); iv.setColorFilter(null); iv.setImageDrawable(adultMark()); }
+    boolean hideAdult(){ return "On".equals(store.pref("hide_adult","Off")); }
     void loadImage(String raw,ImageView iv,int w,int ph,Runnable onFail){
         String url=Core.normalizeLogoUrl(raw,active==null?null:Core.logoBase(active));
         if(url==null||url.isEmpty()){ iv.setTag(null); placeholder(iv,ph); if(onFail!=null) onFail.run(); return; }

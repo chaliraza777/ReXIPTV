@@ -1336,7 +1336,7 @@ public class PlayerActivity extends Activity {
         // Ek hi player poori zindagi: har channel par naya ExoPlayer banana
         // decoder/memory kha kar TV chalte hue app gira deta tha.
         // OkHttp with the app DNS (Settings → DNS): streams work where the ISP's DNS blocks the server
-        Net.setMode(store.pref("dns","System"));
+        Net.setMode(store.pref("dns","Auto"));
         androidx.media3.datasource.okhttp.OkHttpDataSource.Factory http=new androidx.media3.datasource.okhttp.OkHttpDataSource.Factory((okhttp3.Call.Factory)Net.client())
             .setUserAgent(userAgent==null||userAgent.trim().isEmpty()?"ReX IPTV/0.2":userAgent.trim());
         java.util.Map<String,String> hd=new java.util.HashMap<>();

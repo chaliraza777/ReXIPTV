@@ -14,22 +14,25 @@ import okhttp3.dnsoverhttps.DnsOverHttps;
 /** App DNS: System, or DNS over HTTPS (Cloudflare / Google / Quad9 / AdGuard).
  *  Many IPTV hosts are blocked by the ISP's DNS; a DoH answer gets past that, VPN or not. */
 final class Net {
-    static final String[] MODES={"System","Cloudflare","Google","Quad9","AdGuard"};
-    static volatile String mode="System";
+    static final String[] MODES={"Auto","System","Cloudflare","Google","Quad9","AdGuard"};
+    static volatile String mode="Auto";
     static volatile Dns dns;
     static volatile OkHttpClient client;
     static final Map<String,String[]> cache=new ConcurrentHashMap<>(); // host → {ip, time}
 
     static synchronized void setMode(String m){
-        if(m==null) m="System";
+        if(m==null) m="Auto";
         if(m.equals(mode)&&dns!=null) return;
         mode=m; dns=null; client=null; cache.clear();
     }
+    /** Auto: the phone's DNS first (VPN or not), Cloudflare only when it can't answer. */
     static boolean custom(){ return !"System".equals(mode); }
+    static boolean auto(){ return "Auto".equals(mode); }
 
     static synchronized Dns dns(){
         if(dns!=null) return dns;
         if(!custom()){ dns=Dns.SYSTEM; return dns; }
+        final boolean systemFirst=auto();
         String url; String[] ips;
         switch(mode){
             case "Google": url="https://dns.google/dns-query"; ips=new String[]{"8.8.8.8","8.8.4.4"}; break;
@@ -44,7 +47,9 @@ final class Net {
             final Dns doh=new DnsOverHttps.Builder().client(b).url(HttpUrl.get(url))
                 .bootstrapDnsHosts(java.util.Arrays.asList(boot)).includeIPv6(false).build();
             // if the DoH server can't be reached, the phone's own DNS still answers
-            dns=host->{ try{ List<InetAddress> l=doh.lookup(host); if(!l.isEmpty()) return l; }catch(Exception ignored){} return Dns.SYSTEM.lookup(host); };
+            dns=host->{
+                if(systemFirst){ try{ List<InetAddress> l=Dns.SYSTEM.lookup(host); if(!l.isEmpty()) return l; }catch(Exception ignored){} return doh.lookup(host); }
+                try{ List<InetAddress> l=doh.lookup(host); if(!l.isEmpty()) return l; }catch(Exception ignored){} return Dns.SYSTEM.lookup(host); };
         }catch(Exception e){ dns=Dns.SYSTEM; }
         return dns;
     }
@@ -60,6 +65,7 @@ final class Net {
         if(!custom()||host==null||host.isEmpty()||isIp(host)) return null;
         String[] c=cache.get(host);
         if(c!=null&&System.currentTimeMillis()-Long.parseLong(c[1])<10*60*1000) return c[0];
+        if(auto()){ try{ InetAddress.getAllByName(host); return null; }catch(Exception e){ /* phone DNS failed: ask DoH */ } }
         try{
             for(InetAddress a:dns().lookup(host)) if(a instanceof java.net.Inet4Address){
                 String ip=a.getHostAddress(); cache.put(host,new String[]{ip,String.valueOf(System.currentTimeMillis())}); return ip; }
