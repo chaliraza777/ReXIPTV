@@ -1,3 +1,4 @@
+import java.util.Properties
 plugins { id("com.android.application") }
 android {
     namespace = "com.rex.iptv"
@@ -13,7 +14,7 @@ android {
     signingConfigs {
         // Private repo: the release key lives in signing/ (one key for every build,
         // so each new APK installs as an update over the last one).
-        val props = java.util.Properties()
+        val props = Properties()
         val pf = rootProject.file("signing/keystore.properties")
         if (pf.exists()) {
             pf.inputStream().use { props.load(it) }
