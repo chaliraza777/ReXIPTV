@@ -288,7 +288,7 @@ public class MainActivity extends Activity {
                 LinearLayout btns=hbox(); btns.setGravity(Gravity.CENTER); btns.setPadding(0,dp(14),0,0);
                 boolean fav=store.favs().contains(it.key());
                 btns.addView(smallAction(R.drawable.ic_add,"My list",v->{ toggleFav(it); toast("Saved in Favorites"); }));
-                TextView play=goldButton("  Play  "); play.setCompoundDrawablesWithIntrinsicBounds(tint(R.drawable.ic_play,0xFF111111),null,null,null);
+                TextView play=goldButton("Play"); playIcon(play);
                 play.setCompoundDrawablePadding(dp(6)); play.setPadding(dp(26),0,dp(26),0);
                 play.setOnClickListener(v->open(it,null));
                 LinearLayout.LayoutParams pl=new LinearLayout.LayoutParams(-2,dp(46)); pl.leftMargin=dp(18); pl.rightMargin=dp(18);
@@ -613,7 +613,7 @@ public class MainActivity extends Activity {
         long rp=store.resume(it.key()), rd=store.resumeDuration(it.key());
         boolean canResume=Core.resumeWorthwhile(rp,rd);
         TextView play=goldButton(canResume?"Resume "+Core.formatClock(rp):"Play");
-        play.setCompoundDrawablesWithIntrinsicBounds(tint(R.drawable.ic_play,0xFF111111),null,null,null); play.setCompoundDrawablePadding(dp(6));
+        playIcon(play); play.setCompoundDrawablePadding(dp(6));
         play.setOnClickListener(v->play(it,null,null));
         acts.addView(play,new LinearLayout.LayoutParams(0,dp(50),1));
         ImageView dl=squareBtn(R.drawable.ic_download,"Download"); dl.setOnClickListener(v->download(it,it.name,"movie"));
@@ -676,7 +676,7 @@ public class MainActivity extends Activity {
                 long rp=store.resume(next.key()), rd=store.resumeDuration(next.key());
                 String lbl=Core.episodeLabel(next.season,next.episodeNum);
                 cont.setText((last!=null&&!last.isEmpty()?"Continue ":"Play ")+lbl+(Core.resumeWorthwhile(rp,rd)?" · "+Core.formatRemaining(rp,rd):""));
-                cont.setCompoundDrawablesWithIntrinsicBounds(tint(R.drawable.ic_play,0xFF111111),null,null,null); cont.setCompoundDrawablePadding(dp(6));
+                playIcon(cont);
                 cont.setOnClickListener(v->play(next,all,it));
                 int[] cur={next.season};
                 Runnable[] draw=new Runnable[1];
@@ -702,7 +702,7 @@ public class MainActivity extends Activity {
         if(fr>0.01||watched){ View pb=new View(this); pb.setBackgroundColor(GOLD); th.addView(pb,new FrameLayout.LayoutParams((int)(dp(128)*(watched?1:fr)),dp(3),Gravity.BOTTOM)); }
         r.addView(th,new LinearLayout.LayoutParams(dp(128),dp(74)));
         LinearLayout tc=vbox(); tc.setPadding(dp(12),0,dp(6),0);
-        String nm=e.name; int dash=nm.indexOf(" — "); String title=dash>0?nm.substring(dash+3):nm;
+        String title=episodeTitle(e,series);
         TextView t=text(title,14,TXT,true); t.setMaxLines(2); t.setEllipsize(TextUtils.TruncateAt.END); tc.addView(t);
         tc.addView(text(Core.episodeLabel(e.season,e.episodeNum)+(watched?" · Watched":fr>0.01?" · "+Core.formatRemaining(rp,rd):""),12,MUT,false));
         r.addView(tc,new LinearLayout.LayoutParams(0,-2,1));
@@ -1990,6 +1990,21 @@ public class MainActivity extends Activity {
     }
     android.graphics.drawable.Drawable tint(int res,int color){
         android.graphics.drawable.Drawable d=getDrawable(res).mutate(); d.setTint(color); d.setBounds(0,0,dp(20),dp(20)); return d;
+    }
+    /** Play icon right before the words, both centred (a left drawable sat at the far edge). */
+    void playIcon(TextView t){
+        android.graphics.drawable.Drawable d=tint(R.drawable.ic_play,0xFF111111); d.setBounds(0,0,dp(18),dp(18));
+        android.text.SpannableStringBuilder b=new android.text.SpannableStringBuilder("  "+t.getText().toString().trim());
+        b.setSpan(new android.text.style.ImageSpan(d,android.text.style.DynamicDrawableSpan.ALIGN_BOTTOM),0,1,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        t.setText(b); t.setCompoundDrawables(null,null,null,null);
+    }
+    /** "A Very Secret Service – The Tsét – S01.E01" → "The Tsét" */
+    static String episodeTitle(Core.Item e,Core.Item series){
+        String n=e.name==null?"":e.name; int dash=n.indexOf(" — "); if(dash>0) n=n.substring(dash+3);
+        String sn=series==null?"":cleanName(series.name);
+        if(!sn.isEmpty()&&n.toLowerCase(Locale.US).startsWith(sn.toLowerCase(Locale.US))) n=n.substring(sn.length());
+        n=n.replaceAll("(?i)\\bS\\d{1,2}\\s*[.\\-_ ]?\\s*E\\d{1,3}\\b","").replaceAll("^[\\s\\-–—:|.]+|[\\s\\-–—:|.]+$","").trim();
+        return n.isEmpty()?"Episode "+e.episodeNum:n;
     }
     TextView goldButton(String s){
         TextView t=text(s,15,0xFF111111,true); t.setGravity(Gravity.CENTER); t.setBackground(round(GOLD,dp(14),0,0)); return t;
