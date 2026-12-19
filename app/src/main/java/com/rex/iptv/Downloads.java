@@ -262,10 +262,10 @@ public class Downloads {
             String host=c.getURL().getHost(); String ct=c.getContentType();
             if(host==null||!host.contains("google")||ct==null||!ct.startsWith("text/html")) return false;
             String html; try(InputStream in=Core.bodyStream(c)){ java.io.ByteArrayOutputStream bo=new java.io.ByteArrayOutputStream(); byte[] b=new byte[8192]; int n; while((n=in.read(b))>0&&bo.size()<400_000) bo.write(b,0,n); html=bo.toString("UTF-8"); }
-            java.util.regex.Matcher f=java.util.regex.Pattern.compile("<form[^>]*id=\\"download-form\\"[^>]*action=\\"([^\\"]+)\\"",java.util.regex.Pattern.CASE_INSENSITIVE).matcher(html);
+            java.util.regex.Matcher f=java.util.regex.Pattern.compile("<form[^>]*id=\"download-form\"[^>]*action=\"([^\"]+)\"",java.util.regex.Pattern.CASE_INSENSITIVE).matcher(html);
             if(!f.find()) return false;
             StringBuilder u=new StringBuilder(f.group(1).replace("&amp;","&")); u.append(u.indexOf("?")<0?"?":"&");
-            java.util.regex.Matcher in=java.util.regex.Pattern.compile("<input[^>]*type=\\"hidden\\"[^>]*name=\\"([^\\"]+)\\"[^>]*value=\\"([^\\"]*)\\"").matcher(html);
+            java.util.regex.Matcher in=java.util.regex.Pattern.compile("<input[^>]*type=\"hidden\"[^>]*name=\"([^\"]+)\"[^>]*value=\"([^\"]*)\"").matcher(html);
             boolean first=true; while(in.find()){ if(!first) u.append('&'); first=false; u.append(java.net.URLEncoder.encode(in.group(1),"UTF-8")).append('=').append(java.net.URLEncoder.encode(in.group(2).replace("&amp;","&"),"UTF-8")); }
             e.url=u.toString(); return true;
         }catch(Throwable t){ return false; }

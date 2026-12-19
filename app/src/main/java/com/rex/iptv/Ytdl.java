@@ -28,11 +28,14 @@ final class Ytdl {
 
     static class Job {
         String id="", url="", title="", mode="", status="queued", file="", uri="", error="";
+        String referer="", ua="", cookie="", name=""; int height=0; // browser videos: the page's headers, our name, the chosen quality
         volatile float progress=0; volatile long eta=-1; volatile String line="";
         JSONObject toJson() throws Exception { JSONObject o=new JSONObject();
-            o.put("id",id).put("url",url).put("title",title).put("mode",mode).put("status",status).put("file",file).put("uri",uri).put("error",error); return o; }
+            o.put("id",id).put("url",url).put("title",title).put("mode",mode).put("status",status).put("file",file).put("uri",uri).put("error",error)
+             .put("ref",referer).put("ua",ua).put("name",name).put("h",height); return o; }
         static Job from(JSONObject o){ Job j=new Job(); j.id=o.optString("id"); j.url=o.optString("url"); j.title=o.optString("title");
             j.mode=o.optString("mode"); j.status=o.optString("status"); j.file=o.optString("file"); j.uri=o.optString("uri"); j.error=o.optString("error");
+            j.referer=o.optString("ref"); j.ua=o.optString("ua"); j.name=o.optString("name"); j.height=o.optInt("h");
             if("running".equals(j.status)||"queued".equals(j.status)){ j.status="failed"; j.error="Stopped when the app closed"; } return j; }
     }
     static final List<Job> jobs=new ArrayList<>();
@@ -83,12 +86,20 @@ final class Ytdl {
             Object y=yt();
             List<String[]> o=new ArrayList<>();
             o.add(new String[]{"--no-playlist"}); o.add(new String[]{"--no-mtime"});
-            o.add(new String[]{"-o",outDir(c).getAbsolutePath()+"/%(title).100B [%(id)s].%(ext)s"});
+            String nm=j.name==null?"":j.name.replaceAll("[\\\\/:*?\"<>|%]"," ").trim();
+            o.add(new String[]{"-o",outDir(c).getAbsolutePath()+(nm.isEmpty()?"/%(title).100B [%(id)s].%(ext)s":"/"+nm+".%(ext)s")});
+            if(!j.referer.isEmpty()) o.add(new String[]{"--referer",j.referer});
+            if(!j.ua.isEmpty()) o.add(new String[]{"--user-agent",j.ua});
+            if(!j.cookie.isEmpty()) o.add(new String[]{"--add-header","Cookie:"+j.cookie});
+            if(!j.referer.isEmpty()){ try{ android.net.Uri ru=android.net.Uri.parse(j.referer); o.add(new String[]{"--add-header","Origin:"+ru.getScheme()+"://"+ru.getHost()}); }catch(Throwable ignored){} }
+            o.add(new String[]{"--concurrent-fragments","4"});
             o.add(new String[]{"--print","after_move:filepath"}); o.add(new String[]{"--no-simulate"});
             switch(j.mode){
                 case "audio": o.add(new String[]{"-f","ba/b"}); o.add(new String[]{"-x"}); o.add(new String[]{"--audio-format","mp3"}); break;
                 case "720": o.add(new String[]{"-f","bv*[height<=720]+ba/b[height<=720]/b"}); o.add(new String[]{"--merge-output-format","mp4"}); break;
                 case "480": o.add(new String[]{"-f","bv*[height<=480]+ba/b[height<=480]/b"}); o.add(new String[]{"--merge-output-format","mp4"}); break;
+                case "page": { String cap=j.height>0?"[height<="+j.height+"]":""; // a page video (HLS/DASH): picture + sound joined into one MP4
+                    o.add(new String[]{"-f","bv*"+cap+"+ba/b"+cap+"/bv*+ba/b"}); o.add(new String[]{"--merge-output-format","mp4"}); o.add(new String[]{"--remux-video","mp4"}); break; }
                 default: o.add(new String[]{"-f","bv*[height<=1080]+ba/b[height<=1080]/b"}); o.add(new String[]{"--merge-output-format","mp4"});
             }
             Object req=request(j.url,o.toArray(new String[0][]));
@@ -113,7 +124,7 @@ final class Ytdl {
             String path=""; for(String ln:out.split("\n")){ ln=ln.trim(); if(ln.startsWith("/")) path=ln; }
             File file=new File(path);
             if(path.isEmpty()||!file.exists()) throw new Exception("Finished, but the file was not found");
-            j.title=file.getName().replaceAll(" \\[[^\\]]+\\]\\.[A-Za-z0-9]+$","");
+            j.title=j.name!=null&&!j.name.isEmpty()?file.getName():file.getName().replaceAll(" \\[[^\\]]+\\]\\.[A-Za-z0-9]+$","");
             String pub=toPublic(c,file);
             if(pub!=null){ j.uri=pub; file.delete(); j.file=""; } else { j.file=file.getAbsolutePath(); j.uri=Uri.fromFile(file).toString(); }
             j.status="done"; j.progress=100;

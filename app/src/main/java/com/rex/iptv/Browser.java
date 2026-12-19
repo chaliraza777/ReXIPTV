@@ -600,7 +600,6 @@ final class Browser {
         @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){
             String u=r.getUrl().toString();
             if(u.startsWith("http")||u.startsWith("about")||u.startsWith("data")) return false;
-            if(u.startsWith("magnet:")){ Torrent.addMagnet(a,u); a.toast("Torrent added: see Downloads"); return true; }
             if(u.startsWith("intent:")||u.startsWith("market:")) return true; // no jumping out to other apps by itself
             try{ a.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(u))); }catch(Throwable ignored){}
             return true;
@@ -878,8 +877,9 @@ final class Browser {
                 else { Row r=chosen[0]; if(r==null){ a.toast("Wait a moment: reading the qualities"); return; } d.dismiss();
                     if(key.equals("Play")) play(r.url,r.f);
                     else { String full=name[0]+(r.h>0?" "+r.h+"p":"");
-                        Downloads.get(a).enqueue(full,"movie",r.url,r.f.ua,"","Browser","br:"+r.url,pic.startsWith("http")?pic:"",r.size>0&&!r.est?r.size:0,r.f.page);
-                        a.toast("Downloading "+full+". Watch it in Downloads while it saves."); } }
+                        if("HLS".equals(r.f.type)||"DASH".equals(r.f.type)) pageVideo(full,r.f,r.h);
+                        else { Downloads.get(a).enqueue(full,"movie",r.url,r.f.ua,"","Browser","br:"+r.url,pic.startsWith("http")?pic:"",r.size>0&&!r.est?r.size:0,r.f.page);
+                            a.toast("Downloading "+full+". Watch it in Downloads while it saves."); } } }
             });
             acts.addView(b,new LinearLayout.LayoutParams(0,-2,1));
         }
@@ -940,7 +940,17 @@ final class Browser {
         if(isFavVideo(store,u)){ removeVideo(store,"br_vfav",u); a.toast("Removed from Favorites"); }
         else { addVideo("br_vfav",title,u,f,pic,500); a.toast("Added to Favorites (Downloads → Favorites)"); }
     }
+    /** HLS / DASH page videos: yt-dlp with the page's headers, picture and sound joined into one MP4 (no broken .ts files). */
+    void pageVideo(String name,Found f,int h){
+        Ytdl.Job j=new Ytdl.Job(); j.id="B"+System.currentTimeMillis(); j.url=f.url; j.mode="page"; j.title=name; j.name=name; j.height=h;
+        j.referer=f.page==null?"":f.page; j.ua=f.ua==null?uaOf(cur):f.ua;
+        try{ String ck=CookieManager.getInstance().getCookie(f.url); j.cookie=ck==null?"":ck; }catch(Throwable ignored){}
+        synchronized(Ytdl.jobs){ Ytdl.jobs.add(0,j); } Ytdl.changed(a);
+        new Thread(()->Ytdl.run(a.getApplicationContext(),j),"page-video").start();
+        a.toast("Downloading "+name+" as MP4. See Downloads.");
+    }
     void download(Found f){
+        if("HLS".equals(f.type)||"DASH".equals(f.type)){ pageVideo(cleanTitle(cur==null?"Video":cur.title),f,0); return; }
         String title=(cur==null||cur.title==null?"Video":cur.title).replaceAll("[\\\\/:*?\"<>|]"," ").trim();
         if(!"HLS".equals(f.type)){ Downloads.get(a).enqueue(title,"movie",f.url,f.ua,"","Browser","br:"+f.url,"",0,f.page); a.toast("Downloading. Watch it in Downloads while it saves."); return; }
         a.toast("Reading the qualities…");
