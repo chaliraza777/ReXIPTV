@@ -173,6 +173,20 @@ final class Ytdl {
     }
     /** Start a job with the right engine: page HLS videos → our piece saver, everything else → yt-dlp. */
     static void start(Context c,Job j){ LinkJobService.ensure(c); if("hls".equals(j.mode)) HlsSave.run(c,j); else run(c,j); LinkJobService.update(c); }
+    /** Saved files deleted outside the app (gallery, file manager) → "missing"; true when something changed. */
+    static boolean recheck(Context c){
+        load(c); boolean ch=false; List<Job> l; synchronized(jobs){ l=new ArrayList<>(jobs); }
+        for(Job j:l){
+            if(!"done".equals(j.status)&&!"missing".equals(j.status)) continue;
+            boolean there=false;
+            try{ if(j.uri!=null&&j.uri.startsWith("content://")){ try(android.database.Cursor q=c.getContentResolver().query(Uri.parse(j.uri),new String[]{MediaStore.MediaColumns.SIZE},null,null,null)){ there=q!=null&&q.moveToFirst(); } }
+                 else if(j.file!=null&&!j.file.isEmpty()) there=new File(j.file).exists();
+                 else if(j.uri!=null&&j.uri.startsWith("file://")) there=new File(Uri.parse(j.uri).getPath()).exists(); }catch(Throwable t){ there=true; }
+            String want=there?"done":"missing"; if(!want.equals(j.status)){ j.status=want; ch=true; }
+        }
+        if(ch) save(c);
+        return ch;
+    }
     static boolean anyRunning(){ synchronized(jobs){ for(Job j:jobs) if("running".equals(j.status)||"queued".equals(j.status)) return true; } return false; }
     static void cancel(Job j){
         j.status="cancelled";

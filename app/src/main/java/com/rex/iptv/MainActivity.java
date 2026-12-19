@@ -1005,12 +1005,13 @@ public class MainActivity extends Activity {
             body.removeAllViews();
             body.addView(browserVideos(dlTab.equals("fav")?"br_vfav":"br_vrecent",drawAll[0]),new FrameLayout.LayoutParams(-1,-1));
         };
+        Ytdl.load(this); // the saved link/page videos must be read before the first drawing (else the list looked empty until opened twice)
         drawAll[0].run();
         setScreen(col);
         dlListener=()->ui.post(()->{ if(System.currentTimeMillis()-lastDraw[0]>900) draw.run(); else { ui.removeCallbacks(draw); ui.postDelayed(draw,900); } });
         dm.addListener(dlListener);
         Ytdl.load(this);
-        io.execute(()->dm.recheck());
+        io.execute(()->{ dm.recheck(); if(Ytdl.recheck(this)) ui.post(()->dlRedraw.run()); });
         Downloads.Listener dl0=dlListener; Ytdl.listener=()->dl0.onDownloadsChanged();
         if(!stack.isEmpty()) stack.get(stack.size()-1).keep=false;
     }
@@ -1127,8 +1128,9 @@ public class MainActivity extends Activity {
         LinearLayout tc=vbox(); tc.setPadding(dp(12),0,dp(6),0);
         TextView t=text(j.title,14,TXT,true); t.setMaxLines(2); t.setEllipsize(TextUtils.TruncateAt.END); tc.addView(t);
         String st=j.status.equals("running")?(j.progress>0?ytLine(j):j.line!=null&&j.line.contains("[download]")?"Connecting…":"Starting…")
+            :j.status.equals("missing")?"File not found: it was deleted from the phone"
             :j.status.equals("done")?"Saved in Download/ReXIPTV"+(j.size>0?" · "+Core.formatFileSize(j.size):"")+(j.title.toLowerCase(Locale.US).endsWith(".mp3")?" · MP3":" · MP4"):j.status.equals("cancelled")?"Cancelled":j.status.equals("failed")?"Failed: "+j.error:"Waiting";
-        TextView s2=text(st,12,j.status.equals("failed")?0xFFF87171:MUT,false); s2.setMaxLines(2); s2.setPadding(0,dp(3),0,dp(6)); tc.addView(s2);
+        TextView s2=text(st,12,j.status.equals("failed")||j.status.equals("missing")?0xFFF87171:MUT,false); s2.setMaxLines(2); s2.setPadding(0,dp(3),0,dp(6)); tc.addView(s2);
         tc.addView(smoothLine("y"+j.id,j.status.equals("done")?1:j.progress/100.0),new LinearLayout.LayoutParams(-1,dp(4)));
         r.addView(tc,new LinearLayout.LayoutParams(0,-2,1));
         if(j.status.equals("done")){
@@ -1150,8 +1152,10 @@ public class MainActivity extends Activity {
             it.add("Copy link"); run.add(()->{ android.content.ClipboardManager cm=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE); if(cm!=null) cm.setPrimaryClip(android.content.ClipData.newPlainText("link",j.url)); toast("Copied"); });
             it.add("Delete"); run.add(()->confirm("Delete "+j.title+"?"+(j.status.equals("done")?" The file is removed from your phone too.":""),()->{ if(j.status.equals("running")) Ytdl.cancel(j); Ytdl.deleteFile(this,j); synchronized(Ytdl.jobs){ Ytdl.jobs.remove(j); } Ytdl.changed(this); }));
             dialog().setTitle(j.title).setItems(it.toArray(new String[0]),(d,w)->run.get(w).run()).show(); return true; });
+        if(j.status.equals("missing")){ TextView p=goldButton("Download again"); p.setTextSize(12); p.setPadding(dp(12),0,dp(12),0); p.setOnClickListener(v->again.run()); r.addView(p,new LinearLayout.LayoutParams(-2,dp(36))); }
         if(j.status.equals("failed")||j.status.equals("cancelled")) r.addView(iconBtn(R.drawable.ic_refresh,"Download again",v->again.run()));
         r.setOnClickListener(v->{ if(!dlSel.isEmpty()){ toggleSel("y:"+j.id); return; }
+            if(j.status.equals("missing")){ again.run(); return; }
             if(j.status.equals("done")){ Intent in=new Intent(this,PlayerActivity.class); in.putExtra("url",j.uri); in.putExtra("title",j.title); in.putExtra("kind","movie"); in.putExtra("key","link:"+j.url); in.putExtra("streamId",""); in.putExtra("logo",""); in.putExtra("noMini",true); try{ startActivity(in); }catch(Throwable t2){ toast("Could not open"); } } });
         if(dlSel.contains("y:"+j.id)) r.setBackground(round(0x26F5B800,dp(16),GOLD,2));
         return r;
