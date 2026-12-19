@@ -227,7 +227,7 @@ public class Core {
             try{ cacheFile(playlistId).delete(); }
             catch(Throwable ignored){}
         }
-        private SecretKey key() throws Exception {
+        SecretKey key() throws Exception {
             KeyStore ks=KeyStore.getInstance("AndroidKeyStore"); ks.load(null);
             if(ks.containsAlias("rex_iptv_key")) return (SecretKey)ks.getKey("rex_iptv_key",null);
             KeyGenerator g=KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore");

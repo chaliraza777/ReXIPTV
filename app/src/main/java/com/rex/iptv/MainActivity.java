@@ -79,6 +79,8 @@ public class MainActivity extends Activity {
 
     FrameLayout content; LinearLayout navBar;
     static Typeface REG, BOLD;
+    FrameLayout overlay; boolean overlayOn=false;
+    final Map<String,String> loadState=new ConcurrentHashMap<>();
     String tab="home";
     final ArrayList<Runnable> stack=new ArrayList<>();
     Runnable onDataChanged; // the open screen redraws itself when the list changes
@@ -105,7 +107,12 @@ public class MainActivity extends Activity {
             v.setPadding(0,top,0,bottom);
             return ins;
         });
-        setContentView(root);
+        FrameLayout frame=new FrameLayout(this);
+        frame.addView(root,new FrameLayout.LayoutParams(-1,-1));
+        overlay=new FrameLayout(this); overlay.setVisibility(View.GONE); overlay.setClickable(true);
+        frame.addView(overlay,new FrameLayout.LayoutParams(-1,-1));
+        frame.setOnApplyWindowInsetsListener((v,ins)->{ root.dispatchApplyWindowInsets(ins); overlay.setPadding(0,root.getPaddingTop(),0,root.getPaddingBottom()); return ins; });
+        setContentView(frame);
         playlists=store.playlists();
         String aid=store.activeId();
         for(Core.Playlist p:playlists) if(p.id.equals(aid)) active=p;
@@ -208,7 +215,9 @@ public class MainActivity extends Activity {
         LinearLayout nm=vbox(); nm.setPadding(dp(8),0,0,0);
         TextView a=text("ReX",18,TXT,true); a.setText(android.text.Html.fromHtml("Re<font color='#F5B800'>X</font>",0)); nm.addView(a);
         TextView b=text("IPTV",9,GOLD,true); b.setLetterSpacing(0.3f); nm.addView(b);
-        top.addView(nm,new LinearLayout.LayoutParams(0,-2,1));
+        top.addView(nm,new LinearLayout.LayoutParams(-2,-2));
+        LinearLayout.LayoutParams cl=new LinearLayout.LayoutParams(-2,dp(32)); cl.leftMargin=dp(10); top.addView(capsule(),cl);
+        top.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
         top.addView(iconBtn(R.drawable.ic_search,"Search",v->go("movie")));
         top.addView(iconBtn(R.drawable.ic_settings,"Settings",v->push(this::showSettings)));
         return top;
@@ -219,7 +228,7 @@ public class MainActivity extends Activity {
         w.addView(logo,new LinearLayout.LayoutParams(dp(72),dp(72)));
         TextView t=text("Welcome to ReX IPTV",22,TXT,true); t.setPadding(0,dp(16),0,dp(6)); t.setGravity(Gravity.CENTER); w.addView(t);
         TextView s=text("Add your playlist to start watching live TV, movies and series.",14,MUT,false); s.setGravity(Gravity.CENTER); w.addView(s);
-        TextView add=goldButton("Add playlist"); add.setOnClickListener(v->push(()->showAddPlaylist(null)));
+        TextView add=goldButton("Add playlist"); add.setOnClickListener(v->addPlaylistSheet());
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(50)); lp.topMargin=dp(24); w.addView(add,lp);
         return w;
     }
@@ -322,7 +331,7 @@ public class MainActivity extends Activity {
         onDataChanged=draw[0];
     }
     View catsView(String kind){
-        if(active==null) return emptyMsg("Add a playlist first","Add playlist",()->push(()->showAddPlaylist(null)));
+        if(active==null) return emptyMsg("Add a playlist first","Add playlist",()->addPlaylistSheet());
         List<Core.Item> all=data.get(kind);
         List<Core.Category> cl=cats.get(kind);
         if((all==null||all.isEmpty())&&loading) return loadingView();
@@ -799,14 +808,14 @@ public class MainActivity extends Activity {
             boolean on=active!=null&&p.id.equals(active.id);
             g.addView(setRow(R.drawable.ic_playlist,p.name+(on?"  ✓":""),p.expiry.isEmpty()?(p.lastError.isEmpty()?"":"Error"):p.expiry,v->playlistMenu(p)));
         }
-        g.addView(setRow(R.drawable.ic_add,"Add playlist","",v->push(()->showAddPlaylist(null))));
+        g.addView(setRow(R.drawable.ic_add,"Add playlist","",v->addPlaylistSheet()));
         l.addView(g);
         l.addView(section("PLAYLIST"));
         g=group();
-        g.addView(setRow(R.drawable.ic_refresh,"Refresh now",loading?"Loading…":"",v->{ if(active!=null){ loadActive(true); toast("Refreshing…"); } }));
+        g.addView(setRow(R.drawable.ic_refresh,"Refresh now",loading?"Loading…":"",v->{ if(active!=null) loadActive(true); }));
         String freq=active==null?"Everyday":active.updateFreq;
         g.addView(setRow(R.drawable.ic_history,"Update every",freq,v->{
-            if(active==null) return; String[] opts={"Everyday","Every 12 hours","Every week","Never"};
+            if(active==null) return; String[] opts={"Everyday","Every 3 days","Every week","Never"};
             dialog().setTitle("Update every").setItems(opts,(d,w)->{ active.updateFreq=opts[w]; store.savePlaylists(playlists); showSettings(); }).show(); }));
         l.addView(g);
         l.addView(section("DOWNLOADS"));
@@ -832,10 +841,10 @@ public class MainActivity extends Activity {
         String[] opts={"Use this playlist","Refresh","Edit","Delete"};
         dialog().setTitle(p.name).setItems(opts,(d,w)->{
             if(w==0){ switchTo(p); showSettings(); }
-            else if(w==1){ switchTo(p); loadActive(true); toast("Refreshing…"); }
-            else if(w==2) push(()->showAddPlaylist(p));
+            else if(w==1){ switchTo(p); loadActive(true); }
+            else if(w==2) push(()->showAddPlaylist(p,p.type));
             else dialog().setTitle("Delete "+p.name+"?").setMessage("Its list is removed from this phone. Downloads stay.")
-                .setPositiveButton("Delete",(d2,w2)->{ playlists.remove(p); store.savePlaylists(playlists); store.deleteCache(p.id);
+                .setPositiveButton("Delete",(d2,w2)->{ playlists.remove(p); store.savePlaylists(playlists); store.deleteCache(p.id); listFile(p).delete();
                     if(active!=null&&active.id.equals(p.id)){ active=null; data.clear(); cats.clear(); if(!playlists.isEmpty()) switchTo(playlists.get(0)); else store.setActiveId(""); }
                     showSettings(); }).setNegativeButton("Cancel",null).show();
         }).show();
@@ -847,54 +856,172 @@ public class MainActivity extends Activity {
     }
 
     // ================= ADD PLAYLIST =================
-    void showAddPlaylist(Core.Playlist edit){
-        LinearLayout col=vbox(); col.addView(topBar(edit==null?"Add playlist":"Edit playlist",true,null));
-        ScrollView sv=new ScrollView(this); LinearLayout l=vbox(); l.setPadding(dp(16),0,dp(16),dp(24)); sv.addView(l);
+    void addPlaylistSheet(){
+        android.app.Dialog d=sheet();
+        LinearLayout col=(LinearLayout)d.findViewById(android.R.id.content).getTag();
+        col.addView(text("Add playlist",18,TXT,true));
+        LinearLayout g=group(); g.setBackground(round(SURF2,dp(14),0,0));
+        LinearLayout.LayoutParams gl=new LinearLayout.LayoutParams(-1,-2); gl.topMargin=dp(12);
+        g.addView(setRow(R.drawable.ic_account,"Xtream Codes","Server, username, password",v->{ d.dismiss(); push(()->showAddPlaylist(null,"xtream")); }));
+        g.addView(setRow(R.drawable.ic_l_link,"M3U playlist","Link or file",v->{ d.dismiss(); push(()->showAddPlaylist(null,"m3u")); }));
+        col.addView(g,gl);
+        d.show();
+    }
+    /** Bottom sheet: rounded top, slides up. Its column is the content view's tag. */
+    android.app.Dialog sheet(){
+        android.app.Dialog d=new android.app.Dialog(this);
+        d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        LinearLayout col=vbox(); col.setPadding(dp(16),dp(10),dp(16),dp(24));
+        GradientDrawable bg=new GradientDrawable(); bg.setColor(SURF); bg.setCornerRadii(new float[]{dp(22),dp(22),dp(22),dp(22),0,0,0,0}); col.setBackground(bg);
+        View handle=new View(this); handle.setBackground(round(LINE,dp(3),0,0));
+        LinearLayout.LayoutParams hl=new LinearLayout.LayoutParams(dp(40),dp(5)); hl.gravity=Gravity.CENTER_HORIZONTAL; hl.bottomMargin=dp(14); col.addView(handle,hl);
+        d.setContentView(col);
+        d.findViewById(android.R.id.content).setTag(col);
+        android.view.Window w=d.getWindow();
+        if(w!=null){ w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            w.setLayout(-1,-2); w.setGravity(Gravity.BOTTOM); w.setWindowAnimations(android.R.style.Animation_InputMethod);
+            w.setDimAmount(0.6f); w.addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND); }
+        return d;
+    }
+    String pickedFile=null, pickedName=null; Runnable onPicked;
+    @Override protected void onActivityResult(int req,int res,Intent data){
+        super.onActivityResult(req,res,data);
+        if(req!=41||res!=RESULT_OK||data==null||data.getData()==null) return;
+        Uri u=data.getData();
+        io.execute(()->{
+            try{
+                File out=new File(getFilesDir(),"m3u_"+System.currentTimeMillis()+".m3u");
+                try(InputStream in=getContentResolver().openInputStream(u); FileOutputStream fo=new FileOutputStream(out)){
+                    byte[] buf=new byte[65536]; int n; while((n=in.read(buf))>0) fo.write(buf,0,n); }
+                String name=u.getLastPathSegment(); if(name!=null&&name.contains("/")) name=name.substring(name.lastIndexOf('/')+1);
+                pickedFile=out.getPath(); pickedName=name==null?"playlist.m3u":name;
+                ui.post(()->{ if(onPicked!=null) onPicked.run(); });
+            }catch(Throwable t){ ui.post(()->toast("That file could not be read")); }
+        });
+    }
+    void showAddPlaylist(Core.Playlist edit,String type){
+        final boolean m3u="m3u".equals(type);
+        final Core.Playlist p=new Core.Playlist();
+        if(edit!=null){ try{ Core.Playlist c=Core.Playlist.fromJson(edit.toJson()); p.enabled=c.enabled; p.defaultUa=c.defaultUa; p.userAgent=c.userAgent; p.updateFreq=c.updateFreq;
+            p.enableChannels=c.enableChannels; p.enableMovies=c.enableMovies; p.enableSeries=c.enableSeries; p.streamType=c.streamType; p.archiveType=c.archiveType;
+            p.archiveDuration=c.archiveDuration; p.loadEpg=c.loadEpg; p.useAllGuides=c.useAllGuides; p.m3uFile=c.m3uFile; p.m3uFileName=c.m3uFileName; }catch(Exception ignored){} }
+        else { p.loadEpg=true; }
+        pickedFile=null; pickedName=null;
+        LinearLayout col=vbox();
+        ImageView ok=iconBtn(R.drawable.ic_check,"Save",null); ok.setColorFilter(GOLD);
+        col.addView(topBar(edit!=null?"Edit playlist":m3u?"New M3U playlist":"New Xtream Codes playlist",true,ok));
+        ScrollView sv=new ScrollView(this); LinearLayout l=vbox(); l.setPadding(0,0,0,dp(24)); sv.addView(l);
         col.addView(sv,new LinearLayout.LayoutParams(-1,0,1));
-        boolean[] m3u={edit!=null&&"m3u".equals(edit.type)};
-        LinearLayout seg=hbox(); seg.setPadding(dp(4),dp(4),dp(4),dp(4)); seg.setBackground(round(SURF,dp(14),0,0));
-        TextView a=text("Xtream Codes",14,TXT,true), b=text("M3U link",14,TXT,true);
-        for(TextView x:new TextView[]{a,b}){ x.setGravity(Gravity.CENTER); seg.addView(x,new LinearLayout.LayoutParams(0,dp(40),1)); }
-        l.addView(seg,new LinearLayout.LayoutParams(-1,-2));
-        EditText name=field(l,"Name","My playlist",edit==null?"":edit.name,false);
-        LinearLayout xt=vbox(), mu=vbox(); l.addView(xt); l.addView(mu);
-        EditText server=field(xt,"Server","http://server.example:80",edit==null?"":edit.server,false);
-        EditText user=field(xt,"Username","Your username",edit==null?"":edit.user,false);
-        EditText pass=field(xt,"Password","Your password",edit==null?"":edit.pass,true);
-        EditText url=field(mu,"Playlist link","http://…/playlist.m3u",edit==null?"":edit.m3u,false);
-        Runnable seg2=()->{ a.setBackground(m3u[0]?null:round(GOLD,dp(10),0,0)); a.setTextColor(m3u[0]?TXT:0xFF111111);
-            b.setBackground(m3u[0]?round(GOLD,dp(10),0,0):null); b.setTextColor(m3u[0]?0xFF111111:TXT);
-            xt.setVisibility(m3u[0]?View.GONE:View.VISIBLE); mu.setVisibility(m3u[0]?View.VISIBLE:View.GONE); };
-        a.setOnClickListener(v->{ m3u[0]=false; seg2.run(); }); b.setOnClickListener(v->{ m3u[0]=true; seg2.run(); });
-        seg2.run();
-        TextView note=text("Your login stays encrypted on this phone. It is only sent to your own server.",12,MUT,false); note.setPadding(0,dp(12),0,0); l.addView(note);
-        TextView save=goldButton(edit==null?"Add and load":"Save");
-        LinearLayout.LayoutParams sl=new LinearLayout.LayoutParams(-1,dp(52)); sl.topMargin=dp(18); l.addView(save,sl);
-        save.setOnClickListener(v->{
-            Core.Playlist p=edit!=null?edit:new Core.Playlist();
-            if(edit==null) p.id=String.valueOf(System.currentTimeMillis());
-            p.type=m3u[0]?"m3u":"xtream";
-            if(m3u[0]){ String u=url.getText().toString().trim(); if(!u.startsWith("http")){ toast("Enter the playlist link"); return; } p.m3u=u; }
-            else { String s=Core.normServer(server.getText().toString().trim());
-                if(s.isEmpty()||user.getText().toString().trim().isEmpty()){ toast("Enter server and username"); return; }
-                p.server=s; p.user=user.getText().toString().trim(); p.pass=pass.getText().toString(); }
-            String n=name.getText().toString().trim(); p.name=n.isEmpty()?"My playlist":n;
-            p.normalize();
-            if(edit==null) playlists.add(p);
+        LinearLayout form=vbox(); form.setPadding(dp(16),0,dp(16),0); l.addView(form);
+        EditText name=line(form,"Playlist name",edit==null?"":edit.name,InputType.TYPE_CLASS_TEXT);
+        EditText url=null,user=null,pass=null,server=null;
+        TextView fileLbl=null;
+        if(m3u){
+            url=line(form,"Link to the playlist",edit==null?"":edit.m3u,InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
+            TextView attach=text(p.m3uFileName.isEmpty()?"Or attach a file":"File: "+p.m3uFileName,15,GOLD,true); attach.setGravity(Gravity.CENTER);
+            attach.setBackground(round(Color.TRANSPARENT,dp(26),GOLD,2));
+            LinearLayout.LayoutParams al=new LinearLayout.LayoutParams(-1,dp(52)); al.topMargin=dp(22); form.addView(attach,al);
+            fileLbl=attach;
+            attach.setOnClickListener(v->{ Intent in=new Intent(Intent.ACTION_OPEN_DOCUMENT); in.addCategory(Intent.CATEGORY_OPENABLE); in.setType("*/*");
+                try{ startActivityForResult(in,41); }catch(Throwable t){ toast("No file manager found"); } });
+            final TextView fl=fileLbl; onPicked=()->fl.setText("File: "+pickedName);
+            help(form,"Provide a link to your playlist (it starts with http:// or https://), or select it from the file manager.");
+        } else {
+            user=line(form,"Username",edit==null?"":edit.user,InputType.TYPE_CLASS_TEXT);
+            pass=line(form,"Password",edit==null?"":edit.pass,InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+            server=line(form,"Server address",edit==null?"":edit.server,InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
+            help(form,"Provide a server address (it starts with http:// or https://).");
+        }
+        android.widget.CheckBox ua=new android.widget.CheckBox(this); ua.setText("Use default User-Agent"); ua.setTextColor(TXT); ua.setTextSize(16);
+        ua.setTypeface(REG); ua.setButtonTintList(android.content.res.ColorStateList.valueOf(GOLD)); ua.setChecked(p.defaultUa);
+        LinearLayout.LayoutParams cl=new LinearLayout.LayoutParams(-2,dp(52)); cl.topMargin=dp(6); form.addView(ua,cl);
+        EditText uaField=line(form,"User-Agent",p.userAgent,InputType.TYPE_CLASS_TEXT);
+        View uaBox=(View)uaField.getParent();
+        uaBox.setVisibility(p.defaultUa?View.GONE:View.VISIBLE);
+        ua.setOnCheckedChangeListener((b,on)->uaBox.setVisibility(on?View.GONE:View.VISIBLE));
+        LinearLayout opts=vbox(); LinearLayout.LayoutParams ol=new LinearLayout.LayoutParams(-1,-2); ol.topMargin=dp(14); l.addView(opts,ol);
+        Runnable[] draw=new Runnable[1];
+        draw[0]=()->{
+            opts.removeAllViews();
+            opts.addView(toggleRow("Turn on playlist",p.enabled,on->p.enabled=on));
+            opts.addView(choiceRow("How often to update?",p.updateFreq,new String[]{"Everyday","Every 3 days","Every week","Never"},v->{ p.updateFreq=v; draw[0].run(); }));
+            if(m3u) opts.addView(choiceRow("Archive type",p.archiveType,new String[]{"Auto","Default","Flussonic","Xtream Codes","Shift","Append"},v->{ p.archiveType=v; draw[0].run(); }));
+            else {
+                opts.addView(toggleRow("Enable channels",p.enableChannels,on->p.enableChannels=on));
+                opts.addView(toggleRow("Enable movies",p.enableMovies,on->p.enableMovies=on));
+                opts.addView(toggleRow("Enable series",p.enableSeries,on->p.enableSeries=on));
+                opts.addView(choiceRow("Stream type","m3u8".equals(p.streamType)?"HLS (.m3u8)":"MPEG-TS (.ts)",new String[]{"MPEG-TS (.ts)","HLS (.m3u8)"},v->{ p.streamType=v.startsWith("HLS")?"m3u8":"ts"; draw[0].run(); }));
+            }
+            opts.addView(choiceRow("Archive duration",p.archiveDuration,new String[]{"Auto","1 day","2 days","3 days","5 days","7 days","14 days"},v->{ p.archiveDuration=v; draw[0].run(); }));
+            opts.addView(toggleRow("Load EPG from playlist (if available)",p.loadEpg,on->p.loadEpg=on));
+            opts.addView(toggleRow("Use all program guides",p.useAllGuides,on->p.useAllGuides=on));
+        };
+        draw[0].run();
+        final EditText fUrl=url,fUser=user,fPass=pass,fServer=server;
+        ok.setOnClickListener(v->{
+            Core.Playlist t=edit!=null?edit:new Core.Playlist();
+            if(edit==null) t.id=String.valueOf(System.currentTimeMillis());
+            t.type=m3u?"m3u":"xtream";
+            if(m3u){ String u=fUrl.getText().toString().trim();
+                if(pickedFile!=null){ t.m3uFile=pickedFile; t.m3uFileName=pickedName; }
+                else if(!u.isEmpty()){ t.m3uFile=""; t.m3uFileName=""; }
+                else { t.m3uFile=p.m3uFile; t.m3uFileName=p.m3uFileName; }
+                if(!u.matches("(?i)(https?|ftp)://.+")&&t.m3uFile.isEmpty()){ toast("Enter the playlist link or attach a file"); return; }
+                t.m3u=u; }
+            else { String sv2=Core.normServer(fServer.getText().toString().trim());
+                if(sv2.isEmpty()||fUser.getText().toString().trim().isEmpty()){ toast("Enter the server address and username"); return; }
+                t.server=sv2; t.user=fUser.getText().toString().trim(); t.pass=fPass.getText().toString(); }
+            String n=name.getText().toString().trim(); t.name=n.isEmpty()?(m3u?"M3U playlist":"My playlist"):n;
+            t.enabled=p.enabled; t.defaultUa=ua.isChecked(); t.userAgent=uaField.getText().toString().trim(); t.updateFreq=p.updateFreq;
+            t.enableChannels=p.enableChannels; t.enableMovies=p.enableMovies; t.enableSeries=p.enableSeries; t.streamType=p.streamType;
+            t.archiveType=p.archiveType; t.archiveDuration=p.archiveDuration; t.loadEpg=p.loadEpg; t.useAllGuides=p.useAllGuides;
+            t.normalize();
+            if(edit==null) playlists.add(t);
             store.savePlaylists(playlists);
-            if(edit!=null&&active!=null&&active.id.equals(p.id)){ loadActive(true); }
-            else { active=null; switchTo(p); }
             go("home");
+            if(edit!=null&&active!=null&&active.id.equals(t.id)) loadActive(true);
+            else if(t.enabled){ active=null; switchTo(t); if(!loading) loadActive(true); }
         });
         setScreen(col);
     }
-    EditText field(LinearLayout parent,String label,String hint,String value,boolean secret){
-        TextView l=text(label,12,MUT,true); l.setPadding(dp(2),dp(14),0,dp(6)); parent.addView(l);
-        EditText e=new EditText(this); e.setHint(hint); e.setText(value); e.setTextColor(TXT); e.setHintTextColor(0xFF6B6F78);
-        e.setTextSize(15); e.setSingleLine(); e.setPadding(dp(14),0,dp(14),0); e.setBackground(round(SURF,dp(12),LINE,1));
-        e.setInputType(secret?InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD:InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
-        parent.addView(e,new LinearLayout.LayoutParams(-1,dp(50)));
+    EditText line(LinearLayout parent,String hint,String value,int input){
+        LinearLayout box=vbox(); box.setPadding(0,dp(18),0,0);
+        EditText e=new EditText(this); e.setHint(hint); e.setText(value); e.setTextColor(TXT); e.setHintTextColor(0xFFE4E5E8);
+        e.setTextSize(17); e.setTypeface(REG); e.setSingleLine(); e.setInputType(input); e.setBackground(null); e.setPadding(0,dp(8),0,dp(8));
+        box.addView(e,new LinearLayout.LayoutParams(-1,-2));
+        View u=new View(this); u.setBackgroundColor(0xB3F5D90A);
+        box.addView(u,new LinearLayout.LayoutParams(-1,dp(2)));
+        e.setOnFocusChangeListener((v,f)->{ u.setBackgroundColor(f?GOLD:0xB3F5D90A); u.getLayoutParams().height=dp(f?3:2); u.requestLayout(); });
+        parent.addView(box);
         return e;
+    }
+    void help(LinearLayout parent,String t){ TextView h=text(t,13,MUT,false); h.setLineSpacing(dp(2),1f); h.setPadding(0,dp(18),0,dp(4)); parent.addView(h); }
+    interface OnToggle{ void set(boolean on); }
+    interface OnChoice{ void set(String v); }
+    View toggleRow(String title,boolean on,OnToggle cb){
+        LinearLayout r=hbox(); r.setGravity(Gravity.CENTER_VERTICAL); r.setPadding(dp(16),0,dp(12),0); r.setMinimumHeight(dp(58)); r.setBackgroundColor(SURF2);
+        r.addView(text(title,15,TXT,false),new LinearLayout.LayoutParams(0,-2,1));
+        android.widget.Switch sw=new android.widget.Switch(this); sw.setChecked(on);
+        int[][] st={{android.R.attr.state_checked},{}};
+        sw.setThumbTintList(new android.content.res.ColorStateList(st,new int[]{GOLD,0xFF9CA0A8}));
+        sw.setTrackTintList(new android.content.res.ColorStateList(st,new int[]{0x80F5B800,0xFF4A4E57}));
+        sw.setOnCheckedChangeListener((b,c)->cb.set(c));
+        r.addView(sw); r.setOnClickListener(v->sw.toggle());
+        return withDivider(r);
+    }
+    View choiceRow(String title,String value,String[] options,OnChoice cb){
+        LinearLayout r=hbox(); r.setGravity(Gravity.CENTER_VERTICAL); r.setPadding(dp(16),0,dp(10),0); r.setMinimumHeight(dp(58)); r.setBackgroundColor(SURF2);
+        r.addView(text(title,15,TXT,false),new LinearLayout.LayoutParams(0,-2,1));
+        r.addView(text(value,13,0xFFD5D7DC,false));
+        ImageView ch=new ImageView(this); ch.setImageResource(R.drawable.ic_chevron); ch.setColorFilter(MUT); r.addView(ch,new LinearLayout.LayoutParams(dp(26),dp(20)));
+        r.setOnClickListener(v->{ int sel=java.util.Arrays.asList(options).indexOf(value);
+            dialog().setTitle(title).setSingleChoiceItems(options,sel,(d,w)->{ d.dismiss(); cb.set(options[w]); }).show(); });
+        return withDivider(r);
+    }
+    View withDivider(View row){
+        LinearLayout w=vbox(); w.addView(row,new LinearLayout.LayoutParams(-1,-2));
+        View d=new View(this); d.setBackgroundColor(LINE); w.addView(d,new LinearLayout.LayoutParams(-1,1));
+        return w;
     }
 
     // ================= DATA =================
@@ -904,19 +1031,62 @@ public class MainActivity extends Activity {
         if("Never".equals(active.updateFreq)) return false;
         return Core.refreshDue(active.updatedAt,active.updateFreq,System.currentTimeMillis());
     }
-    void loadCache(Core.Playlist p){
+    /** Saved list on the phone (encrypted, gzip, written as a stream: no big string in memory).
+        Opening the app shows it at once; the server is asked again only when the update time comes. */
+    File listFile(Core.Playlist p){ return new File(getFilesDir(),"list2_"+Integer.toHexString(p.id.hashCode())+".bin"); }
+    void saveList(Core.Playlist p){
+        File f=listFile(p), tmp=new File(f.getPath()+".tmp");
         try{
-            String json=store.loadCache(p.id);
-            if(json==null) return;
-            Map<String,List<Core.Category>> c=new HashMap<>(); Map<String,List<Core.Item>> d=new HashMap<>(); Set<String> ld=new HashSet<>();
-            if(Core.cacheFromJson(json,c,d,ld)){ cats.putAll(c); data.putAll(d); }
-        }catch(Throwable ignored){}
+            javax.crypto.Cipher c=javax.crypto.Cipher.getInstance("AES/GCM/NoPadding"); c.init(javax.crypto.Cipher.ENCRYPT_MODE,store.key());
+            try(FileOutputStream fo=new FileOutputStream(tmp)){
+                fo.write(c.getIV());
+                try(android.util.JsonWriter w=new android.util.JsonWriter(new java.io.OutputStreamWriter(new java.util.zip.GZIPOutputStream(new javax.crypto.CipherOutputStream(fo,c),65536),"UTF-8"))){
+                    w.beginObject();
+                    w.name("cats").beginObject();
+                    for(Map.Entry<String,List<Core.Category>> e:cats.entrySet()){ w.name(e.getKey()).beginArray(); for(Core.Category x:e.getValue()){ w.beginArray().value(x.id).value(x.name).endArray(); } w.endArray(); }
+                    w.endObject();
+                    w.name("items").beginObject();
+                    for(Map.Entry<String,List<Core.Item>> e:data.entrySet()){ w.name(e.getKey()).beginArray();
+                        for(Core.Item it:e.getValue()){ w.beginArray().value(it.id).value(it.name).value(it.logo).value(it.category).value(it.categoryId).value(it.url).value(it.kind).value(it.ext).value(it.epgId).value(it.archive).value(it.added).value(it.rating).endArray(); }
+                        w.endArray(); }
+                    w.endObject();
+                    w.endObject();
+                }
+            }
+            if(!tmp.renameTo(f)){ f.delete(); tmp.renameTo(f); }
+        }catch(Throwable t){ tmp.delete(); }
+    }
+    void loadCache(Core.Playlist p){
+        File f=listFile(p);
+        if(!f.exists()||f.length()<20) return;
+        try(java.io.FileInputStream fi=new java.io.FileInputStream(f)){
+            byte[] iv=new byte[12]; if(fi.read(iv)!=12) return;
+            javax.crypto.Cipher c=javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+            c.init(javax.crypto.Cipher.DECRYPT_MODE,store.key(),new javax.crypto.spec.GCMParameterSpec(128,iv));
+            Map<String,List<Core.Category>> cc=new HashMap<>(); Map<String,List<Core.Item>> dd=new HashMap<>();
+            try(android.util.JsonReader r=new android.util.JsonReader(new java.io.InputStreamReader(new java.util.zip.GZIPInputStream(new javax.crypto.CipherInputStream(fi,c),65536),"UTF-8"))){
+                r.beginObject();
+                while(r.hasNext()){ String n=r.nextName();
+                    if(n.equals("cats")){ r.beginObject(); while(r.hasNext()){ String k=r.nextName(); List<Core.Category> l=new ArrayList<>(); r.beginArray();
+                        while(r.hasNext()){ r.beginArray(); l.add(new Core.Category(r.nextString(),r.nextString())); r.endArray(); } r.endArray(); cc.put(k,l); } r.endObject(); }
+                    else if(n.equals("items")){ r.beginObject(); while(r.hasNext()){ String k=r.nextName(); List<Core.Item> l=new ArrayList<>(); r.beginArray();
+                        while(r.hasNext()){ r.beginArray(); Core.Item it=new Core.Item(r.nextString(),r.nextString(),r.nextString(),r.nextString(),r.nextString(),r.nextString(),r.nextString());
+                            it.ext=r.nextString(); it.epgId=r.nextString(); it.archive=r.nextInt(); it.added=r.nextLong(); it.rating=r.nextString(); r.endArray(); l.add(it); }
+                        r.endArray(); dd.put(k,l); } r.endObject(); }
+                    else r.skipValue(); }
+                r.endObject();
+            }
+            cats.putAll(cc); data.putAll(dd);
+        }catch(Throwable t){ data.clear(); cats.clear(); }
     }
     void loadActive(boolean manual){
         if(active==null) return;
         if(loading&&!manual) return;
         final Core.Playlist p=active; final int gen=++loadGen;
-        loading=true; changed();
+        loading=true;
+        for(String k:new String[]{"movie","series","live"}) loadState.put(k,p.kindEnabled(k)?"Waiting…":"Off");
+        if(manual||data.isEmpty()) showUpdating();
+        changed();
         io.execute(()->{
             try{
                 if("xtream".equals(p.type)){
@@ -929,36 +1099,126 @@ public class MainActivity extends Activity {
                     p.expiry=exp;
                     for(String kind:new String[]{"movie","series","live"}){
                         if(!p.kindEnabled(kind)) continue;
+                        loadState.put(kind,"Updating…"); changed();
                         List<Core.Category> c=x.categories(kind);
                         Map<String,String> names=new HashMap<>(); for(Core.Category cc:c) names.put(cc.id,cc.name);
                         List<Core.Item> items=x.streams(kind,names);
                         if(gen!=loadGen) return;
-                        cats.put(kind,c); data.put(kind,items); changed();
+                        cats.put(kind,c); data.put(kind,items); loadState.put(kind,fmtN(items.size())); changed();
                     }
                 } else {
+                    for(String k:new String[]{"movie","series","live"}) loadState.put(k,"Updating…"); changed();
                     List<Core.Item> all=!p.m3uFile.isEmpty()?Core.fetchM3uFile(p.m3uFile):Core.fetchM3u(p.m3u,p.ua());
                     if(gen!=loadGen) return;
                     for(String kind:new String[]{"live","movie","series"}){
                         List<Core.Item> items=new ArrayList<>(); Map<String,Core.Category> cm=new LinkedHashMap<>();
                         for(Core.Item it:all) if(kind.equals(it.kind)){ items.add(it); if(!cm.containsKey(it.categoryId)) cm.put(it.categoryId,new Core.Category(it.categoryId,it.category)); }
-                        data.put(kind,items); cats.put(kind,new ArrayList<>(cm.values()));
+                        data.put(kind,items); cats.put(kind,new ArrayList<>(cm.values())); loadState.put(kind,fmtN(items.size()));
                     }
                 }
                 p.updatedAt=System.currentTimeMillis(); p.lastError="";
                 store.savePlaylists(playlists);
-                Set<String> ld=new HashSet<>(data.keySet());
-                store.saveCache(p.id,Core.cacheToJson(new HashMap<>(cats),new HashMap<>(data),ld));
+                if(gen==loadGen) saveList(p);
                 if(manual) ui.post(()->toast("Playlist updated"));
             }catch(Throwable e){
                 if(gen!=loadGen) return;
                 p.lastError=String.valueOf(e.getMessage()); store.savePlaylists(playlists);
                 ui.post(()->toast(data.isEmpty()?"Playlist could not load: "+e.getMessage():"Update failed, the saved list is still here"));
             }finally{
-                if(gen==loadGen){ loading=false; changed(); }
+                if(gen==loadGen){ loading=false; changed(); ui.post(this::hideUpdating); }
             }
         });
     }
-    void changed(){ ui.post(()->{ if(onDataChanged!=null) onDataChanged.run(); }); }
+    void changed(){ ui.post(()->{ if(overlayOn) drawUpdating(); if(onDataChanged!=null&&!overlayOn) onDataChanged.run(); }); }
+
+    // ================= UPDATING SCREEN =================
+    void showUpdating(){ ui.post(()->{ overlayOn=true; overlay.setAlpha(1f); overlay.setVisibility(View.VISIBLE); drawUpdating(); }); }
+    void hideUpdating(){
+        if(!overlayOn) return; overlayOn=false;
+        drawUpdating();
+        ui.postDelayed(()->overlay.animate().alpha(0f).setDuration(250).withEndAction(()->{ overlay.setVisibility(View.GONE); if(onDataChanged!=null) onDataChanged.run(); }).start(),500);
+    }
+    void drawUpdating(){
+        overlay.removeAllViews(); overlay.setBackgroundColor(BG);
+        LinearLayout col=vbox(); col.setGravity(Gravity.CENTER_HORIZONTAL); col.setPadding(dp(16),0,dp(16),0);
+        TextView head=text(loading?"Updating media":"All done",18,0xFF111111,true); head.setGravity(Gravity.CENTER); head.setBackground(round(GOLD,dp(14),0,0));
+        col.addView(head,new LinearLayout.LayoutParams(-1,dp(58)));
+        LinearLayout cards=hbox(); cards.setPadding(0,dp(10),0,0);
+        String[][] ks={{"movie","Movies"},{"series","Series"},{"live","Live TV"}};
+        String cur=null;
+        for(int i=0;i<3;i++){
+            String st=loadState.getOrDefault(ks[i][0],"Waiting…"); boolean busy=st.startsWith("Updating"); if(busy) cur=ks[i][1];
+            boolean done=!busy&&!st.startsWith("Waiting")&&!st.equals("Off");
+            LinearLayout c=vbox(); c.setGravity(Gravity.CENTER); c.setBackground(round(SURF,dp(16),busy?GOLD:LINE,1));
+            TextView a=text(ks[i][1],18,TXT,true); a.setGravity(Gravity.CENTER); c.addView(a,new LinearLayout.LayoutParams(-2,-2));
+            TextView b=text(done?st+" ✓":st,13,busy?GOLD:done?0xFF4ADE80:MUT,busy); b.setGravity(Gravity.CENTER); b.setPadding(0,dp(8),0,0); c.addView(b,new LinearLayout.LayoutParams(-2,-2));
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(104),1); if(i>0) lp.leftMargin=dp(10); cards.addView(c,lp);
+        }
+        col.addView(cards,new LinearLayout.LayoutParams(-1,-2));
+        ImageView logo=new ImageView(this); logo.setImageResource(R.drawable.ic_logo_golden);
+        LinearLayout.LayoutParams ll=new LinearLayout.LayoutParams(dp(110),dp(110)); ll.topMargin=dp(48); col.addView(logo,ll);
+        TextView brand=text("",22,TXT,true); brand.setText(android.text.Html.fromHtml("Re<font color='#F5B800'>X</font> IPTV",0)); brand.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams bl=new LinearLayout.LayoutParams(-2,-2); bl.topMargin=dp(10); col.addView(brand,bl);
+        if(loading){ ProgressBar pb=new ProgressBar(this); pb.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(GOLD));
+            LinearLayout.LayoutParams pl=new LinearLayout.LayoutParams(dp(44),dp(44)); pl.topMargin=dp(30); col.addView(pb,pl); }
+        TextView msg=text(loading?(cur==null?"Connecting to your server…":"Now updating "+cur+".\nPlease wait…"):"Your playlist is ready",17,TXT,true);
+        msg.setGravity(Gravity.CENTER); msg.setLineSpacing(dp(4),1f);
+        LinearLayout.LayoutParams ml=new LinearLayout.LayoutParams(-2,-2); ml.topMargin=dp(22); col.addView(msg,ml);
+        if(active!=null){ TextView pn=text(active.name,13,MUT,false); pn.setGravity(Gravity.CENTER); LinearLayout.LayoutParams nl=new LinearLayout.LayoutParams(-2,-2); nl.topMargin=dp(8); col.addView(pn,nl); }
+        overlay.addView(col,new FrameLayout.LayoutParams(-1,-2,Gravity.CENTER));
+    }
+
+    // ================= PLAYLIST SHEET =================
+    View capsule(){
+        LinearLayout c=hbox(); c.setGravity(Gravity.CENTER_VERTICAL); c.setPadding(dp(12),0,dp(8),0);
+        c.setBackground(round(0x33000000,dp(16),0x66F5B800,1));
+        View dot=new View(this); dot.setBackground(round(active!=null&&active.lastError.isEmpty()?0xFF4ADE80:0xFFF87171,dp(4),0,0));
+        c.addView(dot,new LinearLayout.LayoutParams(dp(8),dp(8)));
+        TextView t=text(active==null?"No playlist":active.name,13,TXT,true); t.setSingleLine(); t.setEllipsize(TextUtils.TruncateAt.END); t.setMaxWidth(dp(120)); t.setPadding(dp(7),0,dp(2),0);
+        c.addView(t,new LinearLayout.LayoutParams(-2,-2));
+        ImageView ch=new ImageView(this); ch.setImageResource(R.drawable.ic_chevron_down); ch.setColorFilter(GOLD);
+        c.addView(ch,new LinearLayout.LayoutParams(dp(18),dp(18)));
+        c.setOnClickListener(v->playlistSheet());
+        return c;
+    }
+    void playlistSheet(){
+        android.app.Dialog d=new android.app.Dialog(this);
+        d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        LinearLayout col=vbox(); col.setPadding(dp(16),dp(10),dp(16),dp(20));
+        GradientDrawable bg=new GradientDrawable(); bg.setColor(SURF); bg.setCornerRadii(new float[]{dp(22),dp(22),dp(22),dp(22),0,0,0,0}); col.setBackground(bg);
+        View handle=new View(this); handle.setBackground(round(LINE,dp(3),0,0));
+        LinearLayout.LayoutParams hl=new LinearLayout.LayoutParams(dp(40),dp(5)); hl.gravity=Gravity.CENTER_HORIZONTAL; hl.bottomMargin=dp(14); col.addView(handle,hl);
+        col.addView(text("Playlists",18,TXT,true));
+        ScrollView sv=new ScrollView(this); LinearLayout list=vbox(); list.setPadding(0,dp(10),0,0); sv.addView(list);
+        for(Core.Playlist p:playlists){
+            boolean on=active!=null&&p.id.equals(active.id);
+            LinearLayout r=hbox(); r.setGravity(Gravity.CENTER_VERTICAL); r.setPadding(dp(12),dp(10),dp(4),dp(10));
+            r.setBackground(round(on?0x1FF5B800:SURF2,dp(14),on?GOLD:0,1));
+            ImageView ic=new ImageView(this); ic.setImageResource(on?R.drawable.ic_check:R.drawable.ic_playlist); ic.setColorFilter(on?GOLD:MUT);
+            r.addView(ic,new LinearLayout.LayoutParams(dp(22),dp(22)));
+            LinearLayout tc=vbox(); tc.setPadding(dp(12),0,dp(6),0);
+            tc.addView(text(p.name,15,TXT,true));
+            String sub=("m3u".equals(p.type)?"M3U":"Xtream")+(p.expiry.isEmpty()?"":"  ·  Expires "+p.expiry)+(p.lastError.isEmpty()?"":"  ·  Last update failed");
+            TextView st=text(sub,12,MUT,false); st.setPadding(0,dp(3),0,0); tc.addView(st);
+            r.addView(tc,new LinearLayout.LayoutParams(0,-2,1));
+            r.addView(iconBtn(R.drawable.ic_more,"More",v->{ d.dismiss(); playlistMenu(p); }));
+            r.setOnClickListener(v->{ d.dismiss(); if(!on){ switchTo(p); go("home"); } });
+            LinearLayout.LayoutParams rl=new LinearLayout.LayoutParams(-1,-2); rl.bottomMargin=dp(8); list.addView(r,rl);
+        }
+        col.addView(sv,new LinearLayout.LayoutParams(-1,-2));
+        LinearLayout acts=group(); acts.setBackground(round(SURF2,dp(14),0,0));
+        LinearLayout.LayoutParams al=new LinearLayout.LayoutParams(-1,-2); al.topMargin=dp(6);
+        acts.addView(setRow(R.drawable.ic_add,"Add playlist","",v->{ d.dismiss(); addPlaylistSheet(); }));
+        if(active!=null) acts.addView(setRow(R.drawable.ic_refresh,"Update media","",v->{ d.dismiss(); loadActive(true); }));
+        acts.addView(setRow(R.drawable.ic_settings,"Settings","",v->{ d.dismiss(); push(this::showSettings); }));
+        col.addView(acts,al);
+        d.setContentView(col);
+        android.view.Window w=d.getWindow();
+        if(w!=null){ w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            w.setLayout(-1,-2); w.setGravity(Gravity.BOTTOM); w.setWindowAnimations(android.R.style.Animation_InputMethod);
+            w.setDimAmount(0.6f); w.addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND); }
+        d.show();
+    }
 
     static List<Core.Item> merge(List<Core.Item> a,List<Core.Item> b){
         List<Core.Item> o=new ArrayList<>(); if(a!=null) o.addAll(a); if(b!=null) o.addAll(b); return o;
