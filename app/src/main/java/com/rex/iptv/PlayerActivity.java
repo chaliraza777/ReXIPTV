@@ -726,6 +726,7 @@ public class PlayerActivity extends Activity {
         if(player!=null&&!isChangingConfigurations()){
             // the call screen covered the player: keep the video going (muted), it is not leaving the app
             if(callMuted&&inCall()){ try{ saveResumeNow(); }catch(Throwable ignored){} return; }
+            if(bgSound){ try{ saveResumeNow(); }catch(Throwable ignored){} return; } // Tools → Background sound
             try{ saveResumeNow(); player.pause(); }catch(Throwable ignored){}
         }
     }
@@ -1168,6 +1169,8 @@ public class PlayerActivity extends Activity {
             if(player!=null&&isVod()){
                 long pos=player.getCurrentPosition(), dur=player.getDuration();
                 if(dur>0){
+                    if(abB>0&&pos>=abB&&abA>=0){ player.seekTo(abA); pos=abA; }
+                    if(stopAt>0&&System.currentTimeMillis()>=stopAt){ stopAt=0; player.pause(); showOverlay("Stop timer: paused"); }
                     if(!seekDragging) seekBar.setProgress((int)(pos*1000/dur));
                     posView.setText(Core.formatClock(pos));
                     durView.setText(Core.formatRemaining(pos,dur));
@@ -1857,8 +1860,81 @@ public class PlayerActivity extends Activity {
     }
     /** Player menu (screenshot jaisa): Full search, Channel list, Program guide,
      *  Video & audio processing, PiP, Lock screen, External player. */
+    // ---------- Tools (ideas from PLAYit, our own code) ----------
+    long abA=-1, abB=-1, stopAt=0; boolean bgSound=false; int eqPreset=-1, boostPct=0;
+    android.media.audiofx.Equalizer eq; android.media.audiofx.LoudnessEnhancer boost;
+    void showTools(){
+        if(isFinishing()||isDestroyed()) return;
+        android.app.Dialog d=new android.app.Dialog(this); d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        LinearLayout col=new LinearLayout(this); col.setOrientation(LinearLayout.VERTICAL); col.setPadding(dp(10),dp(14),dp(10),dp(12));
+        col.setBackground(bgStroke(0xFF1C1D23,0xFF30323A,18));
+        TextView ti=tv("Tools",17,Color.WHITE,true); ti.setPadding(dp(8),0,0,dp(10)); col.addView(ti);
+        android.widget.GridLayout g=new android.widget.GridLayout(this); g.setColumnCount(4); col.addView(g);
+        String ab=abA<0?"Off":abB<0?"A set":Core.formatClock(abA)+"–"+Core.formatClock(abB);
+        String stop=stopAt>0?((stopAt-System.currentTimeMillis())/60000+1)+" min":"Off";
+        Object[][] it={
+            {R.drawable.ic_speed,"Speed",speed+"x",(Runnable)this::pickSpeed},
+            {R.drawable.ic_tune,"Quality",qualityLabel().split("  ")[0],(Runnable)this::pickQuality},
+            {R.drawable.ic_refresh,"A-B repeat",ab,(Runnable)this::abRepeat},
+            {R.drawable.ic_audio,"Equalizer",eqPreset<0?"Off":eqName(eqPreset),(Runnable)this::pickEq},
+            {R.drawable.ic_volume,"Sound boost",boostPct==0?"Off":"+"+boostPct+"%",(Runnable)this::pickBoost},
+            {R.drawable.ic_history,"Stop timer",stop,(Runnable)this::pickStop},
+            {R.drawable.ic_playlist,"Background sound",bgSound?"On":"Off",(Runnable)()->{ bgSound=!bgSound; showOverlay(bgSound?"Sound keeps playing when you leave":"Background sound off"); }},
+            {R.drawable.ic_aspect,"Aspect",aspectLabel,(Runnable)this::pickAspect},
+            {R.drawable.ic_subtitle,"Subtitles",trackSummary(C.TRACK_TYPE_TEXT),(Runnable)()->pickTrack(C.TRACK_TYPE_TEXT,"Subtitles")},
+            {R.drawable.ic_pip,"Mini window","",(Runnable)this::enterPip},
+            {R.drawable.ic_lock,"Lock","",(Runnable)this::lockScreen},
+            {R.drawable.ic_info,"Info","",(Runnable)this::showStreamInfo},
+        };
+        int cw=(Math.min(getResources().getDisplayMetrics().widthPixels-dp(48),dp(380))-dp(20))/4;
+        for(Object[] x:it){
+            LinearLayout c=new LinearLayout(this); c.setOrientation(LinearLayout.VERTICAL); c.setGravity(Gravity.CENTER_HORIZONTAL); c.setPadding(dp(2),dp(8),dp(2),dp(8));
+            c.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33F5B800),null,bg(Color.WHITE,12)));
+            FrameLayout ic=new FrameLayout(this); ic.setBackground(bg(0xFF2A2C34,14)); ic.addView(smallIcon((Integer)x[0],GOLD,20),new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER));
+            c.addView(ic,new LinearLayout.LayoutParams(dp(44),dp(44)));
+            TextView l=tv((String)x[1],11,Color.WHITE,false); l.setGravity(Gravity.CENTER); l.setPadding(0,dp(5),0,0); l.setMaxLines(2); c.addView(l,new LinearLayout.LayoutParams(-1,-2));
+            String v=(String)x[2]; if(v!=null&&!v.isEmpty()){ TextView vv=tv(v,10,MUTED,false); vv.setGravity(Gravity.CENTER); vv.setSingleLine(); c.addView(vv,new LinearLayout.LayoutParams(-1,-2)); }
+            final Runnable run=(Runnable)x[3]; c.setOnClickListener(vw->{ d.dismiss(); run.run(); });
+            android.widget.GridLayout.LayoutParams lp=new android.widget.GridLayout.LayoutParams(); lp.width=cw; g.addView(c,lp);
+        }
+        d.setContentView(col);
+        android.view.Window w=d.getWindow();
+        if(w!=null){ w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            w.setLayout(Math.min(getResources().getDisplayMetrics().widthPixels-dp(28),dp(400)),-2); w.setDimAmount(0.5f); }
+        try{ d.show(); }catch(Throwable ignored){}
+    }
+    void abRepeat(){
+        if(player==null||!isVod()){ showOverlay("A-B repeat works on movies and episodes"); return; }
+        long p=player.getCurrentPosition();
+        if(abA<0){ abA=p; showOverlay("A set at "+Core.formatClock(p)+": open Tools again at the end point"); }
+        else if(abB<0){ if(p<=abA+1000){ showOverlay("B must be after A"); return; } abB=p; player.seekTo(abA); showOverlay("Repeating "+Core.formatClock(abA)+" – "+Core.formatClock(abB)); }
+        else { abA=-1; abB=-1; showOverlay("A-B repeat off"); }
+    }
+    String eqName(int i){ try{ return eq!=null?eq.getPresetName((short)i):"On"; }catch(Throwable e){ return "On"; } }
+    void pickEq(){
+        if(player==null) return;
+        try{ if(eq==null){ eq=new android.media.audiofx.Equalizer(0,player.getAudioSessionId()); } }catch(Throwable e){ showOverlay("Equalizer is not available on this phone"); return; }
+        int n=eq.getNumberOfPresets(); String[] names=new String[n+1]; names[0]="Off";
+        for(int i=0;i<n;i++) names[i+1]=eq.getPresetName((short)i);
+        showDialogSafe(new AlertDialog.Builder(this,R.style.Theme_ReX_Dialog).setTitle("Equalizer").setSingleChoiceItems(names,eqPreset+1,(dd,w)->{ dd.dismiss();
+            try{ if(w==0){ eq.setEnabled(false); eqPreset=-1; } else { eq.usePreset((short)(w-1)); eq.setEnabled(true); eqPreset=w-1; } showOverlay("Equalizer: "+names[w]); }catch(Throwable e){ showOverlay("Equalizer could not change"); } }));
+    }
+    void pickBoost(){
+        if(player==null) return;
+        String[] o={"Off","+25%","+50%","+100%","+150%"}; int[] v={0,25,50,100,150};
+        int cur=0; for(int i=0;i<v.length;i++) if(v[i]==boostPct) cur=i;
+        showDialogSafe(new AlertDialog.Builder(this,R.style.Theme_ReX_Dialog).setTitle("Sound boost").setSingleChoiceItems(o,cur,(dd,w)->{ dd.dismiss();
+            try{ if(boost==null) boost=new android.media.audiofx.LoudnessEnhancer(player.getAudioSessionId());
+                boostPct=v[w]; boost.setTargetGain(boostPct*20); boost.setEnabled(boostPct>0); showOverlay("Sound boost: "+o[w]); }catch(Throwable e){ showOverlay("Sound boost is not available on this phone"); } }));
+    }
+    void pickStop(){
+        String[] o={"Off","15 minutes","30 minutes","45 minutes","1 hour","2 hours"}; int[] m={0,15,30,45,60,120};
+        showDialogSafe(new AlertDialog.Builder(this,R.style.Theme_ReX_Dialog).setTitle("Stop playing after").setItems(o,(dd,w)->{
+            stopAt=m[w]==0?0:System.currentTimeMillis()+m[w]*60_000L; showOverlay(m[w]==0?"Stop timer off":"Stops in "+o[w]); }));
+    }
     void showPlayerMenu(View anchor){
         java.util.List<MenuEntry> e=new java.util.ArrayList<>();
+        e.add(new MenuEntry(R.drawable.ic_grid,"Tools","Speed, A-B repeat, equalizer, sound boost, stop timer…",false,()->showTools()));
         e.add(new MenuEntry(R.drawable.ic_search,"Full search","",false,()->showFullSearch()));
         e.add(new MenuEntry(R.drawable.ic_list,hasEpisodes()?"Episodes":"Channel list","",false,()->showQueue()));
         e.add(new MenuEntry(R.drawable.ic_guide,"Program guide","",false,()->showProgramGuide()));
@@ -2293,12 +2369,13 @@ public class PlayerActivity extends Activity {
             videoFrame.setLayoutParams(new FrameLayout.LayoutParams(-1,-1));
         } else { applyOrientation(fullscreen); updateBadges(); }
     }
+    void releaseFx(){ try{ if(eq!=null) eq.release(); }catch(Throwable ignored){} try{ if(boost!=null) boost.release(); }catch(Throwable ignored){} eq=null; boost=null; }
     @Override protected void onPause(){
         super.onPause();
         if(player!=null&&!isDestroyed()){ try{
             saveResumeNow();
             wasPlaying=player.isPlaying()||player.getPlayWhenReady();
-            if(!isInPictureInPictureMode()) player.pause();
+            if(!isInPictureInPictureMode()&&!bgSound) player.pause();
           }catch(Throwable ignored){}
         }
     }
@@ -2318,6 +2395,7 @@ public class PlayerActivity extends Activity {
         }
     }
     @Override protected void onDestroy(){
+        releaseFx();
         try{ if(focusReq!=null) audio.abandonAudioFocusRequest(focusReq); }catch(Throwable ignored){}
         try{ if(screenOffOn) unregisterReceiver(screenOff); }catch(Throwable ignored){}
         try{ if(pipRxOn){ unregisterReceiver(pipRx); pipRxOn=false; } }catch(Throwable ignored){}
