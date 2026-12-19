@@ -253,7 +253,7 @@ public class MainActivity extends Activity {
         top.addView(nm,new LinearLayout.LayoutParams(-2,-2));
         LinearLayout.LayoutParams cl=new LinearLayout.LayoutParams(-2,dp(32)); cl.leftMargin=dp(10); if(active!=null) top.addView(capsule(),cl);
         top.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
-        top.addView(iconBtn(R.drawable.ic_search,"Search",v->go("movie")));
+        top.addView(iconBtn(R.drawable.ic_search,"Search",v->push(this::showSearch)));
         top.addView(iconBtn(R.drawable.ic_settings,"Settings",v->push(this::showSettings)));
         return top;
     }
@@ -381,6 +381,41 @@ public class MainActivity extends Activity {
         onDataChanged=draw[0];
     }
     volatile int searchTok=0;
+    /** Search the whole playlist: Live TV, Movies and Series together. */
+    void showSearch(){
+        LinearLayout col=vbox(); col.addView(topBar("Search",true,null));
+        EditText q=searchBox("Channels, movies, series…");
+        LinearLayout.LayoutParams sl=new LinearLayout.LayoutParams(-1,dp(46)); sl.setMargins(dp(16),0,dp(16),dp(8)); col.addView(q,sl);
+        ScrollView sv=new ScrollView(this); LinearLayout res=vbox(); res.setPadding(0,0,0,dp(20)); sv.addView(res);
+        col.addView(sv,new LinearLayout.LayoutParams(-1,0,1));
+        help(res,"   Type at least 2 letters.");
+        Runnable run=()->{
+            String t=q.getText().toString().trim();
+            if(t.length()<2){ res.removeAllViews(); return; }
+            final int tok=++searchTok;
+            io.execute(()->{
+                List<Core.Item> lv=filter(data.get("live"),t), mv=filter(data.get("movie"),t), se=filter(data.get("series"),t);
+                ui.post(()->{ if(tok!=searchTok||!res.isAttachedToWindow()) return;
+                    res.removeAllViews();
+                    if(lv.isEmpty()&&mv.isEmpty()&&se.isEmpty()){ help(res,"   Nothing found for \""+t+"\""); return; }
+                    addRow(res,"Movies · "+mv.size()+(mv.size()>=500?"+":""),mv.size()>60?mv.subList(0,60):mv,null);
+                    addRow(res,"Series · "+se.size()+(se.size()>=500?"+":""),se.size()>60?se.subList(0,60):se,null);
+                    if(!lv.isEmpty()){
+                        TextView h=text("Live TV · "+lv.size()+(lv.size()>=500?"+":""),17,TXT,true); h.setPadding(dp(16),dp(14),dp(16),dp(4)); res.addView(h);
+                        ChannelAdapter ca=new ChannelAdapter(lv);
+                        int n=Math.min(lv.size(),40);
+                        for(int i=0;i<n;i++){ RecyclerView.ViewHolder vh=ca.onCreateViewHolder(res,0); ca.onBindViewHolder(vh,i); res.addView(vh.itemView); }
+                    }
+                });
+            });
+        };
+        q.addTextChangedListener(new TextWatcher(){
+            public void beforeTextChanged(CharSequence a,int b,int c,int d){} public void onTextChanged(CharSequence a,int b,int c,int d){}
+            public void afterTextChanged(Editable e){ ui.removeCallbacksAndMessages("gsearch"); ui.postAtTime(run,"gsearch",android.os.SystemClock.uptimeMillis()+300); } });
+        setScreen(col);
+        q.requestFocus();
+        q.postDelayed(()->{ android.view.inputmethod.InputMethodManager im=(android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE); if(im!=null) im.showSoftInput(q,0); },200);
+    }
     static List<String> keysOf(List<Core.Item> l){ List<String> o=new ArrayList<>(); if(l!=null) for(Core.Item it:l) o.add(it.key()); return o; }
     View catsView(String kind){
         if(active==null) return emptyMsg("Add a playlist first","Add playlist",()->addPlaylistSheet());
