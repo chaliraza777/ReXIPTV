@@ -716,7 +716,9 @@ public class Downloads {
         HttpURLConnection c=Core.openFollowingRedirects(url,e.userAgent,conn->{
             conn.setReadTimeout(60000);
             if(identity) conn.setRequestProperty("Accept-Encoding","identity");
-            if(e.referer!=null&&!e.referer.isEmpty()) conn.setRequestProperty("Referer",e.referer);
+            if(e.referer!=null&&!e.referer.isEmpty()){ conn.setRequestProperty("Referer",e.referer); // browser videos: same headers as the page
+                try{ android.net.Uri ru=android.net.Uri.parse(e.referer); if(ru.getHost()!=null) conn.setRequestProperty("Origin",ru.getScheme()+"://"+ru.getHost());
+                    String ck=android.webkit.CookieManager.getInstance().getCookie(url); if(ck!=null&&!ck.isEmpty()) conn.setRequestProperty("Cookie",ck); }catch(Throwable ignored){} }
             if(range!=null) conn.setRequestProperty("Range",range);
         });
         e.conn=c; e.conns.add(c);

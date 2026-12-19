@@ -99,7 +99,7 @@ final class Browser {
         pageBox=new FrameLayout(a);
         root.addView(pageBox,new LinearLayout.LayoutParams(-1,0,1));
         strip=new HorizontalScrollView(a); strip.setHorizontalScrollBarEnabled(false); strip.setBackgroundColor(MainActivity.SURF); strip.setVisibility(View.GONE);
-        stripRow=a.hbox(); stripRow.setGravity(Gravity.CENTER_VERTICAL); stripRow.setPadding(a.dp(6),a.dp(6),a.dp(6),a.dp(6)); strip.addView(stripRow);
+        stripRow=a.hbox(); stripRow.setGravity(Gravity.CENTER_VERTICAL); stripRow.setPadding(a.dp(4),a.dp(2),a.dp(4),a.dp(2)); strip.addView(stripRow);
         root.addView(strip,new LinearLayout.LayoutParams(-1,-2));
         // video found: round ▶ (plays the video that is playing, in the ReX player) above a download pill with resolution and size
         LinearLayout fab=a.vbox(); fab.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -204,7 +204,7 @@ final class Browser {
     }
     void close(Tab t){
         int i=tabs.indexOf(t); tabs.remove(t); a.ui.post(this::saveTabs);
-        try{ t.web.stopLoading(); t.web.destroy(); }catch(Throwable ignored){}
+        try{ if(t.web.getParent() instanceof ViewGroup) ((ViewGroup)t.web.getParent()).removeView(t.web); t.web.stopLoading(); t.web.destroy(); }catch(Throwable ignored){}
         if(tabs.isEmpty()){ cur=null; newTab(null); return; }
         if(cur==t) select(tabs.get(Math.max(0,i-1))); else tabCount.setText(String.valueOf(tabs.size()));
     }
@@ -215,10 +215,13 @@ final class Browser {
     void showPage(){
         if(cur==null) return;
         clearPage();
-        if(cur.web.getParent() instanceof ViewGroup) ((ViewGroup)cur.web.getParent()).removeView(cur.web);
-        pageBox.addView(cur.web,0,new FrameLayout.LayoutParams(-1,-1));
+        if(cur.web.getParent()!=pageBox){ if(cur.web.getParent() instanceof ViewGroup) ((ViewGroup)cur.web.getParent()).removeView(cur.web); pageBox.addView(cur.web,0,new FrameLayout.LayoutParams(-1,-1)); }
+        cur.web.setVisibility(View.VISIBLE); cur.web.onResume();
     }
-    void clearPage(){ for(int i=pageBox.getChildCount()-1;i>=0;i--){ View v=pageBox.getChildAt(i); if(v!=dlFab) pageBox.removeViewAt(i); } }
+    void clearPage(){
+        for(int i=pageBox.getChildCount()-1;i>=0;i--){ View v=pageBox.getChildAt(i); if(v==dlFab) continue;
+            if(v instanceof WebView){ v.setVisibility(View.GONE); } else pageBox.removeViewAt(i); }
+    }
 
     /** Chrome / Brave group bar along the bottom: ^ opens the group, a round icon per tab (ring = this tab, × closes it), + adds to the group. */
     void updateStrip(){
@@ -228,25 +231,25 @@ final class Browser {
         // always shown above the app's tabs: this group's tabs, or the loose tabs
         strip.setVisibility(View.VISIBLE); stripRow.removeAllViews();
         int gc=cur.group.isEmpty()?MainActivity.GOLD:groupColor(cur.group);
-        ImageView up=new ImageView(a); up.setImageResource(R.drawable.ic_chevron_down); up.setRotation(180); up.setColorFilter(MainActivity.TXT); up.setPadding(a.dp(10),a.dp(10),a.dp(10),a.dp(10));
-        up.setOnClickListener(v->{ openGroup=cur.group.isEmpty()?null:cur.group; showTabs(); }); stripRow.addView(up,new LinearLayout.LayoutParams(a.dp(40),a.dp(40)));
+        ImageView up=new ImageView(a); up.setImageResource(R.drawable.ic_chevron_down); up.setRotation(180); up.setColorFilter(MainActivity.TXT); up.setPadding(a.dp(9),a.dp(9),a.dp(9),a.dp(9));
+        up.setOnClickListener(v->{ openGroup=cur.group.isEmpty()?null:cur.group; showTabs(); }); stripRow.addView(up,new LinearLayout.LayoutParams(a.dp(36),a.dp(36)));
         for(Tab t:tabs){ if(!cur.group.equals(t.group)) continue;
             FrameLayout f=new FrameLayout(a);
-            FrameLayout ring=new FrameLayout(a); ring.setBackground(a.round(MainActivity.SURF2,a.dp(20),t==cur?gc:0,t==cur?2:0));
-            ImageView ic=new ImageView(a); ic.setPadding(a.dp(9),a.dp(9),a.dp(9),a.dp(9)); ring.addView(ic,new FrameLayout.LayoutParams(-1,-1));
+            FrameLayout ring=new FrameLayout(a); ring.setBackground(a.round(MainActivity.SURF2,a.dp(16),t==cur?gc:0,t==cur?2:0));
+            ImageView ic=new ImageView(a); ic.setPadding(a.dp(7),a.dp(7),a.dp(7),a.dp(7)); ring.addView(ic,new FrameLayout.LayoutParams(-1,-1));
             favicon(t,ic);
-            f.addView(ring,new FrameLayout.LayoutParams(a.dp(40),a.dp(40),Gravity.CENTER));
-            if(t==cur){ ImageView x=new ImageView(a); x.setImageResource(R.drawable.ic_close); x.setColorFilter(MainActivity.BG); x.setPadding(a.dp(3),a.dp(3),a.dp(3),a.dp(3));
-                x.setBackground(a.round(MainActivity.TXT,a.dp(9),0,0)); x.setOnClickListener(v->{ close(t); updateStrip(); });
-                f.addView(x,new FrameLayout.LayoutParams(a.dp(18),a.dp(18),Gravity.TOP|Gravity.END)); }
-            f.setOnClickListener(v->select(t));
-            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(a.dp(48),a.dp(46)); lp.rightMargin=a.dp(4); stripRow.addView(f,lp);
+            f.addView(ring,new FrameLayout.LayoutParams(a.dp(32),a.dp(32),Gravity.BOTTOM|Gravity.START));
+            if(t==cur){ ImageView x=new ImageView(a); x.setImageResource(R.drawable.ic_close); x.setColorFilter(MainActivity.BG); x.setPadding(a.dp(2),a.dp(2),a.dp(2),a.dp(2));
+                x.setBackground(a.round(MainActivity.TXT,a.dp(10),0,0)); x.setOnClickListener(v->{ close(t); updateStrip(); });
+                f.addView(x,new FrameLayout.LayoutParams(a.dp(20),a.dp(20),Gravity.TOP|Gravity.END)); }
+            f.setOnClickListener(v->{ if(t!=cur) select(t); });
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(a.dp(42),a.dp(40)); lp.rightMargin=a.dp(2); stripRow.addView(f,lp);
         }
-        ImageView add=new ImageView(a); add.setImageResource(R.drawable.ic_add); add.setColorFilter(MainActivity.TXT); add.setPadding(a.dp(9),a.dp(9),a.dp(9),a.dp(9));
-        add.setBackground(a.round(Color.TRANSPARENT,a.dp(20),MainActivity.TXT,1));
+        ImageView add=new ImageView(a); add.setImageResource(R.drawable.ic_add); add.setColorFilter(MainActivity.TXT); add.setPadding(a.dp(7),a.dp(7),a.dp(7),a.dp(7));
+        add.setBackground(a.round(Color.TRANSPARENT,a.dp(16),MainActivity.TXT,1));
         add.setOnClickListener(v->{ String g=cur.group; Tab n=newTab(null); n.group=g; updateStrip(); saveTabs(); });
-        if(!cur.group.isEmpty()){ TextView gn=a.text(cur.group,11,gc,true); gn.setPadding(a.dp(4),0,a.dp(6),0); stripRow.addView(gn,1); }
-        LinearLayout.LayoutParams al=new LinearLayout.LayoutParams(a.dp(40),a.dp(40)); al.leftMargin=a.dp(6); stripRow.addView(add,al);
+
+        LinearLayout.LayoutParams al=new LinearLayout.LayoutParams(a.dp(32),a.dp(32)); al.leftMargin=a.dp(6); stripRow.addView(add,al);
     }
     void favicon(Tab t,ImageView iv){
         String h=Uri.parse(t.url==null?"":t.url).getHost();
@@ -385,7 +388,7 @@ final class Browser {
     }
     Tab newTabQuiet(){ Tab keep=cur; Tab n=newTab(null); if(keep!=null) cur=keep; return n; }
     void closeQuiet(Tab t){
-        tabs.remove(t); a.ui.post(this::saveTabs); try{ t.web.stopLoading(); t.web.destroy(); }catch(Throwable ignored){}
+        tabs.remove(t); a.ui.post(this::saveTabs); try{ if(t.web.getParent() instanceof ViewGroup) ((ViewGroup)t.web.getParent()).removeView(t.web); t.web.stopLoading(); t.web.destroy(); }catch(Throwable ignored){}
         if(cur==t) cur=tabs.isEmpty()?null:tabs.get(0);
         tabCount.setText(String.valueOf(tabs.size()));
     }
@@ -493,32 +496,35 @@ final class Browser {
                 items.add(new Object[]{R.drawable.ic_download,"Download",(Runnable)()->download(video)});
                 items.add(new Object[]{isFavVideo(store,video.url)?R.drawable.ic_heart:R.drawable.ic_heart_border,isFavVideo(store,video.url)?"Remove from Favorites":"Add to Favorites",(Runnable)()->toggleFav(cleanTitle(t.title),video.url,video,t.pic)});
                 items.add(new Object[]{R.drawable.ic_l_link,"Copy video link",(Runnable)()->copy(video.url)});
-                items.add(new Object[]{R.drawable.ic_add,"Open video in new tab",(Runnable)()->newTab(video.url)});
-                items.add(new Object[]{R.drawable.ic_l_share,"Share video link",(Runnable)()->share(video.url)});
+                items.add(new Object[]{R.drawable.ic_add,"Video in new tab",(Runnable)()->newTab(video.url)});
+                items.add(new Object[]{R.drawable.ic_l_share,"Share link",(Runnable)()->share(video.url)});
                 items.add(new Object[]{R.drawable.ic_external,"Open with",(Runnable)()->openWith(video.url)});
             } else if(mode[0].equals("Link")){
                 items.add(new Object[]{R.drawable.ic_add,"Open in new tab",(Runnable)()->newTab(link)});
-                items.add(new Object[]{R.drawable.ic_l_tabs,"Open in new tab in group",(Runnable)()->openInGroup(t,link,false)});
-                items.add(new Object[]{R.drawable.ic_l_bookmark,"Open in background tab in group",(Runnable)()->openInGroup(t,link,true)});
-                items.add(new Object[]{R.drawable.ic_l_link,"Copy link address",(Runnable)()->copy(link)});
-                if(text!=null&&!text.trim().isEmpty()) items.add(new Object[]{R.drawable.ic_list,"Copy link text",(Runnable)()->copy(text.trim())});
+                items.add(new Object[]{R.drawable.ic_l_tabs,"New tab in group",(Runnable)()->openInGroup(t,link,false)});
+                items.add(new Object[]{R.drawable.ic_l_bookmark,"Background in group",(Runnable)()->openInGroup(t,link,true)});
+                items.add(new Object[]{R.drawable.ic_l_link,"Copy link",(Runnable)()->copy(link)});
+                if(text!=null&&!text.trim().isEmpty()) items.add(new Object[]{R.drawable.ic_list,"Copy text",(Runnable)()->copy(text.trim())});
                 items.add(new Object[]{R.drawable.ic_download,"Download link",(Runnable)()->dlLink(t,link,null)});
                 items.add(new Object[]{R.drawable.ic_l_share,"Share link",(Runnable)()->share(link)});
-                items.add(new Object[]{R.drawable.ic_external,"Open with app",(Runnable)()->openWith(link)});
+                items.add(new Object[]{R.drawable.ic_external,"Open with",(Runnable)()->openWith(link)});
                 items.add(new Object[]{R.drawable.ic_close,"Block link",(Runnable)()->blockHost(link)});
             } else {
-                items.add(new Object[]{R.drawable.ic_add,"Open image in new tab",(Runnable)()->newTab(img)});
-                items.add(new Object[]{R.drawable.ic_download,"Download image",(Runnable)()->dlLink(t,img,"image/*")});
-                items.add(new Object[]{R.drawable.ic_l_link,"Copy image URL",(Runnable)()->copy(img)});
-                items.add(new Object[]{R.drawable.ic_l_share,"Share image URL",(Runnable)()->share(img)});
+                items.add(new Object[]{R.drawable.ic_add,"Image in new tab",(Runnable)()->newTab(img)});
+                items.add(new Object[]{R.drawable.ic_download,"Save image",(Runnable)()->dlLink(t,img,"image/*")});
+                items.add(new Object[]{R.drawable.ic_l_link,"Copy image link",(Runnable)()->copy(img)});
+                items.add(new Object[]{R.drawable.ic_l_share,"Share image",(Runnable)()->share(img)});
                 items.add(new Object[]{R.drawable.ic_close,"Block image",(Runnable)()->blockHost(img)});
             }
+            GridLayout gl=new GridLayout(a); gl.setColumnCount(2); body.addView(gl,new LinearLayout.LayoutParams(-1,-2));
+            int half=(a.getResources().getDisplayMetrics().widthPixels-a.dp(32))/2;
             for(Object[] it:items){
-                LinearLayout r=a.hbox(); r.setGravity(Gravity.CENTER_VERTICAL); r.setPadding(a.dp(6),0,a.dp(6),0); r.setMinimumHeight(a.dp(50)); r.setBackground(a.ripple());
-                ImageView iv=new ImageView(a); iv.setImageResource((Integer)it[0]); iv.setColorFilter(MainActivity.TXT); r.addView(iv,new LinearLayout.LayoutParams(a.dp(22),a.dp(22)));
-                TextView tv=a.text((String)it[1],15,MainActivity.TXT,false); tv.setPadding(a.dp(18),0,0,0); r.addView(tv,new LinearLayout.LayoutParams(0,-2,1));
+                LinearLayout r=a.hbox(); r.setGravity(Gravity.CENTER_VERTICAL); r.setPadding(a.dp(10),0,a.dp(6),0); r.setMinimumHeight(a.dp(44));
+                r.setBackground(a.round(MainActivity.SURF2,a.dp(12),0,0)); r.setForeground(a.ripple());
+                ImageView iv=new ImageView(a); iv.setImageResource((Integer)it[0]); iv.setColorFilter(MainActivity.GOLD); r.addView(iv,new LinearLayout.LayoutParams(a.dp(18),a.dp(18)));
+                TextView tv=a.text((String)it[1],12,MainActivity.TXT,false); tv.setMaxLines(2); tv.setPadding(a.dp(10),0,0,0); r.addView(tv,new LinearLayout.LayoutParams(0,-2,1));
                 final Runnable run=(Runnable)it[2]; r.setOnClickListener(v->{ d.dismiss(); run.run(); });
-                body.addView(r);
+                GridLayout.LayoutParams gp=new GridLayout.LayoutParams(); gp.width=half-a.dp(6); gp.setMargins(a.dp(3),a.dp(3),a.dp(3),a.dp(3)); gl.addView(r,gp);
             }
         };
         col.addView(seg,new LinearLayout.LayoutParams(-1,-2));
@@ -724,7 +730,14 @@ final class Browser {
         Found best=null; for(Found f:l) if(best==null||"HLS".equals(f.type)&&!"HLS".equals(best.type)||f.at>best.at&&best.type.equals(f.type)) best=f;
         return best;
     }
-    void playNow(){ if(cur==null) return; Found f=pick(cur); if(f==null){ a.toast("No video found on this page yet"); return; } play(f.url,f); }
+    void playNow(){
+        if(cur==null) return; final Tab t=cur; Found f0=pick(t); if(f0==null){ a.toast("No video found on this page yet"); return; }
+        if(!"HLS".equals(f0.type)){ play(f0.url,f0); return; }
+        new Thread(()->{ Found best=f0; List<Found> l; synchronized(t.videos){ l=new ArrayList<>(t.videos.values()); }
+            for(int i=l.size()-1;i>=0;i--){ Found f=l.get(i); if(!"HLS".equals(f.type)) continue;
+                String tx=Probe.text(f.url,f.page,f.ua,null); if(tx!=null&&tx.contains("#EXT-X-STREAM-INF")){ best=f; break; } }
+            final Found pb=best; a.ui.post(()->play(pb.url,pb)); },"master").start();
+    }
     /** Like Video Downloader: the page's title as the name, then every quality with its size (HLS qualities read from the list),
      *  best first; ▶ plays it in the ReX player, ⬇ downloads it under that name. */
     static class Row { String url, label; int h; long size=-1; boolean est; Found f; }
