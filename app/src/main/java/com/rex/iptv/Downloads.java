@@ -1390,10 +1390,11 @@ public class Downloads {
     public static String statusLabel(Entry e){
         switch(e.status){
             case DOWNLOADING: {
+                if(e.total<=0&&e.downloaded<=0) return "Downloading";
                 StringBuilder b=new StringBuilder();
                 if(e.total>0) b.append(e.percent()).append("% · ").append(Core.formatFileSize(e.downloaded)).append(" of ").append(Core.formatFileSize(e.total));
                 else b.append(Core.formatFileSize(e.downloaded));
-                if(e.speedBps>1){ b.append(" · ").append(Core.formatFileSize((long)e.speedBps)).append("/s");
+                if(e.speedBps>1){ b.append(" · ").append(formatSpeed((long)e.speedBps));
                     if(e.total>e.downloaded){ long sec=(long)((e.total-e.downloaded)/e.speedBps); b.append(" · ").append(sec>=3600?String.format(java.util.Locale.US,"%d:%02d:%02d",sec/3600,sec/60%60,sec%60):String.format(java.util.Locale.US,"%d:%02d",sec/60,sec%60)).append(" left"); } }
                 return b.toString(); }
             case QUEUED: return "Waiting";
