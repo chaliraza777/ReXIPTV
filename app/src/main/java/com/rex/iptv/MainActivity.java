@@ -874,6 +874,43 @@ public class MainActivity extends Activity {
 
     // ================= DOWNLOADS =================
     String dlTab="dl", dlKind="movie";
+    /** Videos watched or saved in the Browser tab: tap plays in ReX, ⬇ downloads, ♥/× removes, hold for the page. */
+    View browserVideos(String key,Runnable redraw){
+        org.json.JSONArray j; try{ j=new org.json.JSONArray(store.getSecret(key,"[]")); }catch(Throwable e){ j=new org.json.JSONArray(); }
+        boolean fav=key.equals("br_vfav");
+        if(j.length()==0) return emptyMsg(fav?"No favorite videos yet. In the Browser, tap ♥ in the download sheet or hold a video.":"Videos you play in the Browser show here.",null,null);
+        ScrollView sv=new ScrollView(this); LinearLayout l=vbox(); l.setPadding(dp(16),0,dp(16),dp(16)); sv.addView(l);
+        for(int i=0;i<j.length();i++){
+            org.json.JSONObject x=j.optJSONObject(i); if(x==null) continue;
+            String t=x.optString("t","Video"), u=x.optString("u"), p=x.optString("p"), ua=x.optString("ua"), pic=x.optString("pic"), type=x.optString("type");
+            long at=x.optLong("at");
+            LinearLayout r=hbox(); r.setGravity(Gravity.CENTER_VERTICAL); r.setPadding(dp(10),dp(10),dp(4),dp(10)); r.setBackground(round(SURF,dp(16),0,0));
+            LinearLayout.LayoutParams rl=new LinearLayout.LayoutParams(-1,-2); rl.bottomMargin=dp(10);
+            FrameLayout th=new FrameLayout(this); th.setBackground(round(SURF2,dp(10),0,0)); th.setClipToOutline(true); th.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
+            ImageView img=new ImageView(this); img.setScaleType(ImageView.ScaleType.CENTER_CROP); th.addView(img,new FrameLayout.LayoutParams(-1,-1));
+            if(pic.startsWith("http")) loadImage(pic,img,200,R.drawable.ic_movie); else placeholder(img,R.drawable.ic_movie);
+            r.addView(th,new LinearLayout.LayoutParams(dp(96),dp(56)));
+            LinearLayout tx=vbox(); tx.setPadding(dp(12),0,dp(4),0);
+            TextView t1=text(t,14,TXT,true); t1.setMaxLines(2); t1.setEllipsize(android.text.TextUtils.TruncateAt.END); tx.addView(t1);
+            String host=android.net.Uri.parse(p.isEmpty()?u:p).getHost();
+            TextView t2=text((host==null?"":host.replaceFirst("^www\\.",""))+" · "+android.text.format.DateUtils.getRelativeTimeSpanString(at),11,MUT,false); t2.setSingleLine(); tx.addView(t2);
+            r.addView(tx,new LinearLayout.LayoutParams(0,-2,1));
+            Runnable play=()->{ Intent in=new Intent(this,PlayerActivity.class); in.putExtra("url",u); in.putExtra("title",t); in.putExtra("kind","movie"); in.putExtra("key","br:"+u);
+                in.putExtra("streamId",""); in.putExtra("logo",""); in.putExtra("noMini",true); if(!ua.isEmpty()) in.putExtra("userAgent",ua); if(!p.isEmpty()) in.putExtra("referer",p);
+                try{ String ck=android.webkit.CookieManager.getInstance().getCookie(u); if(ck!=null) in.putExtra("cookie",ck); }catch(Throwable ignored){}
+                if("HLS".equals(type)) in.putExtra("mime","hls"); try{ startActivity(in); }catch(Throwable e){ toast("Video could not start"); } };
+            r.addView(iconBtn(R.drawable.ic_download,"Download",v->{ Downloads.get(this).enqueue(t,"movie",u,ua,"","Browser","br:"+u,pic,0,p); toast("Downloading "+t); }));
+            r.addView(iconBtn(fav?R.drawable.ic_heart:R.drawable.ic_close,fav?"Remove from Favorites":"Remove",v->{ Browser.removeVideo(store,key,u); redraw.run(); }));
+            r.setOnClickListener(v->play.run());
+            r.setOnLongClickListener(v->{ dialog().setTitle(t).setItems(new String[]{"Play","Open the page in Browser","Copy video link","Remove"},(d,w)->{
+                if(w==0) play.run(); else if(w==1){ go("browser"); if(browser!=null&&!p.isEmpty()) browser.newTab(p); }
+                else if(w==2){ android.content.ClipboardManager cm=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE); if(cm!=null) cm.setPrimaryClip(android.content.ClipData.newPlainText("link",u)); toast("Copied"); }
+                else { Browser.removeVideo(store,key,u); redraw.run(); } }).show(); return true; });
+            l.addView(r,rl);
+        }
+        if(!fav){ TextView clr=text("Clear recent",13,GOLD,true); clr.setPadding(0,dp(6),0,dp(6)); clr.setOnClickListener(v->confirm("Clear recent browser videos?",()->{ store.putSecret(key,"[]"); redraw.run(); })); l.addView(clr); }
+        return sv;
+    }
     void showDownloads(){
         LinearLayout col=vbox();
         col.addView(topBar("Downloads",false,null));
@@ -888,7 +925,7 @@ public class MainActivity extends Activity {
             String[][] tb={{"dl","Downloads"},{"recent","Recent"},{"fav","Favorites"}};
             for(String[] x:tb){ TextView c=chip(x[1],x[0].equals(dlTab)); c.setOnClickListener(v->{ dlTab=x[0]; drawAll[0].run(); });
                 LinearLayout.LayoutParams l=new LinearLayout.LayoutParams(0,dp(38),1); l.rightMargin=dp(8); seg.addView(c,l); }
-            kinds.setVisibility(dlTab.equals("dl")?View.GONE:View.VISIBLE);
+            kinds.setVisibility(View.GONE); // Recent / Favorites here are the browser's videos (IPTV has its own in each section)
             stats.setVisibility(dlTab.equals("dl")?View.VISIBLE:View.GONE);
             String[][] kd={{"live","Live TV"},{"movie","Movies"},{"series","Series"}};
             for(String[] x:kd){ TextView c=chip(x[1],x[0].equals(dlKind)); c.setOnClickListener(v->{ dlKind=x[0]; drawAll[0].run(); });
@@ -921,8 +958,7 @@ public class MainActivity extends Activity {
             tabs.run();
             if(dlTab.equals("dl")){ draw.run(); return; }
             body.removeAllViews();
-            List<Core.Item> items=dlTab.equals("recent")?recentOf(dlKind):favItems(dlKind);
-            body.addView(items.isEmpty()?emptyMsg(dlTab.equals("fav")?"No favorites yet. Tap the heart on anything to add it.":"Nothing watched yet",null,null):itemsView(dlKind,items),new FrameLayout.LayoutParams(-1,-1));
+            body.addView(browserVideos(dlTab.equals("fav")?"br_vfav":"br_vrecent",drawAll[0]),new FrameLayout.LayoutParams(-1,-1));
         };
         drawAll[0].run();
         setScreen(col);

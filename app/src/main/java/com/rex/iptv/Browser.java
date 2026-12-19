@@ -53,7 +53,7 @@ final class Browser {
     final Core.Store store;
     LinearLayout root; FrameLayout pageBox; EditText url; ProgressBar bar; TextView tabCount, dlBadge, fabInfo; View dlFab;
     String groupFilter=null; boolean tabsOpen=false;
-    HorizontalScrollView strip; LinearLayout stripRow;
+    HorizontalScrollView strip; LinearLayout stripRow; View topRow; boolean histOpen=false;
     final List<Tab> tabs=new ArrayList<>(); Tab cur;
     View fullView; WebChromeClient.CustomViewCallback fullCb;
 
@@ -61,7 +61,7 @@ final class Browser {
     class Tab {
         WebView web; String title="New tab", url="", group=""; Bitmap shot; boolean home=true;
         String playSrc=""; int playH=0; String sizeLabel=""; String sizeFor=""; String pending;
-        float tx,ty; boolean fromHome;
+        float tx,ty; boolean fromHome; String pic="";
         final LinkedHashMap<String,Found> videos=new LinkedHashMap<>();
     }
 
@@ -77,7 +77,7 @@ final class Browser {
         if(root!=null){ if(root.getParent() instanceof ViewGroup) ((ViewGroup)root.getParent()).removeView(root); return root; }
         root=a.vbox(); root.setBackgroundColor(MainActivity.BG);
         // one compact top row (the app's own bottom bar stays as it is): back, address, tabs, menu
-        LinearLayout top=a.hbox(); top.setGravity(Gravity.CENTER_VERTICAL); top.setPadding(a.dp(2),a.dp(6),a.dp(2),a.dp(6));
+        LinearLayout top=a.hbox(); top.setGravity(Gravity.CENTER_VERTICAL); top.setPadding(a.dp(2),a.dp(6),a.dp(2),a.dp(6)); topRow=top;
         top.addView(a.iconBtn(R.drawable.ic_back,"Back",v->back()));
         top.addView(a.iconBtn(R.drawable.ic_home,"Home",v->{ if(tabsOpen) closeTabs(); if(cur!=null&&!cur.home){ shot(cur); showHome(); } }));
         url=new EditText(a); url.setHint("Search or type URL"); url.setSingleLine(); url.setTextSize(14); url.setTextColor(MainActivity.TXT); url.setHintTextColor(MainActivity.MUT);
@@ -259,7 +259,7 @@ final class Browser {
     String openGroup=null, tabSearch="";
     void showTabs(){
         if(cur!=null) shot(cur);
-        tabsOpen=true; dlFab.setVisibility(View.GONE); if(strip!=null) strip.setVisibility(View.GONE);
+        tabsOpen=true; dlFab.setVisibility(View.GONE); if(strip!=null) strip.setVisibility(View.GONE); topRow.setVisibility(View.GONE); histOpen=false;
         clearPage();
         LinearLayout col=a.vbox(); col.setBackgroundColor(MainActivity.BG);
         LinearLayout head=a.hbox(); head.setGravity(Gravity.CENTER_VERTICAL); head.setPadding(a.dp(10),a.dp(6),a.dp(4),a.dp(6));
@@ -272,23 +272,23 @@ final class Browser {
             head.addView(a.iconBtn(R.drawable.ic_more,"Group",v->groupMenu(g)));
             head.addView(a.iconBtn(R.drawable.ic_add,"New tab in this group",v->{ Tab nt=newTab(null); nt.group=g; openGroup=null; updateStrip(); saveTabs(); }));
         } else {
-            TextView plus=a.text("+",26,0xFF0B57D0,true); plus.setGravity(Gravity.CENTER); plus.setBackground(a.round(0xFFA8C7FA,a.dp(14),0,0));
-            plus.setOnClickListener(v->{ newTab(null); });
-            head.addView(plus,new LinearLayout.LayoutParams(a.dp(48),a.dp(48)));
-            TextView ht=a.text(tabs.size()+(tabs.size()==1?" tab":" tabs"),17,MainActivity.TXT,true); ht.setGravity(Gravity.CENTER); head.addView(ht,new LinearLayout.LayoutParams(0,-2,1));
+            TextView plus=a.text("+",22,0xFF111111,true); plus.setGravity(Gravity.CENTER); plus.setBackground(a.round(MainActivity.GOLD,a.dp(12),0,0));
+            plus.setOnClickListener(v->{ closeTabs(); newTab(null); });
+            head.addView(plus,new LinearLayout.LayoutParams(a.dp(38),a.dp(38)));
+            TextView ht=a.text(tabs.size()+(tabs.size()==1?" tab":" tabs"),15,MainActivity.TXT,true); ht.setGravity(Gravity.CENTER); head.addView(ht,new LinearLayout.LayoutParams(0,-2,1));
             head.addView(a.iconBtn(R.drawable.ic_more,"More",v->a.dialog().setItems(new String[]{"New group","Close all tabs"},(d,w)->{
                 if(w==0) newGroup(null); else { for(Tab t:new ArrayList<>(tabs)) closeQuiet(t); newTab(null); } }).show()));
         }
         head.addView(a.iconBtn(R.drawable.ic_close,"Done",v->closeTabs()));
         col.addView(head);
         EditText search=a.searchBox("Search your tabs"); search.setText(tabSearch);
-        LinearLayout.LayoutParams sl=new LinearLayout.LayoutParams(-1,a.dp(46)); sl.setMargins(a.dp(14),0,a.dp(14),a.dp(8));
+        LinearLayout.LayoutParams sl=new LinearLayout.LayoutParams(-1,a.dp(40)); sl.setMargins(a.dp(12),0,a.dp(12),a.dp(6));
         if(openGroup==null) col.addView(search,sl);
-        ScrollView sv=new ScrollView(a); GridLayout g=new GridLayout(a); g.setColumnCount(2); g.setPadding(a.dp(8),0,a.dp(8),a.dp(16)); sv.addView(g);
+        ScrollView sv=new ScrollView(a); GridLayout g=new GridLayout(a); g.setColumnCount(3); g.setPadding(a.dp(6),0,a.dp(6),a.dp(16)); sv.addView(g);
         col.addView(sv,new LinearLayout.LayoutParams(-1,0,1));
         Runnable fill=()->{
             g.removeAllViews();
-            int cw=(a.getResources().getDisplayMetrics().widthPixels-a.dp(16))/2;
+            int cw=(a.getResources().getDisplayMetrics().widthPixels-a.dp(12))/3;
             String q=tabSearch.trim().toLowerCase(Locale.US);
             List<String> doneGroups=new ArrayList<>();
             for(Tab t:new ArrayList<>(tabs)){
@@ -308,34 +308,34 @@ final class Browser {
         card.setBackground(a.round(MainActivity.SURF,a.dp(18),t==cur?MainActivity.GOLD:0,t==cur?2:0));
         LinearLayout tl=a.hbox(); tl.setGravity(Gravity.CENTER_VERTICAL); tl.setPadding(a.dp(8),0,0,0);
         ImageView fi=new ImageView(a); favicon(t,fi); tl.addView(fi,new LinearLayout.LayoutParams(a.dp(18),a.dp(18)));
-        TextView tt=a.text(t.home?"Home":(t.title==null||t.title.isEmpty()?t.url:t.title),12,MainActivity.TXT,true); tt.setSingleLine(); tt.setEllipsize(TextUtils.TruncateAt.END); tt.setPadding(a.dp(6),0,0,0);
+        TextView tt=a.text(t.home?"Home":(t.title==null||t.title.isEmpty()?t.url:t.title),11,MainActivity.TXT,true); tt.setSingleLine(); tt.setEllipsize(TextUtils.TruncateAt.END); tt.setPadding(a.dp(6),0,0,0);
         tl.addView(tt,new LinearLayout.LayoutParams(0,-2,1));
-        ImageView x=a.iconBtn(R.drawable.ic_close,"Close tab",v->{ closeQuiet(t); if(tabs.isEmpty()) newTab(null); else showTabs(); }); x.setPadding(a.dp(11),a.dp(11),a.dp(11),a.dp(11));
-        tl.addView(x,new LinearLayout.LayoutParams(a.dp(38),a.dp(38)));
+        ImageView x=a.iconBtn(R.drawable.ic_close,"Close tab",v->{ closeQuiet(t); if(tabs.isEmpty()) newTab(null); else showTabs(); }); x.setPadding(a.dp(9),a.dp(9),a.dp(9),a.dp(9));
+        tl.addView(x,new LinearLayout.LayoutParams(a.dp(30),a.dp(30)));
         card.addView(tl);
         FrameLayout pic=new FrameLayout(a); pic.setBackground(a.round(MainActivity.SURF2,a.dp(14),0,0)); pic.setClipToOutline(true); pic.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
         ImageView sh=new ImageView(a); sh.setScaleType(ImageView.ScaleType.CENTER_CROP);
         if(t.shot!=null&&!t.home) sh.setImageBitmap(t.shot); else { sh.setImageResource(R.drawable.ic_home); sh.setScaleType(ImageView.ScaleType.CENTER); sh.setColorFilter(MainActivity.MUT); }
         pic.addView(sh,new FrameLayout.LayoutParams(-1,-1));
-        card.addView(pic,new LinearLayout.LayoutParams(-1,(int)(cw*1.15f)));
+        card.addView(pic,new LinearLayout.LayoutParams(-1,(int)(cw*1.25f)));
         card.setOnClickListener(v->{ openGroup=null; closeTabs(); select(t); });
         card.setOnLongClickListener(v->{ moveToGroup(t); return true; });
-        GridLayout.LayoutParams lp=new GridLayout.LayoutParams(); lp.width=cw-a.dp(12); lp.setMargins(a.dp(6),a.dp(6),a.dp(6),a.dp(6)); card.setLayoutParams(lp);
+        GridLayout.LayoutParams lp=new GridLayout.LayoutParams(); lp.width=cw-a.dp(8); lp.setMargins(a.dp(4),a.dp(4),a.dp(4),a.dp(4)); card.setLayoutParams(lp);
         return card;
     }
     View groupCard(String gname,int cw){
         List<Tab> in=new ArrayList<>(); for(Tab t:tabs) if(gname.equals(t.group)) in.add(t);
         int c=groupColor(gname);
-        LinearLayout card=a.vbox(); card.setPadding(a.dp(6),a.dp(2),a.dp(6),a.dp(6)); card.setBackground(a.round((c&0x00FFFFFF)|0x55000000,a.dp(22),c,1));
+        LinearLayout card=a.vbox(); card.setPadding(a.dp(4),a.dp(0),a.dp(4),a.dp(4)); card.setBackground(a.round((c&0x00FFFFFF)|0x55000000,a.dp(16),c,1));
         LinearLayout tl=a.hbox(); tl.setGravity(Gravity.CENTER_VERTICAL); tl.setPadding(a.dp(4),0,0,0);
-        View dot=new View(a); dot.setBackground(a.round(c,a.dp(9),Color.WHITE,1)); tl.addView(dot,new LinearLayout.LayoutParams(a.dp(18),a.dp(18)));
-        TextView tt=a.text(in.size()+(in.size()==1?" tab":" tabs")+"  ·  "+gname,13,MainActivity.TXT,true); tt.setSingleLine(); tt.setEllipsize(TextUtils.TruncateAt.END); tt.setPadding(a.dp(8),0,0,0);
+        View dot=new View(a); dot.setBackground(a.round(c,a.dp(6),Color.WHITE,1)); tl.addView(dot,new LinearLayout.LayoutParams(a.dp(12),a.dp(12)));
+        TextView tt=a.text(in.size()+" · "+gname,11,MainActivity.TXT,true); tt.setSingleLine(); tt.setEllipsize(TextUtils.TruncateAt.END); tt.setPadding(a.dp(8),0,0,0);
         tl.addView(tt,new LinearLayout.LayoutParams(0,-2,1));
-        ImageView mo=a.iconBtn(R.drawable.ic_more,"Group",v->groupMenu(gname)); mo.setPadding(a.dp(10),a.dp(10),a.dp(10),a.dp(10));
-        tl.addView(mo,new LinearLayout.LayoutParams(a.dp(38),a.dp(40)));
+        ImageView mo=a.iconBtn(R.drawable.ic_more,"Group",v->groupMenu(gname)); mo.setPadding(a.dp(8),a.dp(8),a.dp(8),a.dp(8));
+        tl.addView(mo,new LinearLayout.LayoutParams(a.dp(30),a.dp(32)));
         card.addView(tl);
         GridLayout mini=new GridLayout(a); mini.setColumnCount(2);
-        int mw=(cw-a.dp(12)-a.dp(12)-a.dp(6))/2, mh=(int)(mw*1.15f);
+        int mw=(cw-a.dp(8)-a.dp(8)-a.dp(8))/2, mh=(int)(mw*1.2f);
         for(int i=0;i<4;i++){
             FrameLayout cell=new FrameLayout(a); cell.setBackground(a.round((c&0x00FFFFFF)|0x33000000,a.dp(10),0,0)); cell.setClipToOutline(true); cell.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
             if(i<in.size()&&!(i==3&&in.size()>4)){ Tab t=in.get(i);
@@ -343,13 +343,13 @@ final class Browser {
                 if(t.shot!=null&&!t.home) sh.setImageBitmap(t.shot); else sh.setBackgroundColor(MainActivity.SURF2);
                 cell.addView(sh,new FrameLayout.LayoutParams(-1,-1));
                 FrameLayout fb=new FrameLayout(a); fb.setBackground(a.round(MainActivity.SURF,a.dp(8),0,0)); ImageView fi=new ImageView(a); fi.setPadding(a.dp(4),a.dp(4),a.dp(4),a.dp(4)); favicon(t,fi); fb.addView(fi);
-                FrameLayout.LayoutParams fl=new FrameLayout.LayoutParams(a.dp(24),a.dp(24),Gravity.TOP|Gravity.START); fl.setMargins(a.dp(4),a.dp(4),0,0); cell.addView(fb,fl);
+                FrameLayout.LayoutParams fl=new FrameLayout.LayoutParams(a.dp(16),a.dp(16),Gravity.TOP|Gravity.START); fl.setMargins(a.dp(2),a.dp(2),0,0); fi.setPadding(a.dp(2),a.dp(2),a.dp(2),a.dp(2)); cell.addView(fb,fl);
             } else if(i==3&&in.size()>4){ TextView more=a.text("+"+(in.size()-3),16,MainActivity.TXT,true); more.setGravity(Gravity.CENTER); cell.addView(more,new FrameLayout.LayoutParams(-1,-1)); }
             GridLayout.LayoutParams ml=new GridLayout.LayoutParams(); ml.width=mw; ml.height=mh; ml.setMargins(a.dp(3),a.dp(3),a.dp(3),a.dp(3)); mini.addView(cell,ml);
         }
         card.addView(mini);
         card.setOnClickListener(v->{ openGroup=gname; showTabs(); });
-        GridLayout.LayoutParams lp=new GridLayout.LayoutParams(); lp.width=cw-a.dp(12); lp.setMargins(a.dp(6),a.dp(6),a.dp(6),a.dp(6)); card.setLayoutParams(lp);
+        GridLayout.LayoutParams lp=new GridLayout.LayoutParams(); lp.width=cw-a.dp(8); lp.setMargins(a.dp(4),a.dp(4),a.dp(4),a.dp(4)); card.setLayoutParams(lp);
         return card;
     }
     void groupMenu(String g){
@@ -385,7 +385,7 @@ final class Browser {
         if(cur==t) cur=tabs.isEmpty()?null:tabs.get(0);
         tabCount.setText(String.valueOf(tabs.size()));
     }
-    void closeTabs(){ tabsOpen=false; openGroup=null; tabSearch=""; if(cur!=null) select(cur); updateStrip(); }
+    void closeTabs(){ tabsOpen=false; openGroup=null; tabSearch=""; topRow.setVisibility(View.VISIBLE); if(cur!=null) select(cur); updateStrip(); }
 
     // ---------- home: speed dial ----------
     static final String[][] DEFAULT_DIAL={{"Google","https://www.google.com"},{"YouTube","https://m.youtube.com"},{"Facebook","https://m.facebook.com"},{"Instagram","https://www.instagram.com"},{"X","https://x.com"}};
@@ -487,6 +487,7 @@ final class Browser {
             if(mode[0].equals("Video")){
                 items.add(new Object[]{R.drawable.ic_play,"Play in ReX player",(Runnable)()->play(video.url,video)});
                 items.add(new Object[]{R.drawable.ic_download,"Download",(Runnable)()->download(video)});
+                items.add(new Object[]{isFavVideo(store,video.url)?R.drawable.ic_heart:R.drawable.ic_heart_border,isFavVideo(store,video.url)?"Remove from Favorites":"Add to Favorites",(Runnable)()->toggleFav(cleanTitle(t.title),video.url,video,t.pic)});
                 items.add(new Object[]{R.drawable.ic_l_link,"Copy video link",(Runnable)()->copy(video.url)});
                 items.add(new Object[]{R.drawable.ic_add,"Open video in new tab",(Runnable)()->newTab(video.url)});
                 items.add(new Object[]{R.drawable.ic_l_share,"Share video link",(Runnable)()->share(video.url)});
@@ -551,6 +552,7 @@ final class Browser {
     boolean back(){
         if(fullView!=null){ exitFull(); return true; }
         if(tabsOpen){ closeTabs(); return true; }
+        if(histOpen){ closeHistory(); return true; }
         if(cur==null) return false;
         if(!cur.home&&cur.web.canGoBack()){ cur.web.goBack(); return true; }
         if(!cur.home&&!cur.fromHome){ showHome(); return true; }
@@ -712,6 +714,7 @@ final class Browser {
         });
     }
     void videoSheet(Tab t,String pageTitle,String pic,double dur){
+        if(pic!=null&&pic.startsWith("http")) t.pic=pic;
         List<Found> l; synchronized(t.videos){ l=new ArrayList<>(t.videos.values()); }
         android.app.Dialog d=a.sheet(); LinearLayout col=(LinearLayout)d.findViewById(android.R.id.content).getTag();
         String[] name={cleanTitle(pageTitle.isEmpty()?(t.title==null?"Video":t.title):pageTitle)};
@@ -763,7 +766,7 @@ final class Browser {
         };
         // actions: Close / Rename / Play / Download
         LinearLayout acts=a.hbox(); acts.setPadding(0,a.dp(14),0,a.dp(4));
-        Object[][] ac={{R.drawable.ic_close,"Close"},{R.drawable.ic_list,"Rename"},{R.drawable.ic_play,"Play"},{R.drawable.ic_download,"Download"}};
+        Object[][] ac={{R.drawable.ic_close,"Close"},{R.drawable.ic_list,"Rename"},{R.drawable.ic_heart_border,"Favorite"},{R.drawable.ic_play,"Play"},{R.drawable.ic_download,"Download"}};
         for(Object[] x:ac){
             LinearLayout b=a.vbox(); b.setGravity(Gravity.CENTER); b.setBackground(a.ripple()); b.setPadding(0,a.dp(6),0,a.dp(6));
             ImageView iv=new ImageView(a); iv.setImageResource((Integer)x[0]); iv.setColorFilter("Download".equals(x[1])?MainActivity.GOLD:MainActivity.TXT); b.addView(iv,new LinearLayout.LayoutParams(a.dp(26),a.dp(26)));
@@ -771,6 +774,7 @@ final class Browser {
             String key=(String)x[1];
             b.setOnClickListener(v->{
                 if(key.equals("Close")) d.dismiss();
+                else if(key.equals("Favorite")){ Row r=chosen[0]; if(r==null){ a.toast("Wait a moment: reading the qualities"); return; } toggleFav(name[0],r.url,r.f,pic); iv.setImageResource(isFavVideo(store,r.url)?R.drawable.ic_heart:R.drawable.ic_heart_border); }
                 else if(key.equals("Rename")){ EditText e=new EditText(a); e.setText(name[0]); e.setTextColor(MainActivity.TXT); e.setSingleLine();
                     a.dialog().setTitle("Rename").setView(a.wrap(e)).setPositiveButton("OK",(d2,w2)->{ String n=e.getText().toString().trim(); if(!n.isEmpty()){ name[0]=n; nt.setText(n); } }).setNegativeButton("Cancel",null).show(); }
                 else { Row r=chosen[0]; if(r==null){ a.toast("Wait a moment: reading the qualities"); return; } d.dismiss();
@@ -815,6 +819,7 @@ final class Browser {
         Downloads.get(a).probeSize(r.url,r.f.ua,(bytes,est)->{ r.size=bytes>0?bytes:-2; r.est=est; a.ui.post(redraw); });
     }
     void play(String u,Found f){
+        addVideo("br_vrecent",cur==null?"Video":cleanTitle(cur.title),u,f,cur==null?"":cur.pic,60);
         Intent in=new Intent(a,PlayerActivity.class);
         in.putExtra("url",u); in.putExtra("title",cur==null?"Video":cur.title); in.putExtra("kind","movie"); in.putExtra("key","br:"+u);
         in.putExtra("streamId",""); in.putExtra("logo",""); in.putExtra("noMini",true);
@@ -823,6 +828,19 @@ final class Browser {
         if(f.cookie!=null) in.putExtra("cookie",f.cookie);
         if("HLS".equals(f.type)) in.putExtra("mime","hls");
         try{ a.startActivity(in); }catch(Throwable t){ a.toast("Video could not start"); }
+    }
+    /** Browser videos for Downloads → Recent / Favorites: name, link, page, user agent, picture, time. */
+    void addVideo(String key,String title,String u,Found f,String pic,int max){
+        try{ JSONArray j=new JSONArray(store.getSecret(key,"[]")), o=new JSONArray();
+            o.put(new JSONObject().put("t",title).put("u",u).put("p",f.page==null?"":f.page).put("ua",f.ua==null?"":f.ua).put("type",f.type).put("pic",pic==null?"":pic).put("at",System.currentTimeMillis()));
+            for(int i=0;i<j.length()&&o.length()<max;i++){ JSONObject x=j.getJSONObject(i); if(!x.optString("u").equals(u)) o.put(x); }
+            store.putSecret(key,o.toString()); }catch(Throwable ignored){}
+    }
+    static boolean isFavVideo(Core.Store st,String u){ try{ JSONArray j=new JSONArray(st.getSecret("br_vfav","[]")); for(int i=0;i<j.length();i++) if(j.getJSONObject(i).optString("u").equals(u)) return true; }catch(Throwable ignored){} return false; }
+    static void removeVideo(Core.Store st,String key,String u){ try{ JSONArray j=new JSONArray(st.getSecret(key,"[]")),o=new JSONArray(); for(int i=0;i<j.length();i++){ JSONObject x=j.getJSONObject(i); if(!x.optString("u").equals(u)) o.put(x); } st.putSecret(key,o.toString()); }catch(Throwable ignored){} }
+    void toggleFav(String title,String u,Found f,String pic){
+        if(isFavVideo(store,u)){ removeVideo(store,"br_vfav",u); a.toast("Removed from Favorites"); }
+        else { addVideo("br_vfav",title,u,f,pic,500); a.toast("Added to Favorites (Downloads → Favorites)"); }
     }
     void download(Found f){
         String title=(cur==null||cur.title==null?"Video":cur.title).replaceAll("[\\\\/:*?\"<>|]"," ").trim();
@@ -883,11 +901,83 @@ final class Browser {
         List<String[]> l=list("br_bm"); for(String[] b:l) if(b[1].equals(cur.url)){ a.toast("Already in bookmarks"); return; }
         l.add(0,new String[]{cur.title,cur.url}); saveList("br_bm",l); a.toast("Bookmarked");
     }
+    static final long DAY=86_400_000L;
+    static final String[] KEEP_N={"Don't keep","1 day","1 week","1 month","6 months","1 year","Forever"};
+    static final long[] KEEP_MS={0,DAY,7*DAY,30*DAY,182*DAY,365*DAY,Long.MAX_VALUE};
+    JSONArray hist(){ try{ return new JSONArray(store.getSecret("br_hist2","[]")); }catch(Throwable e){ return new JSONArray(); } }
+    void saveHist(JSONArray j){ store.putSecret("br_hist2",j.toString()); }
     void addHistory(String title,String u){
         if(u==null||!u.startsWith("http")) return;
-        List<String[]> l=list("br_hist"); l.removeIf(x->x[1].equals(u)); l.add(0,new String[]{title,u});
-        while(l.size()>300) l.remove(l.size()-1); saveList("br_hist",l);
+        int keep=Integer.parseInt(store.pref("br_hkeep","6")); if(keep==0) return;
+        try{ long now=System.currentTimeMillis(); JSONArray j=hist(), o=new JSONArray();
+            o.put(new JSONObject().put("t",title==null?"":title).put("u",u).put("at",now));
+            for(int i=0;i<j.length()&&o.length()<2000;i++){ JSONObject x=j.getJSONObject(i); if(x.optString("u").equals(u)) continue; if(now-x.optLong("at")>KEEP_MS[keep]) continue; o.put(x); }
+            saveHist(o); }catch(Throwable ignored){}
     }
+    String histSearch="";
+    /** Soul-style history page: search, days as headers (Today, Yesterday, date), favicon + title + site · time, × to delete,
+     *  hold for more; menu: how long to keep, clear all. */
+    void showHistory(){
+        histOpen=true; tabsOpen=false; dlFab.setVisibility(View.GONE); if(strip!=null) strip.setVisibility(View.GONE); topRow.setVisibility(View.GONE);
+        clearPage();
+        LinearLayout col=a.vbox(); col.setBackgroundColor(MainActivity.BG);
+        LinearLayout head=a.hbox(); head.setGravity(Gravity.CENTER_VERTICAL); head.setPadding(a.dp(4),a.dp(6),a.dp(4),a.dp(4));
+        head.addView(a.iconBtn(R.drawable.ic_back,"Back",v->closeHistory()));
+        TextView ht=a.text("History",17,MainActivity.TXT,true); ht.setPadding(a.dp(6),0,0,0); head.addView(ht,new LinearLayout.LayoutParams(0,-2,1));
+        head.addView(a.iconBtn(R.drawable.ic_more,"More",v->{
+            int keep=Integer.parseInt(store.pref("br_hkeep","6"));
+            a.dialog().setItems(new String[]{"Keep history: "+KEEP_N[keep],"Clear all history"},(d,w)->{
+                if(w==0) a.dialog().setTitle("Keep history for").setSingleChoiceItems(KEEP_N,keep,(d2,k)->{ store.setPref("br_hkeep",String.valueOf(k)); d2.dismiss();
+                    if(k==0) saveHist(new JSONArray()); else { try{ long now=System.currentTimeMillis(); JSONArray j=hist(),o=new JSONArray(); for(int i=0;i<j.length();i++){ JSONObject x=j.getJSONObject(i); if(now-x.optLong("at")<=KEEP_MS[k]) o.put(x); } saveHist(o); }catch(Throwable ignored){} }
+                    showHistory(); }).show();
+                else a.confirm("Clear all history?",()->{ saveHist(new JSONArray()); store.putSecret("br_hist","[]"); showHistory(); });
+            }).show(); }));
+        col.addView(head);
+        EditText search=a.searchBox("Search history"); search.setText(histSearch);
+        LinearLayout.LayoutParams sl=new LinearLayout.LayoutParams(-1,a.dp(40)); sl.setMargins(a.dp(12),0,a.dp(12),a.dp(6)); col.addView(search,sl);
+        ScrollView sv=new ScrollView(a); LinearLayout list=a.vbox(); list.setPadding(a.dp(8),0,a.dp(8),a.dp(16)); sv.addView(list);
+        col.addView(sv,new LinearLayout.LayoutParams(-1,0,1));
+        Runnable fill=()->{
+            list.removeAllViews();
+            JSONArray j=hist(); String q=histSearch.trim().toLowerCase(Locale.US); String lastDay=""; int shown=0;
+            java.util.Calendar today=java.util.Calendar.getInstance(); today.set(java.util.Calendar.HOUR_OF_DAY,0); today.set(java.util.Calendar.MINUTE,0); today.set(java.util.Calendar.SECOND,0);
+            long t0=today.getTimeInMillis();
+            for(int i=0;i<j.length()&&shown<500;i++){
+                JSONObject x=j.optJSONObject(i); if(x==null) continue;
+                String ti=x.optString("t"), u=x.optString("u"); long at=x.optLong("at");
+                if(!q.isEmpty()&&!(ti+" "+u).toLowerCase(Locale.US).contains(q)) continue;
+                String day=at>=t0?"Today":at>=t0-DAY?"Yesterday":new java.text.SimpleDateFormat("EEEE, d MMM yyyy",Locale.US).format(new java.util.Date(at));
+                if(!day.equals(lastDay)){ lastDay=day; TextView dh=a.text(day,13,MainActivity.GOLD,true); dh.setPadding(a.dp(8),a.dp(shown==0?4:14),0,a.dp(6)); list.addView(dh); }
+                shown++;
+                LinearLayout r=a.hbox(); r.setGravity(Gravity.CENTER_VERTICAL); r.setPadding(a.dp(8),a.dp(6),0,a.dp(6)); r.setBackground(a.ripple());
+                ImageView fi=new ImageView(a); String host=Uri.parse(u).getHost();
+                FrameLayout fb=new FrameLayout(a); fb.setBackground(a.round(MainActivity.SURF,a.dp(10),0,0)); fi.setPadding(a.dp(8),a.dp(8),a.dp(8),a.dp(8)); fb.addView(fi);
+                if(host!=null) a.loadImage("https://www.google.com/s2/favicons?sz=64&domain="+host,fi,32,R.drawable.ic_l_globe);
+                r.addView(fb,new LinearLayout.LayoutParams(a.dp(38),a.dp(38)));
+                LinearLayout tx=a.vbox(); tx.setPadding(a.dp(12),0,a.dp(4),0);
+                TextView t1=a.text(ti.isEmpty()?u:ti,14,MainActivity.TXT,false); t1.setSingleLine(); t1.setEllipsize(TextUtils.TruncateAt.END); tx.addView(t1);
+                TextView t2=a.text((host==null?u:host.replaceFirst("^www\\.",""))+" · "+new java.text.SimpleDateFormat("HH:mm",Locale.US).format(new java.util.Date(at)),12,MainActivity.MUT,false); t2.setSingleLine(); t2.setEllipsize(TextUtils.TruncateAt.END); tx.addView(t2);
+                r.addView(tx,new LinearLayout.LayoutParams(0,-2,1));
+                ImageView del=a.iconBtn(R.drawable.ic_close,"Delete",v->{ deleteHist(u); histFill.run(); }); del.setPadding(a.dp(12),a.dp(12),a.dp(12),a.dp(12));
+                r.addView(del,new LinearLayout.LayoutParams(a.dp(44),a.dp(44)));
+                r.setOnClickListener(v->{ closeHistory(); go(u); });
+                r.setOnLongClickListener(v->{ a.dialog().setTitle(ti.isEmpty()?host:ti).setItems(new String[]{"Open in new tab","Open in background tab","Copy link","Share link","Delete"},(d,w)->{
+                    if(w==0){ closeHistory(); newTab(u); } else if(w==1){ Tab keep2=cur; newTab(u); select(keep2); showHistory(); a.toast("Opened in a new tab"); }
+                    else if(w==2) copy(u); else if(w==3) share(u); else { deleteHist(u); histFill.run(); } }).show(); return true; });
+                list.addView(r);
+            }
+            if(shown==0){ TextView e=a.text(q.isEmpty()?"No history yet":"Nothing found",14,MUTC(),false); e.setGravity(Gravity.CENTER); e.setPadding(0,a.dp(60),0,0); list.addView(e,new LinearLayout.LayoutParams(-1,-2)); }
+        };
+        histFill=fill;
+        search.addTextChangedListener(new android.text.TextWatcher(){ public void beforeTextChanged(CharSequence x,int b1,int c,int d){} public void onTextChanged(CharSequence x,int b1,int c,int d){}
+            public void afterTextChanged(android.text.Editable e){ histSearch=e.toString(); fill.run(); } });
+        fill.run();
+        pageBox.addView(col,0,new FrameLayout.LayoutParams(-1,-1));
+    }
+    Runnable histFill=()->{};
+    static int MUTC(){ return MainActivity.MUT; }
+    void deleteHist(String u){ try{ JSONArray j=hist(),o=new JSONArray(); for(int i=0;i<j.length();i++){ JSONObject x=j.getJSONObject(i); if(!x.optString("u").equals(u)) o.put(x); } saveHist(o); }catch(Throwable ignored){} }
+    void closeHistory(){ histOpen=false; histSearch=""; topRow.setVisibility(View.VISIBLE); if(cur!=null) select(cur); updateStrip(); }
     void showList(String title,String key){
         List<String[]> l=list(key);
         if(l.isEmpty()){ a.toast(title.equals("History")?"No history yet":"No bookmarks yet. Tap the star on a page."); return; }
@@ -908,7 +998,7 @@ final class Browser {
             {R.drawable.ic_refresh,"Reload",(Runnable)()->{ if(cur!=null&&!cur.home) cur.web.reload(); }},
             {R.drawable.ic_star_border,"Bookmark page",(Runnable)this::addBookmark},
             {R.drawable.ic_add,"New tab",(Runnable)()->newTab(null)},
-            {R.drawable.ic_history,"History",(Runnable)()->showList("History","br_hist")},
+            {R.drawable.ic_history,"History",(Runnable)()->showHistory()},
             {R.drawable.ic_bookmark,"Bookmarks",(Runnable)()->showList("Bookmarks","br_bm")},
             {R.drawable.ic_download,"Downloads",(Runnable)()->a.go("downloads")},
             {R.drawable.ic_l_shield,"Ad blocker · "+(adblock()?"On":"Off"),(Runnable)()->{ store.setPref("br_adblock",adblock()?"Off":"On"); a.toast("Ad blocker "+(adblock()?"on":"off")); if(cur!=null&&!cur.home) cur.web.reload(); }},
