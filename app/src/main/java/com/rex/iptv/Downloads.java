@@ -742,6 +742,7 @@ public class Downloads {
         if(!done){ p.destroy(); return false; }
         return p.exitValue()==0&&out.length()>1000;
     }
+    static void deleteTree(File f){ File[] k=f.listFiles(); if(k!=null) for(File x:k) deleteTree(x); f.delete(); }
     public void delete(String id){
         Entry e=byId(id); if(e==null) return;
         e.cancelFlag=true; disconnect(e);

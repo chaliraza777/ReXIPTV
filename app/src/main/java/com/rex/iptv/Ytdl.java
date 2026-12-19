@@ -171,6 +171,8 @@ final class Ytdl {
         try{ if(j.uri!=null&&j.uri.startsWith("content://")) c.getContentResolver().delete(Uri.parse(j.uri),null,null); }catch(Throwable ignored){}
         try{ if(j.file!=null&&!j.file.isEmpty()) new File(j.file).delete(); }catch(Throwable ignored){}
     }
+    /** Start a job with the right engine: page HLS videos → our piece saver, everything else → yt-dlp. */
+    static void start(Context c,Job j){ if("hls".equals(j.mode)) HlsSave.run(c,j); else run(c,j); }
     static void cancel(Job j){
         j.status="cancelled";
         try{ Object y=yt(); y.getClass().getMethod("destroyProcessById",String.class).invoke(y,j.id); }catch(Throwable ignored){}

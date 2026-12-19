@@ -1102,7 +1102,7 @@ public class MainActivity extends Activity {
             r.addView(p,new LinearLayout.LayoutParams(-2,dp(36)));
         } else if(j.status.equals("running")) r.addView(iconBtn(R.drawable.ic_close,"Cancel",v->Ytdl.cancel(j)));
         Runnable again=()->{ if(j.status.equals("running")) Ytdl.cancel(j); Ytdl.deleteFile(this,j); j.status="queued"; j.progress=0; j.eta=-1; j.line=""; j.error=""; j.uri=""; j.file=""; Ytdl.changed(this);
-            io.execute(()->Ytdl.run(getApplicationContext(),j)); };
+            io.execute(()->Ytdl.start(getApplicationContext(),j)); };
         r.setOnLongClickListener(v->{
             List<String> it=new ArrayList<>(); List<Runnable> run=new ArrayList<>();
             if(j.status.equals("done")){ it.add("Play"); run.add(()->{ Intent in=new Intent(this,PlayerActivity.class); in.putExtra("url",j.uri); in.putExtra("title",j.title); in.putExtra("kind","movie"); in.putExtra("key","link:"+j.url); in.putExtra("streamId",""); in.putExtra("logo",""); in.putExtra("noMini",true); try{ startActivity(in); }catch(Throwable t2){ toast("Could not open"); } }); }

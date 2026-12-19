@@ -882,7 +882,7 @@ final class Browser {
                 else { Row r=chosen[0]; if(r==null){ a.toast("Wait a moment: reading the qualities"); return; } d.dismiss();
                     if(key.equals("Play")) play(r.url,r.f);
                     else { String full=name[0]+(r.h>0?" "+r.h+"p":"");
-                        if("HLS".equals(r.f.type)||"DASH".equals(r.f.type)) pageVideo(full,r.f,r.h);
+                        if("HLS".equals(r.f.type)||"DASH".equals(r.f.type)){ if(pic.startsWith("http")) t.pic=pic; pageVideo(full,r.f,r.h); }
                         else { Downloads.get(a).enqueue(full,"movie",r.url,r.f.ua,"","Browser","br:"+r.url,pic.startsWith("http")?pic:"",r.size>0&&!r.est?r.size:0,r.f.page);
                             a.toast("Downloading "+full+". Watch it in Downloads while it saves."); } } }
             });
@@ -947,12 +947,12 @@ final class Browser {
     }
     /** HLS / DASH page videos: yt-dlp with the page's headers, picture and sound joined into one MP4 (no broken .ts files). */
     void pageVideo(String name,Found f,int h){
-        Ytdl.Job j=new Ytdl.Job(); j.id="B"+System.currentTimeMillis(); j.url=f.url; j.mode="page"; j.title=name; j.name=name; j.height=h;
+        Ytdl.Job j=new Ytdl.Job(); j.id="B"+System.currentTimeMillis(); j.url=f.url; j.mode="HLS".equals(f.type)?"hls":"page"; j.title=name; j.name=name; j.height=h;
         j.pic=cur!=null&&cur.pic!=null?cur.pic:"";
         j.referer=f.page==null?"":f.page; j.ua=f.ua==null?uaOf(cur):f.ua;
         try{ String ck=CookieManager.getInstance().getCookie(f.url); j.cookie=ck==null?"":ck; }catch(Throwable ignored){}
         synchronized(Ytdl.jobs){ Ytdl.jobs.add(0,j); } Ytdl.changed(a);
-        new Thread(()->Ytdl.run(a.getApplicationContext(),j),"page-video").start();
+        new Thread(()->Ytdl.start(a.getApplicationContext(),j),"page-video").start();
         a.toast("Downloading "+name+" as MP4. See Downloads.");
     }
     void download(Found f){
