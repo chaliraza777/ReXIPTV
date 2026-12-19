@@ -57,12 +57,13 @@ final class Browser {
     final List<Tab> tabs=new ArrayList<>(); Tab cur;
     View fullView; WebChromeClient.CustomViewCallback fullCb;
 
-    static class Found { String url, type, page, ua, cookie; long at; }
+    static class Found { String url, type, page, ua, cookie, label=""; long at; int h; }
     class Tab {
         WebView web; String title="New tab", url="", group=""; Bitmap shot; boolean home=true;
         String playSrc=""; int playH=0; String sizeLabel=""; String sizeFor=""; String pending;
-        float tx,ty; boolean fromHome; String pic="";
+        float tx,ty; boolean fromHome, startJs; String pic="";
         final LinkedHashMap<String,Found> videos=new LinkedHashMap<>();
+        final Set<String> ads=Collections.synchronizedSet(new HashSet<>());
     }
 
     Browser(MainActivity a){ this.a=a; store=a.store; }
@@ -159,6 +160,9 @@ final class Browser {
         w.setWebChromeClient(new Chrome(t));
         w.setOnTouchListener((v,e)->{ t.tx=e.getX(); t.ty=e.getY(); return false; });
         w.setOnLongClickListener(v->longPress(t));
+        w.addJavascriptInterface(new MediaBridge(t),"RexMedia");
+        try{ if(androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)){
+            androidx.webkit.WebViewCompat.addDocumentStartJavaScript(w,mediaJs(),Collections.singleton("*")); t.startJs=true; } }catch(Throwable ignored){}
         w.setDownloadListener((u,ua,cd,mime,len)->{
             String name=URLUtil.guessFileName(u,cd,mime);
             String kind=mime!=null&&mime.startsWith("video")?"movie":"file";
@@ -575,13 +579,15 @@ final class Browser {
             return true;
         }
         @Override public void onPageStarted(WebView v,String u,Bitmap f){
-            t.url=u; t.videos.clear();
+            t.url=u; t.videos.clear(); t.ads.clear();
+            if(!t.startJs) v.evaluateJavascript(mediaJs(),null);
             if(t==cur){ url.setText(u); bar.setVisibility(View.VISIBLE); updateFab(); }
         }
         @Override public void onPageFinished(WebView v,String u){
             t.url=u; t.title=v.getTitle()==null?u:v.getTitle();
             if(t==cur){ bar.setVisibility(View.GONE); if(!url.hasFocus()) url.setText(u); }
             addHistory(t.title,u); saveTabs();
+            v.evaluateJavascript((t.startJs?"":mediaJs())+";window.__rexScan&&window.__rexScan();",null);
             if(adblock()){ String css=AdFilter.css(Uri.parse(u).getHost());
                 if(!css.isEmpty()) v.evaluateJavascript("(function(){try{var s=document.getElementById('rex-ab');if(!s){s=document.createElement('style');s.id='rex-ab';(document.head||document.documentElement).appendChild(s);}s.textContent="+JSONObject.quote(css)+";}catch(e){}})()",null); }
             // page videos that never go through the network list (blob players): ask the page for <video> sources
@@ -637,12 +643,14 @@ final class Browser {
     }
 
     // ---------- videos on the page ----------
-    void found(Tab t,String u,String page,String ua){
+    void found(Tab t,String u,String page,String ua){ found(t,u,page,ua,0,""); }
+    void found(Tab t,String u,String page,String ua,int h,String label){
+        if(u!=null&&t.ads.contains(u)) return;
         if(u==null||u.contains(".ts?")||u.endsWith(".ts")) return;
         String lw=u.toLowerCase(Locale.US);
         if(lw.contains(".m4s")||lw.contains("init.mp4")||lw.matches(".*[/_-](seg|segment|frag|chunk)[-_]?\\d+.*")||lw.contains("range=")||lw.contains("bytes=")) return;
-        synchronized(t.videos){ if(t.videos.containsKey(u)) return;
-            Found f=new Found(); f.url=u; f.page=page; f.ua=ua; f.at=System.currentTimeMillis();
+        synchronized(t.videos){ if(t.videos.containsKey(u)){ Found o=t.videos.get(u); if(o!=null&&o.h==0&&h>0) o.h=h; return; }
+            Found f=new Found(); f.url=u; f.page=page; f.ua=ua; f.at=System.currentTimeMillis(); f.h=h; f.label=label==null?"":label;
             try{ f.cookie=CookieManager.getInstance().getCookie(u); }catch(Throwable ignored){}
             String low=u.toLowerCase(Locale.US);
             f.type=low.contains(".m3u8")?"HLS":low.contains(".mpd")?"DASH":low.contains(".webm")?"WEBM":"MP4";
@@ -658,7 +666,7 @@ final class Browser {
                 int h=q.h>0?q.h:v.size()==1?(guessH(f.url)>0?guessH(f.url):t.playH):0;
                 return (h>0?Probe.label(h):"")+(q.size>0?(h>0?" · ":"")+Core.formatFileSize(q.size):"");
             }
-            long sz=Probe.size(f.url,f.page,f.ua); int h=guessH(f.url); if(h==0) h=t.playH;
+            long sz=Probe.size(f.url,f.page,f.ua); int h=f.h>0?f.h:guessH(f.url); if(h==0) h=t.playH;
             return (h>0?Probe.label(h):"")+(sz>0?(h>0?" · ":"")+Core.formatFileSize(sz):"");
         }catch(Throwable e){ return ""; }
     }
@@ -686,6 +694,30 @@ final class Browser {
         a.ui.postDelayed(this,2500);
     }};
     /** The video to play / size: the one playing now if we know its address, else the newest one found. */
+    static String MEDIA_JS;
+    String mediaJs(){
+        if(MEDIA_JS==null){ try(java.io.InputStream in=a.getAssets().open("rexmedia.js")){ java.io.ByteArrayOutputStream o=new java.io.ByteArrayOutputStream(); byte[] b=new byte[8192]; int n; while((n=in.read(b))>0) o.write(b,0,n); MEDIA_JS=o.toString("UTF-8"); }catch(Throwable e){ MEDIA_JS=""; } }
+        return MEDIA_JS;
+    }
+    /** What the page script finds: quality lists, plain files, ad files, the playing video. */
+    class MediaBridge {
+        final Tab t; MediaBridge(Tab t){ this.t=t; }
+        @android.webkit.JavascriptInterface public void media(String kind,String page,String u,String extra){
+            try{
+                String ua=uaOf(t);
+                switch(kind){
+                    case "ad": t.ads.add(u); synchronized(t.videos){ t.videos.remove(u); } break;
+                    case "hls": case "file": if(u.startsWith("http")) found(t,u,page,ua); break;
+                    case "set": { JSONArray j=new JSONArray(u); for(int i=0;i<j.length();i++){ JSONObject o=j.getJSONObject(i); String x=o.optString("u");
+                        if(x.startsWith("//")) x="https:"+x; if(x.startsWith("http")) found(t,x,page,ua,o.optInt("h"),o.optString("l")); } break; }
+                    case "play": { t.playSrc=u; try{ int h=Integer.parseInt(extra); if(h>0) t.playH=h; }catch(Exception ignored){}
+                        if(u.startsWith("http")) found(t,u,page,ua); break; }
+                }
+            }catch(Throwable ignored){}
+        }
+    }
+    volatile String uaCache;
+    String uaOf(Tab t){ if(desktop()) return "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"; if(uaCache==null) uaCache=WebSettings.getDefaultUserAgent(a); return uaCache; }
     Found pick(Tab t){
         List<Found> l; synchronized(t.videos){ l=new ArrayList<>(t.videos.values()); } if(l.isEmpty()) return null;
         if(t.playSrc!=null&&t.playSrc.startsWith("http")) for(Found f:l) if(f.url.equals(t.playSrc)) return f;
@@ -798,7 +830,7 @@ final class Browser {
                         if(r.h==0) r.label="Original"; rows.add(r); }
                     if(v.isEmpty()){ Row r=new Row(); r.url=f.url; r.f=f; r.h=f.url.equals(t.playSrc)?t.playH:0; r.label="Original"; r.size=-2; rows.add(r); }
                 } else {
-                    Row r=new Row(); r.url=f.url; r.f=f; r.label=f.type; r.h=guessH(f.url); rows.add(r);
+                    Row r=new Row(); r.url=f.url; r.f=f; r.label=f.label.isEmpty()?f.type:f.label; r.h=f.h>0?f.h:guessH(f.url); rows.add(r);
                     a.ui.post(redraw[0]);
                     long sz=Probe.size(f.url,f.page,f.ua); r.size=sz>0?sz:-2;
                     if(r.h==0) r.h=f.url.equals(t.playSrc)&&t.playH>0?t.playH:Probe.height(f.url,f.page,f.ua);
