@@ -107,7 +107,7 @@ final class Browser {
         swipe.setOnRefreshListener(()->{ if(cur!=null&&!cur.home) cur.web.reload(); a.ui.postDelayed(()->swipe.setRefreshing(false),1200); });
         root.addView(swipe,new LinearLayout.LayoutParams(-1,0,1));
         strip=new HorizontalScrollView(a); strip.setHorizontalScrollBarEnabled(false); strip.setBackgroundColor(MainActivity.SURF); strip.setVisibility(View.GONE);
-        stripRow=a.hbox(); stripRow.setGravity(Gravity.CENTER_VERTICAL); stripRow.setPadding(a.dp(4),a.dp(2),a.dp(4),a.dp(2)); strip.addView(stripRow);
+        stripRow=a.hbox(); stripRow.setGravity(Gravity.CENTER_VERTICAL); stripRow.setPadding(a.dp(4),a.dp(4),a.dp(4),a.dp(4)); strip.addView(stripRow);
         root.addView(strip,new LinearLayout.LayoutParams(-1,-2));
         // video found: round ▶ (plays the video that is playing, in the ReX player) above a download pill with resolution and size
         LinearLayout fab=a.vbox(); fab.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -221,9 +221,35 @@ final class Browser {
         if(cur==t){ cur=null; select(tabs.get(Math.max(0,Math.min(tabs.size()-1,i-1)))); } else { tabCount.setText(String.valueOf(tabs.size())); updateStrip(); }
     }
     long lastBarClose=0;
-    void closeFromBar(Tab t){
-        long now=System.currentTimeMillis(); if(now-lastBarClose<700||!tabs.contains(t)) return; lastBarClose=now;
+    void closeFromBar(Tab t){ closeFromBar(t,null); }
+    void closeFromBar(Tab t,View tile){
+        long now=System.currentTimeMillis(); if(now-lastBarClose<600||!tabs.contains(t)) return; lastBarClose=now;
+        Runnable go=()->closeWithUndo(t);
+        if(tile!=null) tile.animate().scaleX(0f).scaleY(0f).alpha(0f).setDuration(160).withEndAction(go).start(); else go.run();
+    }
+    /** Close a tab and offer Undo for a few seconds (it comes back at the same place, same group and page). */
+    void closeWithUndo(Tab t){
+        final int idx=tabs.indexOf(t); final String u=t.home?null:(t.pending!=null?t.pending:t.url), title=t.title==null||t.title.isEmpty()?"tab":t.title, g=t.group;
         close(t);
+        showUndo("Closed "+title,()->{
+            Tab n=make(); n.group=g; n.title=title; n.home=u==null;
+            tabs.add(Math.max(0,Math.min(tabs.size(),idx)),n); select(n);
+            if(u!=null) go(u); else showHome(); saveTabs(); updateStrip();
+        });
+    }
+    View undoBar;
+    void showUndo(String text,Runnable undo){
+        if(undoBar!=null) pageBox.removeView(undoBar);
+        LinearLayout bar=a.hbox(); bar.setGravity(Gravity.CENTER_VERTICAL); bar.setPadding(a.dp(18),0,a.dp(8),0);
+        bar.setBackground(a.round(0xFF2A2C33,a.dp(16),0,0)); bar.setElevation(a.dp(6));
+        TextView tv=a.text(text,14,Color.WHITE,false); tv.setSingleLine(); tv.setEllipsize(TextUtils.TruncateAt.END); bar.addView(tv,new LinearLayout.LayoutParams(0,-2,1));
+        TextView u=a.text("Undo",14,0xFFA8C7FA,true); u.setPadding(a.dp(16),a.dp(14),a.dp(16),a.dp(14)); bar.addView(u);
+        FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-1,a.dp(52),Gravity.BOTTOM); lp.setMargins(a.dp(12),0,a.dp(12),a.dp(12));
+        pageBox.addView(bar,lp); undoBar=bar;
+        bar.setAlpha(0f); bar.setTranslationY(a.dp(30)); bar.animate().alpha(1f).translationY(0).setDuration(180).start();
+        Runnable hide=()->{ if(undoBar==bar){ bar.animate().alpha(0f).translationY(a.dp(30)).setDuration(180).withEndAction(()->{ pageBox.removeView(bar); if(undoBar==bar) undoBar=null; }).start(); } };
+        u.setOnClickListener(v->{ hide.run(); undo.run(); });
+        a.ui.postDelayed(hide,4000);
     }
     void shot(Tab t){
         try{ if(t.home||t.web.getWidth()==0) return; Bitmap b=Bitmap.createBitmap(t.web.getWidth()/3,t.web.getHeight()/3,Bitmap.Config.RGB_565);
@@ -233,46 +259,52 @@ final class Browser {
         if(cur==null) return;
         clearPage();
         if(cur.web.getParent()!=pageBox){ if(cur.web.getParent() instanceof ViewGroup) ((ViewGroup)cur.web.getParent()).removeView(cur.web); pageBox.addView(cur.web,0,new FrameLayout.LayoutParams(-1,-1)); }
-        cur.web.setVisibility(View.VISIBLE); cur.web.onResume();
+        cur.web.setAlpha(0f); cur.web.setVisibility(View.VISIBLE); cur.web.onResume(); cur.web.animate().alpha(1f).setDuration(140).start();
     }
     void clearPage(){
         for(int i=pageBox.getChildCount()-1;i>=0;i--){ View v=pageBox.getChildAt(i); if(v==dlFab) continue;
-            if(v instanceof WebView){ v.setVisibility(View.GONE); } else pageBox.removeViewAt(i); }
+            if(v instanceof WebView){ v.setVisibility(View.GONE); } else if(v!=undoBar) pageBox.removeViewAt(i); }
     }
 
     /** Chrome / Brave group bar along the bottom: ^ opens the group, a round icon per tab (ring = this tab, × closes it), + adds to the group. */
     void updateStrip(){
         if(strip==null) return;
-        if(cur==null||tabsOpen){ strip.setVisibility(View.GONE); return; }
-        int same=0; for(Tab x:tabs) if(cur.group.equals(x.group)) same++;
-        // always shown above the app's tabs: this group's tabs, or the loose tabs
+        if(cur==null||tabsOpen||histOpen){ strip.setVisibility(View.GONE); return; }
+        // Brave-style bar above the app's tabs: big round icons, × on the open one, ⊕ at the end
         strip.setVisibility(View.VISIBLE); stripRow.removeAllViews();
         int gc=cur.group.isEmpty()?MainActivity.GOLD:groupColor(cur.group);
-        ImageView up=new ImageView(a); up.setImageResource(R.drawable.ic_chevron_down); up.setRotation(180); up.setColorFilter(MainActivity.TXT); up.setPadding(a.dp(8),a.dp(8),a.dp(8),a.dp(8));
-        up.setOnClickListener(v->{ openGroup=cur.group.isEmpty()?null:cur.group; showTabs(); }); stripRow.addView(up,new LinearLayout.LayoutParams(a.dp(32),a.dp(32)));
+        ImageView up=new ImageView(a); up.setImageResource(R.drawable.ic_chevron_down); up.setRotation(180); up.setColorFilter(MainActivity.TXT); up.setPadding(a.dp(10),a.dp(10),a.dp(10),a.dp(10));
+        up.setBackground(a.ripple()); up.setOnClickListener(v->{ openGroup=cur.group.isEmpty()?null:cur.group; showTabs(); });
+        stripRow.addView(up,new LinearLayout.LayoutParams(a.dp(44),a.dp(44)));
+        View curTile=null;
         for(Tab t:tabs){ if(!cur.group.equals(t.group)) continue;
-            FrameLayout f=new FrameLayout(a);
-            FrameLayout ring=new FrameLayout(a); ring.setBackground(a.round(MainActivity.SURF2,a.dp(14),t==cur?gc:0,t==cur?2:0)); if(t!=cur) ring.setAlpha(0.75f);
-            ImageView ic=new ImageView(a); ic.setPadding(a.dp(6),a.dp(6),a.dp(6),a.dp(6)); ring.addView(ic,new FrameLayout.LayoutParams(-1,-1));
+            FrameLayout f=new FrameLayout(a); f.setClipChildren(false); f.setClipToPadding(false);
+            FrameLayout ring=new FrameLayout(a);
+            ring.setBackground(a.round(MainActivity.SURF2,a.dp(22),t==cur?gc:0,t==cur?3:0));
+            ImageView ic=new ImageView(a); ic.setPadding(a.dp(10),a.dp(10),a.dp(10),a.dp(10)); ring.addView(ic,new FrameLayout.LayoutParams(-1,-1));
             favicon(t,ic);
-            f.addView(ring,new FrameLayout.LayoutParams(a.dp(28),a.dp(28),Gravity.BOTTOM|Gravity.START));
-            if(t==cur){ // a big touch area around the small ×, and one close per tap (a quick second tap no longer closes the next tab)
+            f.addView(ring,new FrameLayout.LayoutParams(a.dp(44),a.dp(44),Gravity.CENTER));
+            if(t==cur){
                 FrameLayout hit=new FrameLayout(a);
-                ImageView x=new ImageView(a); x.setImageResource(R.drawable.ic_close); x.setColorFilter(MainActivity.BG); x.setPadding(a.dp(2),a.dp(2),a.dp(2),a.dp(2));
-                x.setBackground(a.round(MainActivity.TXT,a.dp(9),MainActivity.SURF,2));
-                hit.addView(x,new FrameLayout.LayoutParams(a.dp(18),a.dp(18),Gravity.TOP|Gravity.END));
-                hit.setOnClickListener(v->closeFromBar(t));
-                f.addView(hit,new FrameLayout.LayoutParams(a.dp(30),a.dp(30),Gravity.TOP|Gravity.END)); }
-            f.setOnClickListener(v->{ if(t!=cur) select(t); });
+                ImageView x=new ImageView(a); x.setImageResource(R.drawable.ic_close); x.setColorFilter(MainActivity.BG); x.setPadding(a.dp(3),a.dp(3),a.dp(3),a.dp(3));
+                x.setBackground(a.round(MainActivity.TXT,a.dp(11),MainActivity.SURF,2));
+                hit.addView(x,new FrameLayout.LayoutParams(a.dp(22),a.dp(22),Gravity.TOP|Gravity.END));
+                final View tile=f; hit.setOnClickListener(v->closeFromBar(t,tile));
+                f.addView(hit,new FrameLayout.LayoutParams(a.dp(32),a.dp(32),Gravity.TOP|Gravity.END));
+                curTile=f;
+            } else { ring.setAlpha(0.8f); }
+            f.setOnClickListener(v->{ if(t!=cur){ v.animate().scaleX(0.9f).scaleY(0.9f).setDuration(70).withEndAction(()->{ v.setScaleX(1); v.setScaleY(1); select(t); }).start(); } });
+            final View tile2=f;
             f.setOnLongClickListener(v->{ a.dialog().setTitle(t.title==null||t.title.isEmpty()?"Tab":t.title).setItems(new String[]{"Close tab","Remove from group"},(d,w)->{
-                if(w==0) closeFromBar(t); else { t.group=""; saveTabs(); updateStrip(); } }).show(); return true; });
-            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(a.dp(40),a.dp(38)); lp.rightMargin=a.dp(2); stripRow.addView(f,lp);
+                if(w==0) closeFromBar(t,tile2); else { t.group=""; saveTabs(); updateStrip(); } }).show(); return true; });
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(a.dp(56),a.dp(56)); lp.rightMargin=a.dp(2); stripRow.addView(f,lp);
         }
-        ImageView add=new ImageView(a); add.setImageResource(R.drawable.ic_add); add.setColorFilter(MainActivity.TXT); add.setPadding(a.dp(6),a.dp(6),a.dp(6),a.dp(6));
-        add.setBackground(a.round(Color.TRANSPARENT,a.dp(14),MainActivity.MUT,1));
+        ImageView add=new ImageView(a); add.setImageResource(R.drawable.ic_add); add.setColorFilter(MainActivity.TXT); add.setPadding(a.dp(10),a.dp(10),a.dp(10),a.dp(10));
+        add.setBackground(a.round(Color.TRANSPARENT,a.dp(22),MainActivity.TXT,2));
         add.setOnClickListener(v->{ String g=cur.group; Tab n=newTab(null); n.group=g; updateStrip(); saveTabs(); });
-
-        LinearLayout.LayoutParams al=new LinearLayout.LayoutParams(a.dp(28),a.dp(28)); al.leftMargin=a.dp(4); stripRow.addView(add,al);
+        LinearLayout.LayoutParams al=new LinearLayout.LayoutParams(a.dp(44),a.dp(44)); al.leftMargin=a.dp(6); al.rightMargin=a.dp(6); stripRow.addView(add,al);
+        // keep the open tab in view
+        final View ct=curTile; if(ct!=null) strip.post(()->{ int x=ct.getLeft()-(strip.getWidth()-ct.getWidth())/2; strip.smoothScrollTo(Math.max(0,x),0); });
     }
     void favicon(Tab t,ImageView iv){
         String h=Uri.parse(t.url==null?"":t.url).getHost();
@@ -332,6 +364,7 @@ final class Browser {
             public void afterTextChanged(android.text.Editable e){ tabSearch=e.toString(); fill.run(); } });
         fill.run();
         pageBox.addView(col,0,new FrameLayout.LayoutParams(-1,-1));
+        col.setAlpha(0f); col.setScaleX(0.97f); col.setScaleY(0.97f); col.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(160).start();
     }
     View tabCard(Tab t,int cw){
         LinearLayout card=a.vbox(); card.setPadding(a.dp(3),a.dp(3),a.dp(3),a.dp(3));
@@ -340,7 +373,12 @@ final class Browser {
         ImageView fi=new ImageView(a); favicon(t,fi); tl.addView(fi,new LinearLayout.LayoutParams(a.dp(18),a.dp(18)));
         TextView tt=a.text(t.home?"Home":(t.title==null||t.title.isEmpty()?t.url:t.title),11,MainActivity.TXT,true); tt.setSingleLine(); tt.setEllipsize(TextUtils.TruncateAt.END); tt.setPadding(a.dp(6),0,0,0);
         tl.addView(tt,new LinearLayout.LayoutParams(0,-2,1));
-        ImageView x=a.iconBtn(R.drawable.ic_close,"Close tab",v->{ closeQuiet(t); if(tabs.isEmpty()) newTab(null); else showTabs(); }); x.setPadding(a.dp(9),a.dp(9),a.dp(9),a.dp(9));
+        ImageView x=a.iconBtn(R.drawable.ic_close,"Close tab",v->{
+            final int idx=tabs.indexOf(t); final String u=t.home?null:(t.pending!=null?t.pending:t.url), title=t.title==null||t.title.isEmpty()?"tab":t.title, g=t.group;
+            card.animate().scaleX(0.85f).scaleY(0.85f).alpha(0f).setDuration(150).withEndAction(()->{
+                closeQuiet(t); if(tabs.isEmpty()) newTab(null); else showTabs();
+                showUndo("Closed "+title,()->{ Tab n=make(); n.group=g; n.title=title; n.home=u==null; n.pending=u; tabs.add(Math.max(0,Math.min(tabs.size(),idx)),n); saveTabs(); if(tabsOpen) showTabs(); else updateStrip(); });
+            }).start(); }); x.setPadding(a.dp(9),a.dp(9),a.dp(9),a.dp(9));
         tl.addView(x,new LinearLayout.LayoutParams(a.dp(30),a.dp(30)));
         card.addView(tl);
         FrameLayout pic=new FrameLayout(a); pic.setBackground(a.round(MainActivity.SURF2,a.dp(14),0,0)); pic.setClipToOutline(true); pic.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
@@ -1107,7 +1145,7 @@ final class Browser {
             }
             if(shown==0){ TextView e=a.text(q.isEmpty()?"No history yet":"Nothing found",14,MUTC(),false); e.setGravity(Gravity.CENTER); e.setPadding(0,a.dp(60),0,0); list.addView(e,new LinearLayout.LayoutParams(-1,-2)); }
         };
-        histFill=fill;
+        histFill=fill; col.setAlpha(0f); col.animate().alpha(1f).setDuration(160).start();
         search.addTextChangedListener(new android.text.TextWatcher(){ public void beforeTextChanged(CharSequence x,int b1,int c,int d){} public void onTextChanged(CharSequence x,int b1,int c,int d){}
             public void afterTextChanged(android.text.Editable e){ histSearch=e.toString(); fill.run(); } });
         fill.run();
