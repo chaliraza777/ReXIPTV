@@ -984,8 +984,8 @@ public class MainActivity extends Activity {
             for(Downloads.Entry e:list) sig.append(e.id).append(e.status).append(dlSel.contains("d:"+e.id)).append(e.fileName).append(e.logo).append(';');
             if(sig.toString().equals(dlSig)&&body.getChildCount()>0){
                 for(Ytdl.Job j:js0){ View[] u=dlUi.get("y:"+j.id); if(u==null) continue;
-                    String st=j.status.equals("running")?(j.progress>0?ytLine(j):j.line!=null&&j.line.contains("[download]")?"Connecting…":"Starting…"):null;
-                    if(st!=null) ((TextView)u[0]).setText(st); moveLine(u[1],"y"+j.id,j.status.equals("done")?1:j.progress/100.0); }
+                    String jst=j.status.equals("running")?(j.progress>0?ytLine(j):j.line!=null&&j.line.contains("[download]")?"Connecting…":"Starting…"):null;
+                    if(jst!=null) ((TextView)u[0]).setText(jst); moveLine(u[1],"y"+j.id,j.status.equals("done")?1:j.progress/100.0); }
                 for(Downloads.Entry e:list){ View[] u=dlUi.get("d:"+e.id); if(u==null) continue;
                     ((TextView)u[0]).setText(Downloads.statusLabel(e)); moveLine(u[1],"d"+e.id,Downloads.DONE.equals(e.status)?1:Downloads.MISSING.equals(e.status)?0:e.percent()/100.0); }
                 return;
