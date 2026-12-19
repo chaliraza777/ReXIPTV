@@ -137,6 +137,7 @@ public class MainActivity extends Activity {
         go("home");
         handleIntent(getIntent());
         ui.postDelayed(()->{ if(!isFinishing()&&!isDestroyed()) Updater.check(this,false); },4000);
+        io.execute(()->{ File[] old=getFilesDir().listFiles((d,n)->n.startsWith("list2_")); if(old!=null) for(File f:old) f.delete(); });
         String crash=store.takeCrash();
         if(crash!=null&&!crash.isEmpty()) ui.postDelayed(()->toast("Last time the app closed by mistake. It is fixed itself now."),800);
     }
@@ -694,7 +695,7 @@ public class MainActivity extends Activity {
         LinearLayout r=hbox(); r.setGravity(Gravity.CENTER_VERTICAL); r.setPadding(0,dp(8),0,dp(8)); r.setBackground(ripple());
         FrameLayout th=new FrameLayout(this); th.setBackground(round(SURF,dp(12),0,0)); th.setClipToOutline(true); th.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
         ImageView img=new ImageView(this); img.setScaleType(ImageView.ScaleType.CENTER_CROP); th.addView(img,new FrameLayout.LayoutParams(-1,-1));
-        loadImage(e.logo,img,320,R.drawable.ic_movie);
+        poster(e,img,320);
         TextView en=text("E"+e.episodeNum,11,TXT,true); en.setShadowLayer(6,0,1,0xCC000000); FrameLayout.LayoutParams el=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.START); el.setMargins(dp(8),0,0,dp(6)); th.addView(en,el);
         long rp=store.resume(e.key()), rd=store.resumeDuration(e.key()); double fr=Core.resumeFraction(rp,rd);
         boolean watched=store.isWatched(e.key());
@@ -1376,21 +1377,53 @@ public class MainActivity extends Activity {
     }
     /** Saved list on the phone (encrypted, gzip, written as a stream: no big string in memory).
         Opening the app shows it at once; the server is asked again only when the update time comes. */
-    File listFile(Core.Playlist p){ return new File(getFilesDir(),"list2_"+Integer.toHexString(p.id.hashCode())+".bin"); }
+    File listFile(Core.Playlist p){ return new File(getFilesDir(),"list3_"+Integer.toHexString(p.id.hashCode())+".bin"); }
+    /** AES-GCM in 512 KB pieces: a huge list never has to sit in memory whole (one GCM block of 80 MB ran out of memory). */
+    static final class ChunkOut extends java.io.OutputStream {
+        final java.io.OutputStream out; final javax.crypto.SecretKey key; final byte[] buf=new byte[512*1024]; int n=0;
+        ChunkOut(java.io.OutputStream o,javax.crypto.SecretKey k){ out=o; key=k; }
+        @Override public void write(int b) throws java.io.IOException { if(n==buf.length) flushChunk(); buf[n++]=(byte)b; }
+        @Override public void write(byte[] b,int off,int len) throws java.io.IOException {
+            while(len>0){ if(n==buf.length) flushChunk(); int k=Math.min(len,buf.length-n); System.arraycopy(b,off,buf,n,k); n+=k; off+=k; len-=k; } }
+        void flushChunk() throws java.io.IOException {
+            if(n==0) return;
+            try{ javax.crypto.Cipher c=javax.crypto.Cipher.getInstance("AES/GCM/NoPadding"); c.init(javax.crypto.Cipher.ENCRYPT_MODE,key);
+                byte[] ct=c.doFinal(buf,0,n); byte[] iv=c.getIV();
+                java.io.DataOutputStream d=new java.io.DataOutputStream(out); d.writeInt(ct.length); d.write(iv); d.write(ct); n=0;
+            }catch(java.io.IOException e){ throw e; }catch(Exception e){ throw new java.io.IOException(e); }
+        }
+        @Override public void close() throws java.io.IOException { flushChunk(); out.close(); }
+    }
+    static final class ChunkIn extends java.io.InputStream {
+        final java.io.DataInputStream in; final javax.crypto.SecretKey key; byte[] cur=new byte[0]; int pos=0; boolean eof=false;
+        ChunkIn(java.io.InputStream i,javax.crypto.SecretKey k){ in=new java.io.DataInputStream(i); key=k; }
+        boolean next() throws java.io.IOException {
+            if(eof) return false;
+            int len; try{ len=in.readInt(); }catch(java.io.EOFException e){ eof=true; return false; }
+            if(len<=0||len>2*1024*1024) throw new java.io.IOException("bad chunk");
+            byte[] iv=new byte[12]; in.readFully(iv); byte[] ct=new byte[len]; in.readFully(ct);
+            try{ javax.crypto.Cipher c=javax.crypto.Cipher.getInstance("AES/GCM/NoPadding"); c.init(javax.crypto.Cipher.DECRYPT_MODE,key,new javax.crypto.spec.GCMParameterSpec(128,iv));
+                cur=c.doFinal(ct); pos=0; return true; }catch(Exception e){ throw new java.io.IOException(e); }
+        }
+        @Override public int read() throws java.io.IOException { while(pos>=cur.length) if(!next()) return -1; return cur[pos++]&0xff; }
+        @Override public int read(byte[] b,int off,int len) throws java.io.IOException {
+            while(pos>=cur.length) if(!next()) return -1;
+            int k=Math.min(len,cur.length-pos); System.arraycopy(cur,pos,b,off,k); pos+=k; return k; }
+        @Override public void close() throws java.io.IOException { in.close(); }
+    }
     void saveList(Core.Playlist p){
         File f=listFile(p), tmp=new File(f.getPath()+".tmp");
         try{
-            javax.crypto.Cipher c=javax.crypto.Cipher.getInstance("AES/GCM/NoPadding"); c.init(javax.crypto.Cipher.ENCRYPT_MODE,store.key());
             try(FileOutputStream fo=new FileOutputStream(tmp)){
-                fo.write(c.getIV());
-                try(android.util.JsonWriter w=new android.util.JsonWriter(new java.io.OutputStreamWriter(new java.util.zip.GZIPOutputStream(new javax.crypto.CipherOutputStream(fo,c),65536),"UTF-8"))){
+                fo.write(new byte[]{'R','X','L','3'});
+                try(android.util.JsonWriter w=new android.util.JsonWriter(new java.io.BufferedWriter(new java.io.OutputStreamWriter(new java.util.zip.GZIPOutputStream(new ChunkOut(fo,store.key()),65536),"UTF-8"),65536))){
                     w.beginObject();
                     w.name("cats").beginObject();
-                    for(Map.Entry<String,List<Core.Category>> e:cats.entrySet()){ w.name(e.getKey()).beginArray(); for(Core.Category x:e.getValue()){ w.beginArray().value(x.id).value(x.name).endArray(); } w.endArray(); }
+                    for(Map.Entry<String,List<Core.Category>> e:cats.entrySet()){ w.name(e.getKey()).beginArray(); for(Core.Category x:e.getValue()){ w.beginArray().value(nz(x.id)).value(nz(x.name)).endArray(); } w.endArray(); }
                     w.endObject();
                     w.name("items").beginObject();
                     for(Map.Entry<String,List<Core.Item>> e:data.entrySet()){ w.name(e.getKey()).beginArray();
-                        for(Core.Item it:e.getValue()){ w.beginArray().value(it.id).value(it.name).value(it.logo).value(it.category).value(it.categoryId).value(it.url).value(it.kind).value(it.ext).value(it.epgId).value(it.archive).value(it.added).value(it.rating).endArray(); }
+                        for(Core.Item it:e.getValue()){ w.beginArray().value(nz(it.id)).value(nz(it.name)).value(nz(it.logo)).value(nz(it.category)).value(nz(it.categoryId)).value(nz(it.url)).value(nz(it.kind)).value(nz(it.ext)).value(nz(it.epgId)).value(it.archive).value(it.added).value(nz(it.rating)).endArray(); }
                         w.endArray(); }
                     w.endObject();
                     w.endObject();
@@ -1399,15 +1432,14 @@ public class MainActivity extends Activity {
             if(!tmp.renameTo(f)){ f.delete(); tmp.renameTo(f); }
         }catch(Throwable t){ tmp.delete(); }
     }
+    static String nz(String v){ return v==null?"":v; }
     void loadCache(Core.Playlist p){
         File f=listFile(p);
         if(!f.exists()||f.length()<20) return;
-        try(java.io.FileInputStream fi=new java.io.FileInputStream(f)){
-            byte[] iv=new byte[12]; if(fi.read(iv)!=12) return;
-            javax.crypto.Cipher c=javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
-            c.init(javax.crypto.Cipher.DECRYPT_MODE,store.key(),new javax.crypto.spec.GCMParameterSpec(128,iv));
+        try(java.io.InputStream fi=new java.io.BufferedInputStream(new java.io.FileInputStream(f),65536)){
+            byte[] mg=new byte[4]; if(fi.read(mg)!=4||mg[0]!='R'||mg[3]!='3') return;
             Map<String,List<Core.Category>> cc=new HashMap<>(); Map<String,List<Core.Item>> dd=new HashMap<>();
-            try(android.util.JsonReader r=new android.util.JsonReader(new java.io.InputStreamReader(new java.util.zip.GZIPInputStream(new javax.crypto.CipherInputStream(fi,c),65536),"UTF-8"))){
+            try(android.util.JsonReader r=new android.util.JsonReader(new java.io.BufferedReader(new java.io.InputStreamReader(new java.util.zip.GZIPInputStream(new ChunkIn(fi,store.key()),65536),"UTF-8"),65536))){
                 r.beginObject();
                 while(r.hasNext()){ String n=r.nextName();
                     if(n.equals("cats")){ r.beginObject(); while(r.hasNext()){ String k=r.nextName(); List<Core.Category> l=new ArrayList<>(); r.beginArray();
@@ -1762,7 +1794,17 @@ public class MainActivity extends Activity {
     // ================= PICTURES =================
     final LruCache<String,Bitmap> mem=new LruCache<String,Bitmap>((int)Math.max(32L<<20,Runtime.getRuntime().maxMemory()/6)){
         @Override protected int sizeOf(String k,Bitmap b){ return b.getByteCount(); } };
-    final ExecutorService imgIo=Executors.newFixedThreadPool(6);
+    final java.util.concurrent.ThreadPoolExecutor imgIo=new java.util.concurrent.ThreadPoolExecutor(8,8,30,java.util.concurrent.TimeUnit.SECONDS,new java.util.concurrent.LinkedBlockingDeque<Runnable>(){
+        @Override public boolean offer(Runnable r){ return offerFirst(r); } }); // what is on screen now loads first
+    final Map<String,Integer> hostSlow=new ConcurrentHashMap<>(); final Map<String,Long> hostSlowAt=new ConcurrentHashMap<>();
+    static String hostOf(String u){ try{ return new java.net.URL(u).getHost(); }catch(Exception e){ return ""; } }
+    boolean hostDown(String u){ String h=hostOf(u); Integer n=hostSlow.get(h); Long at=hostSlowAt.get(h);
+        if(n==null||n<3||at==null) return false; if(System.currentTimeMillis()-at>3*60*1000){ hostSlow.remove(h); return false; } return true; }
+    boolean stillWanted(String url){
+        synchronized(waiters){ List<java.lang.ref.WeakReference<ImageView>> ws=waiters.get(url); if(ws==null) return false;
+            for(java.lang.ref.WeakReference<ImageView> r:ws){ ImageView v=r.get(); if(v!=null&&url.equals(v.getTag())) return true; } }
+        return false;
+    }
     final Set<String> inFlight=Collections.newSetFromMap(new ConcurrentHashMap<>());
     final Map<String,List<java.lang.ref.WeakReference<ImageView>>> waiters=new HashMap<>();
     final Map<String,Long> failedAt=new ConcurrentHashMap<>();
@@ -1773,7 +1815,7 @@ public class MainActivity extends Activity {
         int ph="live".equals(it.kind)?R.drawable.ic_tv:R.drawable.ic_movie;
         boolean frameOk=!"live".equals(it.kind)&&!"series".equals(it.kind)&&it.url!=null&&!it.url.isEmpty()&&"On".equals(store.pref("frames","On"));
         String url=Core.normalizeLogoUrl(it.logo,active==null?null:Core.logoBase(active));
-        if(url.isEmpty()||(failedAt.containsKey(url)&&System.currentTimeMillis()-failedAt.get(url)<10*60*1000)){
+        if(url.isEmpty()||(failedAt.containsKey(url)&&System.currentTimeMillis()-failedAt.get(url)<3*60*1000)){
             if(frameOk) frame(it,iv,ph); else { iv.setTag(null); placeholder(iv,ph); }
             return;
         }
@@ -1798,17 +1840,25 @@ public class MainActivity extends Activity {
         Bitmap b=mem.get(url);
         if(b!=null){ show(iv,b); return; }
         placeholder(iv,ph);
-        Long f=failedAt.get(url); if(f!=null&&System.currentTimeMillis()-f<10*60*1000){ if(onFail!=null) onFail.run(); return; }
+        Long f=failedAt.get(url); if(f!=null&&System.currentTimeMillis()-f<3*60*1000){ if(onFail!=null) onFail.run(); return; }
         synchronized(waiters){ List<java.lang.ref.WeakReference<ImageView>> ws=waiters.get(url); if(ws==null){ ws=new ArrayList<>(); waiters.put(url,ws); } ws.add(new java.lang.ref.WeakReference<>(iv)); }
         if(onFail!=null) synchronized(failCbs){ List<Runnable> l=failCbs.get(url); if(l==null){ l=new ArrayList<>(); failCbs.put(url,l); } l.add(onFail); }
         if(!inFlight.add(url)) return;
         final String ua=active==null?"ReX IPTV/0.2":active.ua();
         final String referer=active==null?null:Core.logoBase(active);
         imgIo.execute(()->{
-            Bitmap bmp=null;
-            try{ bmp=fetchBitmap(url,ua,referer,w); }catch(Throwable t){ imgErr.put(url,t.getClass().getSimpleName()+": "+t.getMessage()); }
-            if(bmp==null){ String alt=url.startsWith("https://")?"http://"+url.substring(8):url.startsWith("http://")?"https://"+url.substring(7):null;
-                if(alt!=null) try{ bmp=fetchBitmap(alt,ua,referer,w); }catch(Throwable ignored){} }
+            if(!stillWanted(url)){ inFlight.remove(url); synchronized(waiters){ waiters.remove(url); } synchronized(failCbs){ failCbs.remove(url); } return; } // scrolled past
+            Bitmap bmp=null; boolean timeout=false;
+            if(hostDown(url)){ imgErr.put(url,"server too slow ("+hostOf(url)+"), trying again in a few minutes"); }
+            else {
+                try{ bmp=fetchBitmap(url,ua,referer,w); }
+                catch(java.net.SocketTimeoutException|java.net.UnknownHostException|java.net.ConnectException t){ timeout=true; imgErr.put(url,t.getClass().getSimpleName()+": "+t.getMessage());
+                    String h=hostOf(url); hostSlow.merge(h,1,Integer::sum); hostSlowAt.put(h,System.currentTimeMillis()); }
+                catch(Throwable t){ imgErr.put(url,t.getClass().getSimpleName()+": "+t.getMessage()); }
+                if(bmp==null&&!timeout){ String alt=url.startsWith("https://")?"http://"+url.substring(8):url.startsWith("http://")?"https://"+url.substring(7):null;
+                    if(alt!=null&&!imgErr.getOrDefault(url,"").startsWith("HTTP 404")) try{ bmp=fetchBitmap(alt,ua,referer,w); }catch(Throwable ignored){} }
+                if(bmp!=null) hostSlow.remove(hostOf(url));
+            }
             inFlight.remove(url);
             List<java.lang.ref.WeakReference<ImageView>> ws; synchronized(waiters){ ws=waiters.remove(url); }
             List<Runnable> fc; synchronized(failCbs){ fc=failCbs.remove(url); }
@@ -1836,7 +1886,7 @@ public class MainActivity extends Activity {
             HttpURLConnection c=null;
             try{
                 c=Core.openFollowingRedirects(url,uas[att],x->{
-                    x.setConnectTimeout(8000); x.setReadTimeout(12000);
+                    x.setConnectTimeout(6000); x.setReadTimeout(10000);
                     x.setRequestProperty("Accept","image/avif,image/webp,image/png,image/jpeg,image/*,*/*;q=0.8");
                     x.setRequestProperty("Accept-Encoding","identity");
                     if(referer!=null&&!referer.isEmpty()){ x.setRequestProperty("Referer",referer);
