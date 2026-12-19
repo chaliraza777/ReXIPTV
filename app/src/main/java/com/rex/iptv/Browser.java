@@ -221,7 +221,7 @@ final class Browser {
         if(strip==null) return;
         if(cur==null||tabsOpen){ strip.setVisibility(View.GONE); return; }
         int same=0; for(Tab x:tabs) if(cur.group.equals(x.group)) same++;
-        if(cur.group.isEmpty()&&same<2){ strip.setVisibility(View.GONE); return; } // a group, or 2+ loose tabs: the bar shows
+        // always shown above the app's tabs: this group's tabs, or the loose tabs
         strip.setVisibility(View.VISIBLE); stripRow.removeAllViews();
         int gc=cur.group.isEmpty()?MainActivity.GOLD:groupColor(cur.group);
         ImageView up=new ImageView(a); up.setImageResource(R.drawable.ic_chevron_down); up.setRotation(180); up.setColorFilter(MainActivity.TXT); up.setPadding(a.dp(10),a.dp(10),a.dp(10),a.dp(10));
@@ -637,6 +637,8 @@ final class Browser {
     // ---------- videos on the page ----------
     void found(Tab t,String u,String page,String ua){
         if(u==null||u.contains(".ts?")||u.endsWith(".ts")) return;
+        String lw=u.toLowerCase(Locale.US);
+        if(lw.contains(".m4s")||lw.contains("init.mp4")||lw.matches(".*[/_-](seg|segment|frag|chunk)[-_]?\\d+.*")||lw.contains("range=")||lw.contains("bytes=")) return;
         synchronized(t.videos){ if(t.videos.containsKey(u)) return;
             Found f=new Found(); f.url=u; f.page=page; f.ua=ua; f.at=System.currentTimeMillis();
             try{ f.cookie=CookieManager.getInstance().getCookie(u); }catch(Throwable ignored){}
@@ -645,12 +647,25 @@ final class Browser {
             t.videos.put(u,f); }
         a.ui.post(()->{ if(t==cur) updateFab(); });
     }
+    /** "720P · 331.8 MB" for the video the page plays (best quality for an HLS list). */
+    String fabLabel(Tab t,Found f){
+        try{
+            if("HLS".equals(f.type)){
+                List<Probe.Q> v=Probe.hls(f.url,f.page,f.ua,0); if(v.isEmpty()) return "";
+                Probe.Q q=v.get(0); for(Probe.Q x:v) if(t.playH>0&&x.h==t.playH){ q=x; break; }
+                int h=q.h>0?q.h:v.size()==1?(guessH(f.url)>0?guessH(f.url):t.playH):0;
+                return (h>0?Probe.label(h):"")+(q.size>0?(h>0?" · ":"")+Core.formatFileSize(q.size):"");
+            }
+            long sz=Probe.size(f.url,f.page,f.ua); int h=guessH(f.url); if(h==0) h=t.playH;
+            return (h>0?Probe.label(h):"")+(sz>0?(h>0?" · ":"")+Core.formatFileSize(sz):"");
+        }catch(Throwable e){ return ""; }
+    }
     void updateFab(){
         if(dlFab==null) return;
         int n=cur==null?0:cur.videos.size();
         dlFab.setVisibility(n>0&&!cur.home&&!tabsOpen?View.VISIBLE:View.GONE);
         dlBadge.setText(String.valueOf(n)); dlBadge.setVisibility(n>1?View.VISIBLE:View.GONE);
-        if(fabInfo!=null&&cur!=null){ String r=cur.playH>0?cur.playH+"p":""; String l=r+(cur.sizeLabel.isEmpty()?"":(r.isEmpty()?"":" · ")+cur.sizeLabel);
+        if(fabInfo!=null&&cur!=null){ String l=!cur.sizeLabel.isEmpty()?cur.sizeLabel:cur.playH>0?Probe.label(cur.playH):"";
             fabInfo.setText(l); fabInfo.setVisibility(l.isEmpty()?View.GONE:View.VISIBLE); }
     }
     /** Every few seconds: which video is playing on the page (its address and height) and how big it is. */
@@ -661,8 +676,8 @@ final class Browser {
                 t.web.evaluateJavascript("(function(){var b=null,vs=document.querySelectorAll('video');for(var i=0;i<vs.length;i++){var v=vs[i];if(!b||(!v.paused&&b.paused)||v.videoHeight>b.videoHeight)b=v;}if(!b)return '';return (b.currentSrc||b.src||'')+'|'+(b.videoHeight||0);})()",r->{
                     if(r==null||r.length()<3) return; String v=r.substring(1,r.length()-1); int bar2=v.lastIndexOf('|'); if(bar2<0) return;
                     t.playSrc=v.substring(0,bar2); try{ t.playH=Integer.parseInt(v.substring(bar2+1)); }catch(Exception ignored){}
-                    Found f=pick(t); if(f!=null&&!f.url.equals(t.sizeFor)){ t.sizeFor=f.url; final String fu=f.url;
-                        Downloads.get(a).probeSize(f.url,f.ua,(bytes,est)->a.ui.post(()->{ if(fu.equals(t.sizeFor)){ t.sizeLabel=bytes>0?(est?"~":"")+Core.formatFileSize(bytes):""; if(t==cur) updateFab(); } })); }
+                    Found f=pick(t); if(f!=null&&!f.url.equals(t.sizeFor)){ t.sizeFor=f.url; final String fu=f.url; final Found ff=f;
+                        new Thread(()->{ String lab=fabLabel(t,ff); a.ui.post(()->{ if(fu.equals(t.sizeFor)){ t.sizeLabel=lab; if(t==cur) updateFab(); } }); },"fabsize").start(); }
                     if(t==cur) updateFab(); });
             }
         }catch(Throwable ignored){}
@@ -720,6 +735,10 @@ final class Browser {
             if(!d.isShowing()) return;
             List<Row> rs; synchronized(rows){ rs=new ArrayList<>(rows); }
             rs.removeIf(r->r.size>=0&&r.size<300_000&&!r.est);
+            boolean good=false; for(Row r:rs) if(r.size>0||r.h>0) good=true;
+            if(good) rs.removeIf(r->r.size==-2&&r.h==0);
+            java.util.Set<String> known=new java.util.HashSet<>(); for(Row r:rs) if(r.h>0) known.add(r.url.split("\\?")[0]);
+            rs.removeIf(r->r.h==0&&known.contains(r.url.split("\\?")[0]));
             // one card per resolution: keep the biggest file of each
             LinkedHashMap<String,Row> by=new LinkedHashMap<>();
             rs.sort((x,y)->x.h!=y.h?Integer.compare(y.h,x.h):Long.compare(y.size,x.size));
@@ -768,8 +787,10 @@ final class Browser {
             for(Found f:l){
                 if("HLS".equals(f.type)){
                     List<Probe.Q> v=Probe.hls(f.url,f.page,f.ua,dur);
+                    boolean master=v.size()>1||(v.size()==1&&v.get(0).h>0);
                     for(Probe.Q q:v){ Row r=new Row(); r.url=q.url; r.f=f; r.h=q.h; r.size=q.size>0?q.size:-2; r.est=q.est;
-                        if(r.h==0) r.h=v.size()==1&&f.url.equals(t.playSrc)?t.playH:0;
+                        if(r.h==0&&!master){ r.h=guessH(f.url); if(r.h==0&&(t.playSrc.startsWith("blob")||f.url.equals(t.playSrc))&&l.size()<=2) r.h=t.playH; }
+                        if(!master){ String p=f.url.split("\\?")[0]; boolean dup=false; synchronized(rows){ for(Row o:rows) if(o.url.split("\\?")[0].equals(p)) dup=true; } if(dup) continue; }
                         if(r.h==0) r.label="Original"; rows.add(r); }
                     if(v.isEmpty()){ Row r=new Row(); r.url=f.url; r.f=f; r.h=f.url.equals(t.playSrc)?t.playH:0; r.label="Original"; r.size=-2; rows.add(r); }
                 } else {
