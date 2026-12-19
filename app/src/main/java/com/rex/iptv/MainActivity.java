@@ -937,10 +937,15 @@ public class MainActivity extends Activity {
             lastDraw[0]=System.currentTimeMillis();
             if(!dlTab.equals("dl")) return;
             List<Downloads.Entry> list=dm.list();
-            int act=0,wait=0; for(Downloads.Entry e:list){ if(Downloads.DOWNLOADING.equals(e.status)) act++; else if(Downloads.QUEUED.equals(e.status)||Downloads.WAITING.equals(e.status)) wait++; }
+            int act=0,wait=0; long left=0; double bps=0;
+            for(Downloads.Entry e:list){ if(Downloads.DOWNLOADING.equals(e.status)){ act++; if(e.total>e.downloaded) left+=e.total-e.downloaded; bps+=e.speedBps; } else if(Downloads.QUEUED.equals(e.status)||Downloads.WAITING.equals(e.status)) wait++; }
+            synchronized(Torrent.jobs){ for(Torrent.Job j:Torrent.jobs) if("Downloading".equals(j.status)){ act++; if(j.total>j.done) left+=j.total-j.done; bps+=j.rate; } }
+            long eta=bps>1?(long)(left/bps):0;
             stats.removeAllViews();
             long free=0; try{ free=new android.os.StatFs(android.os.Environment.getExternalStorageDirectory().getPath()).getAvailableBytes(); }catch(Throwable ignored){}
-            String[][] st={{String.valueOf(act),"Downloading"},{String.valueOf(wait),"Waiting"},{Core.formatFileSize(free),"Free space"}};
+            String[][] st={{String.valueOf(act)+(wait>0?" +"+wait:""),wait>0?"Downloading · waiting":"Downloading"},
+                {left>0?Core.formatFileSize(left):"—",eta>0?(eta>=3600?String.format(Locale.US,"%d:%02d:%02d",eta/3600,eta/60%60,eta%60):String.format(Locale.US,"%d:%02d",eta/60,eta%60))+" left":"Left to download"},
+                {Core.formatFileSize(free),"Free space"}};
             for(int i=0;i<3;i++){ LinearLayout b=vbox(); b.setPadding(dp(12),dp(10),dp(12),dp(10)); b.setBackground(round(SURF,dp(14),0,0));
                 b.addView(text(st[i][0],18,i==0?GOLD:TXT,true)); b.addView(text(st[i][1],11,MUT,false));
                 LinearLayout.LayoutParams l=new LinearLayout.LayoutParams(0,-2,1); if(i>0) l.leftMargin=dp(10); stats.addView(b,l); }
@@ -949,7 +954,9 @@ public class MainActivity extends Activity {
             l.addView(linkCard());
             List<Ytdl.Job> js; synchronized(Ytdl.jobs){ js=new ArrayList<>(Ytdl.jobs); }
             for(Ytdl.Job j:js) l.addView(jobRow(j));
-            if(list.isEmpty()&&js.isEmpty()){ TextView t=text("No downloads yet. Open a movie or episode and tap download, or paste a video link above.",13,MUT,false); t.setPadding(0,dp(10),0,0); l.addView(t); }
+            List<Torrent.Job> tj; synchronized(Torrent.jobs){ tj=new ArrayList<>(Torrent.jobs); }
+            for(Torrent.Job j:tj) l.addView(torrentRow(j,drawAll[0]));
+            if(list.isEmpty()&&js.isEmpty()&&tj.isEmpty()){ TextView t=text("No downloads yet. Open a movie or episode and tap download, or paste a video link above.",13,MUT,false); t.setPadding(0,dp(10),0,0); l.addView(t); }
             for(Downloads.Entry e:list) l.addView(downloadRow(e));
             TextView note=text("Saved in Download/ReXIPTV. Tap Watch to play while it is still downloading.",12,MUT,false); note.setPadding(0,dp(8),0,0); l.addView(note);
             body.addView(sv);
@@ -964,7 +971,8 @@ public class MainActivity extends Activity {
         setScreen(col);
         dlListener=()->ui.post(()->{ if(System.currentTimeMillis()-lastDraw[0]>900) draw.run(); else { ui.removeCallbacks(draw); ui.postDelayed(draw,900); } });
         dm.addListener(dlListener);
-        Ytdl.load(this);
+        Ytdl.load(this); Torrent.init(this);
+        Torrent.listener=()->ui.post(()->{ if(System.currentTimeMillis()-lastDraw[0]>900) draw.run(); });
         Downloads.Listener dl0=dlListener; Ytdl.listener=()->dl0.onDownloadsChanged();
         if(!stack.isEmpty()) stack.get(stack.size()-1).keep=false;
     }
@@ -986,7 +994,7 @@ public class MainActivity extends Activity {
         boolean app=FileNames.ext(e.fileName).matches("apk|xapk|apks|apkm");
         if(!media){ img.setImageResource(app?R.drawable.ic_download:R.drawable.ic_folder); img.setScaleType(ImageView.ScaleType.CENTER); img.setColorFilter(GOLD); }
         if(done){
-            TextView p=goldButton(media?"Play":app?"Install":"Open"); p.setTextSize(13); p.setPadding(dp(14),0,dp(14),0); p.setOnClickListener(v->{ if(media) playDownloaded(e); else openDownloaded(e); });
+            TextView p=goldButton(media?"Play":app?"Install":FileNames.ext(e.fileName).equals("torrent")?"Start":"Open"); p.setTextSize(13); p.setPadding(dp(14),0,dp(14),0); p.setOnClickListener(v->{ if(media) playDownloaded(e); else openDownloaded(e); });
             r.addView(p,new LinearLayout.LayoutParams(-2,dp(36)));
         } else if(Downloads.DOWNLOADING.equals(e.status)||Downloads.QUEUED.equals(e.status)){
             LinearLayout b=vbox(); b.setGravity(Gravity.CENTER);
@@ -1000,7 +1008,7 @@ public class MainActivity extends Activity {
         r.setOnLongClickListener(v->{ dialog().setTitle(e.title).setItems(new String[]{done?(media?"Play":"Open"):"Watch now","Open with another app","Delete"},(d,w)->{
             if(w==0){ if(done){ if(media) playDownloaded(e); else openDownloaded(e); } else watchWhileDownloading(e); }
             else if(w==1) openDownloaded(e);
-            else dm.delete(e.id); }).show(); return true; });
+            else confirm("Delete "+e.title+"? The file is removed from your phone too.",()->dm.delete(e.id)); }).show(); return true; });
         r.setOnClickListener(v->{ if(done){ if(media) playDownloaded(e); else openDownloaded(e); } else if(media) watchWhileDownloading(e); });
         return r;
     }
@@ -1011,7 +1019,7 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams cl=new LinearLayout.LayoutParams(-1,-2); cl.bottomMargin=dp(12); c.setLayoutParams(cl);
         c.addView(text("Download from a link",15,TXT,true));
         TextView sub=text("Paste a video link from any site: watch it now, or save the video or its sound.",12,MUT,false); sub.setPadding(0,dp(4),0,dp(10)); c.addView(sub);
-        EditText e=new EditText(this); e.setHint("https://…"); e.setText(linkText); e.setTextColor(TXT); e.setHintTextColor(0xFF6B6F78); e.setTextSize(14); e.setSingleLine();
+        EditText e=new EditText(this); e.setHint("https://… or magnet:…"); e.setText(linkText); e.setTextColor(TXT); e.setHintTextColor(0xFF6B6F78); e.setTextSize(14); e.setSingleLine();
         e.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI); e.setPadding(dp(12),0,dp(12),0); e.setBackground(round(SURF2,dp(12),LINE,1));
         e.addTextChangedListener(new TextWatcher(){ public void beforeTextChanged(CharSequence a,int b,int c2,int d){} public void onTextChanged(CharSequence a,int b,int c2,int d){} public void afterTextChanged(Editable x){ linkText=x.toString(); } });
         LinearLayout row=hbox(); row.setGravity(Gravity.CENTER_VERTICAL);
@@ -1033,9 +1041,12 @@ public class MainActivity extends Activity {
                         in.putExtra("key","link:"+u); in.putExtra("streamId",""); in.putExtra("logo",""); in.putExtra("noMini",true);
                         try{ startActivity(in); }catch(Throwable t){ toast("Video could not start"); } }); }
                 catch(Throwable t){ String m=Ytdl.cause(t); ui.post(()->toast("Could not play this link: "+m)); } }); });
-        save.setOnClickListener(v->{ String u=e.getText().toString().trim(); if(!u.startsWith("http")){ toast("Paste a link first"); return; }
-            String[] labels={"Video · best (up to 1080p)","Video · 720p","Video · 480p","Sound only (MP3)"}; String[] modes={"best","720","480","audio"};
+        save.setOnClickListener(v->{ String u=e.getText().toString().trim();
+            if(u.startsWith("magnet:")){ Torrent.addMagnet(this,u); linkText=""; toast("Torrent added"); showDownloads(); return; }
+            if(!u.startsWith("http")){ toast("Paste a link first"); return; }
+            String[] labels={"Video · best (up to 1080p)","Video · 720p","Video · 480p","Sound only (MP3)","The file as it is (APK, ZIP, PDF, any file)"}; String[] modes={"best","720","480","audio","file"};
             dialog().setTitle("Download").setItems(labels,(d,w)->{
+                if(w==4){ String nm=Browser.fileName(u,null,null); Downloads.get(this).enqueue(nm,"file",u,"","","Link","link:"+u,"",0,null); linkText=""; toast("Downloading "+nm); return; }
                 Ytdl.Job j=new Ytdl.Job(); j.id="L"+System.currentTimeMillis(); j.url=u; j.mode=modes[w]; j.title=u;
                 synchronized(Ytdl.jobs){ Ytdl.jobs.add(0,j); }
                 linkText=""; Ytdl.changed(this);
@@ -1086,9 +1097,30 @@ public class MainActivity extends Activity {
         try{ startActivity(in); }catch(Throwable t){ toast("Video could not start"); }
     }
     /** Any downloaded file: APKs open the installer, others the app that handles them. */
+    View torrentRow(Torrent.Job j,Runnable redraw){
+        LinearLayout r=hbox(); r.setGravity(Gravity.CENTER_VERTICAL); r.setPadding(dp(10),dp(10),dp(6),dp(10)); r.setBackground(round(SURF,dp(16),0,0));
+        LinearLayout.LayoutParams rl=new LinearLayout.LayoutParams(-1,-2); rl.bottomMargin=dp(10); r.setLayoutParams(rl);
+        FrameLayout th=new FrameLayout(this); th.setBackground(round(SURF2,dp(10),0,0)); ImageView ic=new ImageView(this); ic.setImageResource(R.drawable.ic_download); ic.setColorFilter(GOLD);
+        th.addView(ic,new FrameLayout.LayoutParams(dp(24),dp(24),Gravity.CENTER)); r.addView(th,new LinearLayout.LayoutParams(dp(52),dp(52)));
+        LinearLayout tc=vbox(); tc.setPadding(dp(12),0,dp(6),0);
+        TextView t=text(j.name,14,TXT,true); t.setSingleLine(); t.setEllipsize(TextUtils.TruncateAt.END); tc.addView(t);
+        TextView tag=text("TORRENT",9,GOLD,true); tc.addView(tag);
+        TextView s=text(Torrent.label(j),12,MUT,false); s.setPadding(0,dp(3),0,dp(6)); s.setMaxLines(2); tc.addView(s);
+        tc.addView(progressLine(j.finished?1:j.progress),new LinearLayout.LayoutParams(-1,dp(4)));
+        r.addView(tc,new LinearLayout.LayoutParams(0,-2,1));
+        if(!j.finished) r.addView(iconBtn(j.paused?R.drawable.ic_play:R.drawable.ic_pause,j.paused?"Resume":"Pause",v->{ if(j.paused) Torrent.resume(j); else Torrent.pause(j); redraw.run(); }));
+        r.addView(iconBtn(R.drawable.ic_delete,"Delete",v->confirm(j.finished?"Remove "+j.name+" from the list? Saved files stay in Download/ReXIPTV.":"Stop and delete "+j.name+"?",()->{ Torrent.delete(j); redraw.run(); })));
+        return r;
+    }
     void openDownloaded(Downloads.Entry e){
         String u=Downloads.get(this).playUri(e);
         if(u==null){ toast("The downloaded file is missing"); return; }
+        if(FileNames.ext(e.fileName).equals("torrent")){
+            io.execute(()->{ try{ java.io.File tmp=new java.io.File(getCacheDir(),"in.torrent");
+                try(java.io.InputStream in=getContentResolver().openInputStream(android.net.Uri.parse(u)); java.io.FileOutputStream o=new java.io.FileOutputStream(tmp)){ byte[] b=new byte[65536]; int n; while((n=in.read(b))>0) o.write(b,0,n); }
+                Torrent.addFile(this,tmp); ui.post(()->{ toast("Torrent started"); showDownloads(); }); }catch(Throwable t){ ui.post(()->toast("This torrent file could not be read")); } });
+            return;
+        }
         try{
             android.net.Uri uri=android.net.Uri.parse(u);
             if("file".equals(uri.getScheme())) uri=androidx.core.content.FileProvider.getUriForFile(this,"com.rex.iptv.files",new java.io.File(uri.getPath()));
@@ -1202,6 +1234,7 @@ public class MainActivity extends Activity {
         g.addView(setRow(0,"Parental lock",hasPin()?"PIN is set":"Off",v->push(this::showParental)));
         g.addView(setRow(0,"Hidden categories","",v->push(this::showHidden)));
         prefRow(g,"Downloads on Wi-Fi only","dl_wifi_only","Off",new String[]{"Off","On"});
+        prefRow(g,"Turn TS, FLV, AVI, MPEG into MP4","dl_to_mp4","On",new String[]{"On","Off"});
         g.addView(setRow(0,"Update link downloader (yt-dlp)","",v->updateYtdl()));
         l.addView(g);
         l.addView(section("PICTURES")); g=group();

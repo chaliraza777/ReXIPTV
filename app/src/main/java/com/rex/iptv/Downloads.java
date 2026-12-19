@@ -256,6 +256,20 @@ public class Downloads {
     /** Done: if the name has no real ending (.bin, none, .php…), the file's first bytes tell what it is
         (APK, XAPK, APKS, ZIP, PDF, MP4…), and it is renamed and moved to its folder, like IDM. */
     /** The server says what the file is: its own name (Content-Disposition), the link it ended on, or its type. */
+    /** Google Drive answers big files with a warning page; its form names the real file link. */
+    boolean driveWarning(Entry e,HttpURLConnection c){
+        try{
+            String host=c.getURL().getHost(); String ct=c.getContentType();
+            if(host==null||!host.contains("google")||ct==null||!ct.startsWith("text/html")) return false;
+            String html; try(InputStream in=Core.bodyStream(c)){ java.io.ByteArrayOutputStream bo=new java.io.ByteArrayOutputStream(); byte[] b=new byte[8192]; int n; while((n=in.read(b))>0&&bo.size()<400_000) bo.write(b,0,n); html=bo.toString("UTF-8"); }
+            java.util.regex.Matcher f=java.util.regex.Pattern.compile("<form[^>]*id=\\"download-form\\"[^>]*action=\\"([^\\"]+)\\"",java.util.regex.Pattern.CASE_INSENSITIVE).matcher(html);
+            if(!f.find()) return false;
+            StringBuilder u=new StringBuilder(f.group(1).replace("&amp;","&")); u.append(u.indexOf("?")<0?"?":"&");
+            java.util.regex.Matcher in=java.util.regex.Pattern.compile("<input[^>]*type=\\"hidden\\"[^>]*name=\\"([^\\"]+)\\"[^>]*value=\\"([^\\"]*)\\"").matcher(html);
+            boolean first=true; while(in.find()){ if(!first) u.append('&'); first=false; u.append(java.net.URLEncoder.encode(in.group(1),"UTF-8")).append('=').append(java.net.URLEncoder.encode(in.group(2).replace("&amp;","&"),"UTF-8")); }
+            e.url=u.toString(); return true;
+        }catch(Throwable t){ return false; }
+    }
     void nameFromServer(Entry e,HttpURLConnection c){
         try{
             String cur=e.fileName==null?"":e.fileName, cx=FileNames.ext(cur);
@@ -594,7 +608,10 @@ public class Downloads {
                 e.key=key==null?"":key;
                 e.logo=logo==null?"":logo;
                 e.createdAt=System.currentTimeMillis();
-                e.fileName=uniqueFileName(e.title,videoExt(e.url));
+                String tx=FileNames.ext(e.title);
+                if(FileNames.good(e.title)) e.fileName=uniqueFileName(e.title.substring(0,e.title.length()-tx.length()-1),tx);
+                else if("file".equals(e.kind)){ String ux=extensionOf(e.url); e.fileName=uniqueFileName(e.title,ux.isEmpty()?"bin":ux); }
+                else e.fileName=uniqueFileName(e.title,videoExt(e.url));
                 e.path="Download/"+PUBLIC_FOLDER+"/"+e.fileName;
                 e.uri="";
                 entries.add(0,e);
@@ -637,6 +654,61 @@ public class Downloads {
         synchronized(this){ if(!DONE.equals(e.status)) e.status=CANCELLED; }
         persist(true); changed(); updateNotification();
     }
+    /** A finished file made outside the downloader (page blob, torrent): saved to Download/ReXIPTV and listed as done. */
+    public Entry addLocal(java.io.File src,String name,String kind,String referer){
+        Entry e=new Entry();
+        try{
+            String nx=FileNames.ext(name);
+            e.id=System.currentTimeMillis()+"_"+Math.abs(name.hashCode());
+            e.title=name; e.kind=kind==null?"file":kind; e.url=""; e.userAgent=""; e.playlistId=""; e.playlistName="";
+            e.key="local:"+e.id; e.logo=""; e.createdAt=System.currentTimeMillis(); e.referer=referer==null?"":referer;
+            e.fileName=uniqueFileName(nx.isEmpty()?name:name.substring(0,name.length()-nx.length()-1),nx.isEmpty()?"bin":nx);
+            e.path="Download/"+PUBLIC_FOLDER+"/"+e.fileName; e.uri="";
+            synchronized(e){ ensurePublicLocation(e); }
+            try(InputStream in=new FileInputStream(src);
+                java.io.OutputStream out=(e.uri!=null&&e.uri.startsWith("content://"))?ctx.getContentResolver().openOutputStream(Uri.parse(e.uri),"w"):new FileOutputStream(e.path)){
+                byte[] b=new byte[1<<20]; int n; while((n=in.read(b))>0) out.write(b,0,n); }
+            e.total=src.length(); e.downloaded=e.total;
+            fixName(e); publish(e); e.status=DONE;
+            synchronized(this){ entries.add(0,e); }
+            persist(true); changed();
+            maybeConvert(e);
+        }catch(Throwable t){ e.status=FAILED; e.error=String.valueOf(t.getMessage()); }
+        return e;
+    }
+    // ---- videos that many players cannot open (TS, FLV, AVI, MPEG…) become MP4, without re-encoding when possible ----
+    static final String CONVERT_EXT="ts|m2ts|mts|flv|f4v|avi|mpg|mpeg|vob|3g2";
+    public static boolean convertOn(Core.Store st){ return !"Off".equals(st.pref("dl_to_mp4","On")); }
+    void maybeConvert(Entry e){
+        try{ if(!convertOn(store)||!FileNames.ext(e.fileName).matches(CONVERT_EXT)) return; }catch(Throwable t){ return; }
+        new android.os.Handler(android.os.Looper.getMainLooper()).post(()->convertToMp4(e));
+    }
+    @androidx.annotation.OptIn(markerClass=androidx.media3.common.util.UnstableApi.class)
+    void convertToMp4(Entry e){
+        String in=playUri(e); if(in==null) return;
+        final java.io.File out=new java.io.File(ctx.getCacheDir(),"conv_"+e.id+".mp4");
+        out.delete();
+        e.error="Converting to MP4…"; changed();
+        try{
+            androidx.media3.transformer.Transformer t=new androidx.media3.transformer.Transformer.Builder(ctx)
+                .addListener(new androidx.media3.transformer.Transformer.Listener(){
+                    @Override public void onCompleted(androidx.media3.transformer.Composition c,androidx.media3.transformer.ExportResult r){
+                        pool.execute(()->{ try{
+                            String nx=FileNames.ext(e.fileName); String base=e.fileName.substring(0,e.fileName.length()-nx.length()-1);
+                            try(InputStream i2=new FileInputStream(out);
+                                java.io.OutputStream o2=(e.uri!=null&&e.uri.startsWith("content://"))?ctx.getContentResolver().openOutputStream(Uri.parse(e.uri),"wt"):new FileOutputStream(e.path)){
+                                byte[] b=new byte[1<<20]; int n; while((n=i2.read(b))>0) o2.write(b,0,n); }
+                            e.total=out.length(); e.downloaded=e.total;
+                            renameEntry(e,base+".mp4"); e.error="";
+                        }catch(Throwable x){ e.error="Could not convert: plays as it is"; } finally{ out.delete(); persist(true); changed(); } });
+                    }
+                    @Override public void onError(androidx.media3.transformer.Composition c,androidx.media3.transformer.ExportResult r,androidx.media3.transformer.ExportException x){
+                        out.delete(); e.error="Could not convert: plays as it is"; persist(true); changed();
+                    }
+                }).build();
+            t.start(androidx.media3.common.MediaItem.fromUri(Uri.parse(in)),out.getAbsolutePath());
+        }catch(Throwable x){ e.error=""; changed(); }
+    }
     public void delete(String id){
         Entry e=byId(id); if(e==null) return;
         e.cancelFlag=true; disconnect(e);
@@ -668,7 +740,7 @@ public class Downloads {
             synchronized(this){
                 if(e.cancelFlag) e.status=CANCELLED;
                 else if(e.pauseFlag) e.status=PAUSED;
-                else { fixName(e); publish(e); e.status=DONE; e.error=""; e.autoTries=0; long len=fileLength(e);
+                else { fixName(e); publish(e); maybeConvert(e); e.status=DONE; e.error=""; e.autoTries=0; long len=fileLength(e);
                     if(len>=0) e.downloaded=len;
                     if(e.total<=0) e.total=e.downloaded; }
                 e.speedBps=0;
@@ -834,6 +906,7 @@ public class Downloads {
         // 4 parallel parts; anything else streams single-connection.
         HttpURLConnection probe=open(e,e.url,"bytes=0-0",true);
         int code=probe.getResponseCode();
+        if(code<400&&driveWarning(e,probe)){ closeConn(e,probe); probe=open(e,e.url,"bytes=0-0",true); code=probe.getResponseCode(); }
         if(code<400) nameFromServer(e,probe);
         if(code==206){
             long total=parseContentRangeTotal(probe.getHeaderField("Content-Range"));
@@ -1402,7 +1475,7 @@ public class Downloads {
             case PAUSED: return "Paused"+(e.total>0?" · "+e.percent()+"% of "+Core.formatFileSize(e.total):"");
             case CANCELLED: return "Cancelled";
             case FAILED: return "Failed";
-            case DONE: { String x=FileNames.ext(e.fileName); return "Downloaded"+(e.total>0?" · "+Core.formatFileSize(e.total):"")+(x.isEmpty()?"":" · "+x.toUpperCase(java.util.Locale.US)); }
+            case DONE: { String x=FileNames.ext(e.fileName); return "Downloaded"+(e.total>0?" · "+Core.formatFileSize(e.total):"")+(x.isEmpty()?"":" · "+x.toUpperCase(java.util.Locale.US))+(e.error!=null&&!e.error.isEmpty()?" · "+e.error:""); }
             default: return e.status;
         }
     }

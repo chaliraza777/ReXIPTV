@@ -37,6 +37,7 @@ import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -53,6 +54,7 @@ final class Browser {
     final Core.Store store;
     LinearLayout root; FrameLayout pageBox; EditText url; ProgressBar bar; TextView tabCount, dlBadge, fabInfo; View dlFab;
     String groupFilter=null; boolean tabsOpen=false;
+    androidx.swiperefreshlayout.widget.SwipeRefreshLayout swipe;
     HorizontalScrollView strip; LinearLayout stripRow; View topRow; boolean histOpen=false;
     final List<Tab> tabs=new ArrayList<>(); Tab cur;
     View fullView; WebChromeClient.CustomViewCallback fullCb;
@@ -97,7 +99,13 @@ final class Browser {
         bar.setProgressTintList(android.content.res.ColorStateList.valueOf(MainActivity.GOLD)); bar.setVisibility(View.GONE);
         root.addView(bar,new LinearLayout.LayoutParams(-1,a.dp(3)));
         pageBox=new FrameLayout(a);
-        root.addView(pageBox,new LinearLayout.LayoutParams(-1,0,1));
+        // pull down at the top of a page to reload it
+        swipe=new androidx.swiperefreshlayout.widget.SwipeRefreshLayout(a);
+        swipe.setColorSchemeColors(MainActivity.GOLD); swipe.setProgressBackgroundColorSchemeColor(MainActivity.SURF);
+        swipe.addView(pageBox,new ViewGroup.LayoutParams(-1,-1));
+        swipe.setOnChildScrollUpCallback((p,c)->cur==null||cur.home||tabsOpen||histOpen||fullView!=null||cur.web.getScrollY()>0);
+        swipe.setOnRefreshListener(()->{ if(cur!=null&&!cur.home) cur.web.reload(); a.ui.postDelayed(()->swipe.setRefreshing(false),1200); });
+        root.addView(swipe,new LinearLayout.LayoutParams(-1,0,1));
         strip=new HorizontalScrollView(a); strip.setHorizontalScrollBarEnabled(false); strip.setBackgroundColor(MainActivity.SURF); strip.setVisibility(View.GONE);
         stripRow=a.hbox(); stripRow.setGravity(Gravity.CENTER_VERTICAL); stripRow.setPadding(a.dp(4),a.dp(2),a.dp(4),a.dp(2)); strip.addView(stripRow);
         root.addView(strip,new LinearLayout.LayoutParams(-1,-2));
@@ -164,6 +172,8 @@ final class Browser {
         try{ if(androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)){
             androidx.webkit.WebViewCompat.addDocumentStartJavaScript(w,mediaJs(),Collections.singleton("*")); t.startJs=true; } }catch(Throwable ignored){}
         w.setDownloadListener((u,ua,cd,mime,len)->{
+            if(u.startsWith("blob:")){ blobDownload(t,u,cd,mime); return; }
+            if(u.startsWith("data:")){ dataDownload(t,u,mime); return; }
             String name=fileName(u,cd,mime);
             String kind=mime!=null&&mime.startsWith("video")?"movie":"file";
             Downloads.get(a).enqueue(name,kind,u,ua,"","Browser","br:"+u,"",len>0?len:0,t.url);
@@ -590,6 +600,7 @@ final class Browser {
         @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){
             String u=r.getUrl().toString();
             if(u.startsWith("http")||u.startsWith("about")||u.startsWith("data")) return false;
+            if(u.startsWith("magnet:")){ Torrent.addMagnet(a,u); a.toast("Torrent added: see Downloads"); return true; }
             if(u.startsWith("intent:")||u.startsWith("market:")) return true; // no jumping out to other apps by itself
             try{ a.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(u))); }catch(Throwable ignored){}
             return true;
@@ -601,7 +612,7 @@ final class Browser {
         }
         @Override public void onPageFinished(WebView v,String u){
             t.url=u; t.title=v.getTitle()==null?u:v.getTitle();
-            if(t==cur){ bar.setVisibility(View.GONE); if(!url.hasFocus()) url.setText(u); }
+            if(t==cur){ bar.setVisibility(View.GONE); if(!url.hasFocus()) url.setText(u); if(swipe!=null) swipe.setRefreshing(false); }
             addHistory(t.title,u); saveTabs();
             v.evaluateJavascript((t.startJs?"":mediaJs())+";window.__rexScan&&window.__rexScan();",null);
             if(adblock()){ String css=AdFilter.css(Uri.parse(u).getHost());
@@ -710,6 +721,37 @@ final class Browser {
         a.ui.postDelayed(this,2500);
     }};
     /** The video to play / size: the one playing now if we know its address, else the newest one found. */
+    // ---- files a page makes itself (blob: / data:) — read in pieces by the page and saved here ----
+    final Map<String,java.io.File> blobFiles=new HashMap<>(); final Map<String,String> blobNames=new HashMap<>();
+    void blobDownload(Tab t,String u,String cd,String mime){
+        String x=FileNames.fromMime(mime); String n=FileNames.fromDisposition(cd);
+        String name=n!=null&&FileNames.good(n)?FileNames.safe(n):cleanTitle(t.title)+"."+(x==null?"bin":x);
+        String id="b"+System.currentTimeMillis();
+        synchronized(blobFiles){ blobFiles.put(id,new java.io.File(a.getCacheDir(),id)); blobNames.put(id,name); }
+        a.toast("Saving "+name+"…");
+        t.web.evaluateJavascript("(function(){var id='"+id+"';fetch('"+u.replace("'","\\'")+"').then(function(r){return r.blob();}).then(function(b){var step=524288,off=0;"
+            +"function next(){if(off>=b.size){RexMedia.blob(id,'',1,b.type||'');return;}var fr=new FileReader();fr.onload=function(){var s=fr.result;RexMedia.blob(id,s.substring(s.indexOf(',')+1),0,'');off+=step;next();};"
+            +"fr.onerror=function(){RexMedia.blob(id,'',-1,'');};fr.readAsDataURL(b.slice(off,off+step));}next();}).catch(function(){RexMedia.blob(id,'',-1,'');});})()",null);
+    }
+    void blobPiece(String id,String b64,int state,String type){
+        java.io.File f; String name; synchronized(blobFiles){ f=blobFiles.get(id); name=blobNames.get(id); } if(f==null) return;
+        try{
+            if(state==0){ try(java.io.FileOutputStream o=new java.io.FileOutputStream(f,true)){ o.write(android.util.Base64.decode(b64,android.util.Base64.DEFAULT)); } return; }
+            synchronized(blobFiles){ blobFiles.remove(id); blobNames.remove(id); }
+            if(state<0||!f.exists()){ f.delete(); a.ui.post(()->a.toast("This file could not be saved")); return; }
+            if(FileNames.ext(name).equals("bin")){ String x=FileNames.fromMime(type); if(x!=null) name=name.substring(0,name.length()-3)+x; }
+            final String fn=name;
+            new Thread(()->{ Downloads.get(a).addLocal(f,fn,"file",cur==null?"":cur.url); f.delete(); a.ui.post(()->a.toast("Saved "+fn+" in Download/ReXIPTV")); },"blob").start();
+        }catch(Throwable e){ f.delete(); }
+    }
+    void dataDownload(Tab t,String u,String mime){
+        new Thread(()->{ try{
+            int c=u.indexOf(','); String head=u.substring(5,c); String m=head.split(";")[0]; byte[] data=head.contains("base64")?android.util.Base64.decode(u.substring(c+1),android.util.Base64.DEFAULT):java.net.URLDecoder.decode(u.substring(c+1),"UTF-8").getBytes("UTF-8");
+            String x=FileNames.fromMime(m.isEmpty()?mime:m); java.io.File f=new java.io.File(a.getCacheDir(),"d"+System.currentTimeMillis());
+            try(java.io.FileOutputStream o=new java.io.FileOutputStream(f)){ o.write(data); }
+            String fn=cleanTitle(t.title)+"."+(x==null?"bin":x); Downloads.get(a).addLocal(f,fn,"file",t.url); f.delete(); a.ui.post(()->a.toast("Saved "+fn));
+        }catch(Throwable e){ a.ui.post(()->a.toast("This file could not be saved")); } },"data").start();
+    }
     static String MEDIA_JS;
     String mediaJs(){
         if(MEDIA_JS==null){ try(java.io.InputStream in=a.getAssets().open("rexmedia.js")){ java.io.ByteArrayOutputStream o=new java.io.ByteArrayOutputStream(); byte[] b=new byte[8192]; int n; while((n=in.read(b))>0) o.write(b,0,n); MEDIA_JS=o.toString("UTF-8"); }catch(Throwable e){ MEDIA_JS=""; } }
@@ -718,6 +760,7 @@ final class Browser {
     /** What the page script finds: quality lists, plain files, ad files, the playing video. */
     class MediaBridge {
         final Tab t; MediaBridge(Tab t){ this.t=t; }
+        @android.webkit.JavascriptInterface public void blob(String id,String b64,int state,String type){ blobPiece(id,b64,state,type); }
         @android.webkit.JavascriptInterface public void media(String kind,String page,String u,String extra){
             try{
                 String ua=uaOf(t);

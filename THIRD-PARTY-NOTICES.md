@@ -27,3 +27,7 @@ The browser ad blocker downloads the unified hosts list from github.com/StevenBl
 
 ## Ad block filter lists
 The browser can download filter lists chosen in its Ad filters menu (EasyList, EasyPrivacy, uBlock Origin uAssets, AdGuard, Peter Lowe, Fanboy, OISD, HaGeZi, DandelionSprout and others). They are fetched from their own sites at run time and keep their own licences (GPL-3.0 / CC BY-SA 3.0 / MIT and others); none is included in the app.
+
+## libtorrent4j and libtorrent
+Torrent downloads use libtorrent4j (https://github.com/aldenml/libtorrent4j, MIT License) and the
+libtorrent library it wraps (https://libtorrent.org, BSD 3-Clause License). Copyright belongs to their authors.
