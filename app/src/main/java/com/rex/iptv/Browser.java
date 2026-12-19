@@ -195,7 +195,7 @@ final class Browser {
                 androidx.webkit.WebSettingsCompat.setAlgorithmicDarkeningAllowed(w.getSettings(),dark()); }catch(Throwable ignored){}
     }
     void select(Tab t){
-        if(cur!=null&&cur!=t) shot(cur);
+        if(cur!=null&&cur!=t){ shot(cur); try{ cur.web.evaluateJavascript("document.querySelectorAll('video,audio').forEach(function(m){try{m.pause()}catch(e){}})",null); }catch(Throwable ignored){} }
         cur=t;
         if(t.pending!=null){ String p=t.pending; t.pending=null; t.home=false; t.web.loadUrl(p); }
         if(t.home) showHome(); else showPage();
@@ -231,25 +231,25 @@ final class Browser {
         // always shown above the app's tabs: this group's tabs, or the loose tabs
         strip.setVisibility(View.VISIBLE); stripRow.removeAllViews();
         int gc=cur.group.isEmpty()?MainActivity.GOLD:groupColor(cur.group);
-        ImageView up=new ImageView(a); up.setImageResource(R.drawable.ic_chevron_down); up.setRotation(180); up.setColorFilter(MainActivity.TXT); up.setPadding(a.dp(9),a.dp(9),a.dp(9),a.dp(9));
-        up.setOnClickListener(v->{ openGroup=cur.group.isEmpty()?null:cur.group; showTabs(); }); stripRow.addView(up,new LinearLayout.LayoutParams(a.dp(36),a.dp(36)));
+        ImageView up=new ImageView(a); up.setImageResource(R.drawable.ic_chevron_down); up.setRotation(180); up.setColorFilter(MainActivity.TXT); up.setPadding(a.dp(8),a.dp(8),a.dp(8),a.dp(8));
+        up.setOnClickListener(v->{ openGroup=cur.group.isEmpty()?null:cur.group; showTabs(); }); stripRow.addView(up,new LinearLayout.LayoutParams(a.dp(32),a.dp(32)));
         for(Tab t:tabs){ if(!cur.group.equals(t.group)) continue;
             FrameLayout f=new FrameLayout(a);
-            FrameLayout ring=new FrameLayout(a); ring.setBackground(a.round(MainActivity.SURF2,a.dp(16),t==cur?gc:0,t==cur?2:0));
-            ImageView ic=new ImageView(a); ic.setPadding(a.dp(7),a.dp(7),a.dp(7),a.dp(7)); ring.addView(ic,new FrameLayout.LayoutParams(-1,-1));
+            FrameLayout ring=new FrameLayout(a); ring.setBackground(a.round(MainActivity.SURF2,a.dp(14),t==cur?gc:0,t==cur?2:0)); if(t!=cur) ring.setAlpha(0.75f);
+            ImageView ic=new ImageView(a); ic.setPadding(a.dp(6),a.dp(6),a.dp(6),a.dp(6)); ring.addView(ic,new FrameLayout.LayoutParams(-1,-1));
             favicon(t,ic);
-            f.addView(ring,new FrameLayout.LayoutParams(a.dp(32),a.dp(32),Gravity.BOTTOM|Gravity.START));
+            f.addView(ring,new FrameLayout.LayoutParams(a.dp(28),a.dp(28),Gravity.BOTTOM|Gravity.START));
             if(t==cur){ ImageView x=new ImageView(a); x.setImageResource(R.drawable.ic_close); x.setColorFilter(MainActivity.BG); x.setPadding(a.dp(2),a.dp(2),a.dp(2),a.dp(2));
-                x.setBackground(a.round(MainActivity.TXT,a.dp(10),0,0)); x.setOnClickListener(v->{ close(t); updateStrip(); });
-                f.addView(x,new FrameLayout.LayoutParams(a.dp(20),a.dp(20),Gravity.TOP|Gravity.END)); }
+                x.setBackground(a.round(MainActivity.TXT,a.dp(9),MainActivity.SURF,2)); x.setOnClickListener(v->{ close(t); updateStrip(); });
+                f.addView(x,new FrameLayout.LayoutParams(a.dp(18),a.dp(18),Gravity.TOP|Gravity.END)); }
             f.setOnClickListener(v->{ if(t!=cur) select(t); });
-            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(a.dp(42),a.dp(40)); lp.rightMargin=a.dp(2); stripRow.addView(f,lp);
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(a.dp(36),a.dp(36)); lp.rightMargin=a.dp(4); stripRow.addView(f,lp);
         }
-        ImageView add=new ImageView(a); add.setImageResource(R.drawable.ic_add); add.setColorFilter(MainActivity.TXT); add.setPadding(a.dp(7),a.dp(7),a.dp(7),a.dp(7));
-        add.setBackground(a.round(Color.TRANSPARENT,a.dp(16),MainActivity.TXT,1));
+        ImageView add=new ImageView(a); add.setImageResource(R.drawable.ic_add); add.setColorFilter(MainActivity.TXT); add.setPadding(a.dp(6),a.dp(6),a.dp(6),a.dp(6));
+        add.setBackground(a.round(Color.TRANSPARENT,a.dp(14),MainActivity.MUT,1));
         add.setOnClickListener(v->{ String g=cur.group; Tab n=newTab(null); n.group=g; updateStrip(); saveTabs(); });
 
-        LinearLayout.LayoutParams al=new LinearLayout.LayoutParams(a.dp(32),a.dp(32)); al.leftMargin=a.dp(6); stripRow.addView(add,al);
+        LinearLayout.LayoutParams al=new LinearLayout.LayoutParams(a.dp(28),a.dp(28)); al.leftMargin=a.dp(4); stripRow.addView(add,al);
     }
     void favicon(Tab t,ImageView iv){
         String h=Uri.parse(t.url==null?"":t.url).getHost();

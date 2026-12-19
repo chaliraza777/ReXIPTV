@@ -2059,26 +2059,54 @@ public class PlayerActivity extends Activity {
         String mode=pickedHeight>0?pickedHeight+"p":pickedHeight<0?"Auto":"Highest"+(autoCap()>0?" ≤"+autoCap()+"p":"");
         return mode+(cur.isEmpty()?"":"  •  now "+cur)+(onMobileData(this)?"  •  data":"");
     }
+    /** Quality card: Best (the highest the source has) on top, then every other quality the source offers,
+     *  Auto (follows your net) only when there is a choice; one quality = a short note. */
     void pickQuality(){
-        if(player==null) return;
+        if(player==null||isFinishing()||isDestroyed()) return;
         java.util.TreeSet<Integer> hs=new java.util.TreeSet<>(java.util.Collections.reverseOrder());
         for(Tracks.Group g:player.getCurrentTracks().getGroups()){
             if(g.getType()!=C.TRACK_TYPE_VIDEO) continue;
             for(int i=0;i<g.length;i++){ int h=g.getTrackFormat(i).height; if(h>0&&g.isTrackSupported(i)) hs.add(h); }
         }
-        java.util.List<Integer> opts=new java.util.ArrayList<>(); opts.add(0); opts.add(-1); opts.addAll(hs);
-        String[] labels=new String[opts.size()];
-        int cap=autoCap();
-        labels[0]="Highest"+(cap>0?" (up to "+cap+"p, Settings)":"")+(hs.isEmpty()?"":"  •  "+hs.first()+"p");
-        labels[1]="Auto (follows your net)";
         int now=0; try{ Format f=player.getVideoFormat(); if(f!=null) now=f.height; }catch(Throwable ignored){}
-        for(int i=2;i<opts.size();i++){ int h=opts.get(i); labels[i]=h+"p"+(h==now?"   • playing":""); }
-        if(hs.size()<=1) labels[0]+="\nThis stream has one quality only";
-        int checked=Math.max(0,opts.indexOf(pickedHeight));
-        showDialogSafe(new AlertDialog.Builder(this,R.style.Theme_ReX_Dialog).setTitle("Quality")
-            .setSingleChoiceItems(labels,checked,(d,w)->{ d.dismiss(); pickedHeight=opts.get(w); applyQuality();
-                showOverlay(pickedHeight==0?"Quality: Highest":pickedHeight<0?"Quality: Auto":"Quality: "+pickedHeight+"p"); })
-            .setNegativeButton("Cancel",null));
+        if(hs.isEmpty()&&now>0) hs.add(now);
+        int cap=autoCap();
+        int best=hs.isEmpty()?0:hs.first(); if(cap>0) for(int h:hs) if(h<=cap){ best=h; break; }
+        android.app.Dialog d=new android.app.Dialog(this); d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        LinearLayout col=new LinearLayout(this); col.setOrientation(LinearLayout.VERTICAL); col.setPadding(dp(8),dp(14),dp(8),dp(10));
+        col.setBackground(bgStroke(0xFF1C1D23,0xFF30323A,18));
+        TextView title=tv("Quality",17,Color.WHITE,true); title.setPadding(dp(12),0,0,dp(2)); col.addView(title);
+        TextView sub=tv(now>0?"Playing "+qName(now):"Choose how the video plays",12,MUTED,false); sub.setPadding(dp(12),0,0,dp(10)); col.addView(sub);
+        java.util.List<Object[]> rows=new java.util.ArrayList<>();
+        rows.add(new Object[]{0,"Best"+(best>0?"  ·  "+best+"p":""),cap>0?"Highest up to "+cap+"p (Settings)":"Always the highest the source has"});
+        if(hs.size()>1) for(int h:hs) rows.add(new Object[]{h,qName(h),h==now?"Playing now":""});
+        if(hs.size()>1) rows.add(new Object[]{-1,"Auto","Follows your internet speed"});
+        ScrollView sv=new ScrollView(this); LinearLayout list=new LinearLayout(this); list.setOrientation(LinearLayout.VERTICAL); sv.addView(list);
+        for(Object[] r:rows){
+            int val=(Integer)r[0]; boolean on=val==pickedHeight;
+            LinearLayout row=new LinearLayout(this); row.setGravity(Gravity.CENTER_VERTICAL); row.setPadding(dp(14),dp(11),dp(12),dp(11));
+            row.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33F5B800),on?bg(0x26F5B800,12):null,bg(Color.WHITE,12)));
+            LinearLayout tx=new LinearLayout(this); tx.setOrientation(LinearLayout.VERTICAL);
+            tx.addView(tv((String)r[1],15,on?GOLD:Color.WHITE,true));
+            String s2=(String)r[2]; if(!s2.isEmpty()) tx.addView(tv(s2,11,MUTED,false));
+            row.addView(tx,new LinearLayout.LayoutParams(0,-2,1));
+            if(on) row.addView(smallIcon(R.drawable.ic_check,GOLD,20));
+            row.setOnClickListener(v->{ d.dismiss(); pickedHeight=val; applyQuality();
+                showOverlay(val==0?"Quality: Best":val<0?"Quality: Auto":"Quality: "+val+"p"); });
+            list.addView(row);
+        }
+        col.addView(sv,new LinearLayout.LayoutParams(-1,-2));
+        if(hs.size()<=1){ TextView note=tv(hs.isEmpty()?"The source has not said its quality yet.":"The source sends only this quality ("+hs.first()+"p).",12,MUTED,false);
+            note.setPadding(dp(14),dp(8),dp(12),dp(4)); col.addView(note); }
+        d.setContentView(col);
+        android.view.Window w=d.getWindow();
+        if(w!=null){ w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            int wd=Math.min(getResources().getDisplayMetrics().widthPixels-dp(48),dp(340)); w.setLayout(wd,-2); w.setDimAmount(0.5f); }
+        try{ d.show(); }catch(Throwable ignored){}
+    }
+    static String qName(int h){
+        String tag=h>=2000?"4K":h>=1400?"2K":h>=1000?"Full HD":h>=700?"HD":h>=470?"SD":"";
+        return h+"p"+(tag.isEmpty()?"":"  "+tag);
     }
     void lockScreen(){
         if(centerPlay!=null) centerPlay.setVisibility(View.GONE);
