@@ -779,6 +779,8 @@ public class Downloads {
                 e.speedBps=0;
             }
             if(DONE.equals(e.status)) notifyDone(e);
+            if(DONE.equals(e.status)&&(e.logo==null||e.logo.isEmpty())&&"Videos".equals(category(e.fileName))){ String pu=playUri(e);
+                if(pu!=null){ String th=Ytdl.thumb(ctx,Uri.parse(pu),e.id); if(!th.isEmpty()){ e.logo=th; persist(true); changed(); } } }
         }catch(Throwable t){
             synchronized(this){
                 e.speedBps=0;

@@ -802,11 +802,16 @@ final class Browser {
      *  then Close / Rename / Play / Download. */
     void showVideos(){
         if(cur==null) return;
-        final Tab t=cur;
-        t.web.evaluateJavascript("(function(){var v=document.querySelector('video');var m=function(p){var e=document.querySelector('meta[property=\"'+p+'\"],meta[name=\"'+p+'\"]');return e?e.content:'';};"
-            +"return JSON.stringify({t:m('og:title')||document.title||'',p:(v&&v.poster)||m('og:image')||m('twitter:image')||'',d:(v&&isFinite(v.duration))?v.duration:0});})()",r->{
+        final Tab t=cur; final boolean[] opened={false};
+        Runnable fallback=()->{ if(opened[0]) return; opened[0]=true; videoSheet(t,t.title==null?"":t.title,t.pic==null?"":t.pic,0); };
+        a.ui.postDelayed(fallback,700); // the page is busy: open anyway, one tap is enough
+        t.web.evaluateJavascript("(function(){var v=null,vs=document.querySelectorAll('video');for(var i=0;i<vs.length;i++){if(!v||(!vs[i].paused&&v.paused))v=vs[i];}var m=function(p){var e=document.querySelector('meta[property=\"'+p+'\"],meta[name=\"'+p+'\"]');return e?e.content:'';};"
+            +"var p=(v&&v.poster)||m('og:image')||m('twitter:image')||'';try{p=p?new URL(p,location.href).href:'';}catch(e){}"
+            +"return JSON.stringify({t:m('og:title')||document.title||'',p:p,d:(v&&isFinite(v.duration))?v.duration:0});})()",r->{
+            if(opened[0]) return; opened[0]=true; a.ui.removeCallbacks(fallback);
             String title="", pic=""; double dur=0;
             try{ JSONObject o=new JSONObject(new org.json.JSONTokener(r).nextValue().toString()); title=o.optString("t"); pic=o.optString("p"); dur=o.optDouble("d",0); }catch(Throwable ignored){}
+            if(pic.isEmpty()&&t.pic!=null) pic=t.pic;
             videoSheet(t,title,pic,dur);
         });
     }
@@ -943,6 +948,7 @@ final class Browser {
     /** HLS / DASH page videos: yt-dlp with the page's headers, picture and sound joined into one MP4 (no broken .ts files). */
     void pageVideo(String name,Found f,int h){
         Ytdl.Job j=new Ytdl.Job(); j.id="B"+System.currentTimeMillis(); j.url=f.url; j.mode="page"; j.title=name; j.name=name; j.height=h;
+        j.pic=cur!=null&&cur.pic!=null?cur.pic:"";
         j.referer=f.page==null?"":f.page; j.ua=f.ua==null?uaOf(cur):f.ua;
         try{ String ck=CookieManager.getInstance().getCookie(f.url); j.cookie=ck==null?"":ck; }catch(Throwable ignored){}
         synchronized(Ytdl.jobs){ Ytdl.jobs.add(0,j); } Ytdl.changed(a);

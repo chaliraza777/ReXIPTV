@@ -28,14 +28,14 @@ final class Ytdl {
 
     static class Job {
         String id="", url="", title="", mode="", status="queued", file="", uri="", error="";
-        String referer="", ua="", cookie="", name=""; int height=0; long size=0; // browser videos: the page's headers, our name, the chosen quality
+        String referer="", ua="", cookie="", name="", pic=""; int height=0; long size=0; // browser videos: the page's headers, our name, the chosen quality
         volatile float progress=0; volatile long eta=-1; volatile String line="";
         JSONObject toJson() throws Exception { JSONObject o=new JSONObject();
             o.put("id",id).put("url",url).put("title",title).put("mode",mode).put("status",status).put("file",file).put("uri",uri).put("error",error)
-             .put("ref",referer).put("ua",ua).put("name",name).put("h",height).put("size",size); return o; }
+             .put("ref",referer).put("ua",ua).put("name",name).put("h",height).put("size",size).put("pic",pic); return o; }
         static Job from(JSONObject o){ Job j=new Job(); j.id=o.optString("id"); j.url=o.optString("url"); j.title=o.optString("title");
             j.mode=o.optString("mode"); j.status=o.optString("status"); j.file=o.optString("file"); j.uri=o.optString("uri"); j.error=o.optString("error");
-            j.referer=o.optString("ref"); j.ua=o.optString("ua"); j.name=o.optString("name"); j.height=o.optInt("h"); j.size=o.optLong("size");
+            j.referer=o.optString("ref"); j.ua=o.optString("ua"); j.name=o.optString("name"); j.height=o.optInt("h"); j.size=o.optLong("size"); j.pic=o.optString("pic");
             if("running".equals(j.status)||"queued".equals(j.status)){ j.status="failed"; j.error="Stopped when the app closed"; } return j; }
     }
     static final List<Job> jobs=new ArrayList<>();
@@ -100,7 +100,9 @@ final class Ytdl {
                 case "720": o.add(new String[]{"-f","bv*[height<=720]+ba/b[height<=720]/b"}); o.add(new String[]{"--merge-output-format","mp4"}); break;
                 case "480": o.add(new String[]{"-f","bv*[height<=480]+ba/b[height<=480]/b"}); o.add(new String[]{"--merge-output-format","mp4"}); break;
                 case "page": { String cap=j.height>0?"[height<="+j.height+"]":""; // a page video (HLS/DASH): picture + sound joined into one MP4
-                    o.add(new String[]{"-f","bv*"+cap+"+ba/b"+cap+"/bv*+ba/b"}); o.add(new String[]{"--merge-output-format","mp4"}); o.add(new String[]{"--remux-video","mp4"}); break; }
+                    o.add(new String[]{"-f","bv*"+cap+"+ba/b"+cap+"/bv*+ba/b"}); o.add(new String[]{"--hls-use-mpegts"});
+                    o.add(new String[]{"--merge-output-format","mp4"}); o.add(new String[]{"--remux-video","mp4"});
+                    o.add(new String[]{"--postprocessor-args","ffmpeg:-fflags +genpts -avoid_negative_ts make_zero -movflags +faststart"}); break; }
                 default: o.add(new String[]{"-f","bv*[height<=1080]+ba/b[height<=1080]/b"}); o.add(new String[]{"--merge-output-format","mp4"});
             }
             Object req=request(j.url,o.toArray(new String[0][]));
@@ -127,6 +129,7 @@ final class Ytdl {
             if(path.isEmpty()||!file.exists()) throw new Exception("Finished, but the file was not found");
             j.title=j.name!=null&&!j.name.isEmpty()?file.getName():file.getName().replaceAll(" \\[[^\\]]+\\]\\.[A-Za-z0-9]+$","");
             j.size=file.length();
+            if(j.pic==null||!j.pic.startsWith("http")) j.pic=thumb(c,file,j.id);
             String pub=toPublic(c,file);
             if(pub!=null){ j.uri=pub; file.delete(); j.file=""; } else { j.file=file.getAbsolutePath(); j.uri=Uri.fromFile(file).toString(); }
             j.status="done"; j.progress=100;
@@ -150,6 +153,18 @@ final class Ytdl {
                 byte[] buf=new byte[1<<16]; int n; while((n=in.read(buf))>0) os.write(buf,0,n); }
             return u.toString();
         }catch(Throwable t){ return null; }
+    }
+    /** A frame from the video (1 s in) saved as a small JPEG; returns its file:// address or "". */
+    static String thumb(Context c,File video,String id){ return thumb(c,Uri.fromFile(video),id); }
+    static String thumb(Context c,Uri video,String id){
+        android.media.MediaMetadataRetriever r=new android.media.MediaMetadataRetriever();
+        try{ if("file".equals(video.getScheme())) r.setDataSource(video.getPath()); else r.setDataSource(c,video);
+            android.graphics.Bitmap b=Build.VERSION.SDK_INT>=27?r.getScaledFrameAtTime(1_000_000,android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC,320,180):r.getFrameAtTime(1_000_000);
+            if(b==null) b=r.getFrameAtTime(); if(b==null) return "";
+            File d=new File(c.getFilesDir(),"thumbs"); d.mkdirs(); File f=new File(d,id+".jpg");
+            try(java.io.FileOutputStream o=new java.io.FileOutputStream(f)){ b.compress(android.graphics.Bitmap.CompressFormat.JPEG,80,o); }
+            return Uri.fromFile(f).toString();
+        }catch(Throwable t){ return ""; } finally{ try{ r.release(); }catch(Throwable ignored){} }
     }
     /** Delete the saved file of a finished job. */
     static void deleteFile(Context c,Job j){
