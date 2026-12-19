@@ -164,7 +164,7 @@ final class Browser {
         try{ if(androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)){
             androidx.webkit.WebViewCompat.addDocumentStartJavaScript(w,mediaJs(),Collections.singleton("*")); t.startJs=true; } }catch(Throwable ignored){}
         w.setDownloadListener((u,ua,cd,mime,len)->{
-            String name=URLUtil.guessFileName(u,cd,mime);
+            String name=fileName(u,cd,mime);
             String kind=mime!=null&&mime.startsWith("video")?"movie":"file";
             Downloads.get(a).enqueue(name,kind,u,ua,"","Browser","br:"+u,"",len>0?len:0,t.url);
             a.toast("Downloading "+name);
@@ -471,7 +471,16 @@ final class Browser {
     void copy(String s){ android.content.ClipboardManager cm=(android.content.ClipboardManager)a.getSystemService(android.content.Context.CLIPBOARD_SERVICE); if(cm!=null) cm.setPrimaryClip(android.content.ClipData.newPlainText("link",s)); a.toast("Copied"); }
     void share(String s){ a.startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,s),"Share")); }
     void openWith(String s){ try{ a.startActivity(Intent.createChooser(new Intent(Intent.ACTION_VIEW,Uri.parse(s)),"Open with")); }catch(Throwable e){ a.toast("No app opens this"); } }
-    void dlLink(Tab t,String link,String mimeHint){ String name=URLUtil.guessFileName(link,null,mimeHint);
+    /** The file's real name and ending: server name, then the link, then its type (never "downloadfile.bin"). */
+    static String fileName(String u,String cd,String mime){
+        String n=FileNames.fromDisposition(cd); if(n!=null&&FileNames.good(n)) return FileNames.safe(n);
+        n=FileNames.fromUrl(u); if(n!=null) return n;
+        String g=URLUtil.guessFileName(u,cd,mime); String gx=FileNames.ext(g), x=FileNames.fromMime(mime);
+        String base=gx.isEmpty()?g:g.substring(0,g.length()-gx.length()-1);
+        if(base.equalsIgnoreCase("downloadfile")){ String h=Uri.parse(u).getHost(); base=h==null?"download":h.replaceFirst("^www\\.","").split("\\.")[0]+"_"+(System.currentTimeMillis()/1000%100000); }
+        return base+"."+(x!=null?x:gx.isEmpty()?"bin":gx);
+    }
+    void dlLink(Tab t,String link,String mimeHint){ String name=fileName(link,null,mimeHint);
         Downloads.get(a).enqueue(name,"file",link,t.web.getSettings().getUserAgentString(),"","Browser","br:"+link,"",0,t.url); a.toast("Downloading "+name); }
     void blockHost(String link){ String h=Uri.parse(link).getHost(); if(h==null) return; ads.add(h.toLowerCase(Locale.US));
         Set<String> mine=new HashSet<>(java.util.Arrays.asList(store.pref("br_myblock","").split(","))); mine.add(h); store.setPref("br_myblock",TextUtils.join(",",mine)); a.toast("Blocked "+h); }

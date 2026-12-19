@@ -255,6 +255,35 @@ public class Downloads {
     }
     /** Done: if the name has no real ending (.bin, none, .php…), the file's first bytes tell what it is
         (APK, XAPK, APKS, ZIP, PDF, MP4…), and it is renamed and moved to its folder, like IDM. */
+    /** The server says what the file is: its own name (Content-Disposition), the link it ended on, or its type. */
+    void nameFromServer(Entry e,HttpURLConnection c){
+        try{
+            String cur=e.fileName==null?"":e.fileName, cx=FileNames.ext(cur);
+            String got=FileNames.fromDisposition(c.getHeaderField("Content-Disposition"));
+            if(got!=null&&FileNames.good(got)){ renameEntry(e,FileNames.safe(got)); return; }
+            if(FileNames.good(cur)&&!cx.matches("bin|zip")) return;
+            String fu=FileNames.fromUrl(c.getURL().toString());
+            if(fu!=null){ renameEntry(e,fu); return; }
+            String x=FileNames.fromMime(c.getContentType());
+            if(x!=null&&!x.equals(cx)){ String base=cx.isEmpty()?cur:cur.substring(0,cur.length()-cx.length()-1); renameEntry(e,(base.isEmpty()?"download":base)+"."+x); }
+        }catch(Throwable ignored){}
+    }
+    void renameEntry(Entry e,String nn){
+        if(nn==null||nn.isEmpty()||nn.equals(e.fileName)) return;
+        String cur=e.fileName;
+        if(e.uri!=null&&e.uri.startsWith("content://")&&Build.VERSION.SDK_INT>=29){
+            ContentValues v=new ContentValues(); v.put(MediaStore.Downloads.DISPLAY_NAME,nn); v.put(MediaStore.Downloads.MIME_TYPE,mimeOf(nn));
+            ctx.getContentResolver().update(Uri.parse(e.uri),v,null,null);
+            // the store may add (1) for a taken name: read back what it kept
+            try(android.database.Cursor q=ctx.getContentResolver().query(Uri.parse(e.uri),new String[]{MediaStore.Downloads.DISPLAY_NAME},null,null,null)){ if(q!=null&&q.moveToFirst()) nn=q.getString(0); }catch(Throwable ignored){}
+            e.path="Download/"+PUBLIC_FOLDER+"/"+nn;
+        } else if(e.path!=null){
+            File f=new File(e.path), t=new File(f.getParentFile(),nn);
+            if(!f.exists()||f.renameTo(t)) e.path=t.getAbsolutePath(); else return;
+        }
+        if(e.title==null||e.title.equals(cur)||e.title.isEmpty()) e.title=nn;
+        e.fileName=nn;
+    }
     void fixName(Entry e){
         try{
             String ce=FileNames.ext(e.fileName);
@@ -263,12 +292,24 @@ public class Downloads {
             byte[] b=new byte[65536]; int n=0;
             try(InputStream in=(e.uri!=null&&e.uri.startsWith("content://"))?ctx.getContentResolver().openInputStream(Uri.parse(e.uri)):new FileInputStream(e.path)){
                 int r; while(n<b.length&&(r=in.read(b,n,b.length-n))>0) n+=r; }
+            if(n>=4&&b[0]=='P'&&b[1]=='K'){
+                long len=fileLength(e); int tail=(int)Math.min(Math.max(0,len-n),2_000_000);
+                if(tail>0){ byte[] t=new byte[tail]; int m=0;
+                    try{ java.io.FileInputStream fis; android.os.ParcelFileDescriptor pfd=null;
+                        if(e.uri!=null&&e.uri.startsWith("content://")){ pfd=ctx.getContentResolver().openFileDescriptor(Uri.parse(e.uri),"r"); fis=new java.io.FileInputStream(pfd.getFileDescriptor()); }
+                        else fis=new java.io.FileInputStream(e.path);
+                        try{ fis.getChannel().position(len-tail); int r; while(m<t.length&&(r=fis.read(t,m,t.length-m))>0) m+=r; }
+                        finally{ try{ fis.close(); }catch(Throwable ignored){} if(pfd!=null) try{ pfd.close(); }catch(Throwable ignored){} }
+                    }catch(Throwable ignored){}
+                    byte[] all=new byte[n+m]; System.arraycopy(b,0,all,0,n); System.arraycopy(t,0,all,n,m); b=all; n=all.length; }
+            }
             String x=FileNames.sniff(b,n); if(x==null) return;
             if(ce.equals("ts")&&!x.equals("mp4")) return;
             String cur=e.fileName==null?"download":e.fileName, cx=FileNames.ext(cur);
             if(x.equals(cx)) return;
             String base=cx.isEmpty()?cur:cur.substring(0,cur.length()-cx.length()-1);
             String nn=base+"."+x;
+            if(true){ renameEntry(e,nn); return; }
             if(e.uri!=null&&e.uri.startsWith("content://")&&Build.VERSION.SDK_INT>=29){
                 ContentValues v=new ContentValues();
                 v.put(MediaStore.Downloads.DISPLAY_NAME,nn);
@@ -793,6 +834,7 @@ public class Downloads {
         // 4 parallel parts; anything else streams single-connection.
         HttpURLConnection probe=open(e,e.url,"bytes=0-0",true);
         int code=probe.getResponseCode();
+        if(code<400) nameFromServer(e,probe);
         if(code==206){
             long total=parseContentRangeTotal(probe.getHeaderField("Content-Range"));
             closeConn(e,probe);
@@ -1347,13 +1389,19 @@ public class Downloads {
     }
     public static String statusLabel(Entry e){
         switch(e.status){
-            case DOWNLOADING: return "Downloading";
+            case DOWNLOADING: {
+                StringBuilder b=new StringBuilder();
+                if(e.total>0) b.append(e.percent()).append("% · ").append(Core.formatFileSize(e.downloaded)).append(" of ").append(Core.formatFileSize(e.total));
+                else b.append(Core.formatFileSize(e.downloaded));
+                if(e.speedBps>1){ b.append(" · ").append(Core.formatFileSize((long)e.speedBps)).append("/s");
+                    if(e.total>e.downloaded){ long sec=(long)((e.total-e.downloaded)/e.speedBps); b.append(" · ").append(sec>=3600?String.format(java.util.Locale.US,"%d:%02d:%02d",sec/3600,sec/60%60,sec%60):String.format(java.util.Locale.US,"%d:%02d",sec/60,sec%60)).append(" left"); } }
+                return b.toString(); }
             case QUEUED: return "Waiting";
             case WAITING: return "Waiting for Wi-Fi";
-            case PAUSED: return "Paused";
+            case PAUSED: return "Paused"+(e.total>0?" · "+e.percent()+"% of "+Core.formatFileSize(e.total):"");
             case CANCELLED: return "Cancelled";
             case FAILED: return "Failed";
-            case DONE: return "Downloaded";
+            case DONE: { String x=FileNames.ext(e.fileName); return "Downloaded"+(e.total>0?" · "+Core.formatFileSize(e.total):"")+(x.isEmpty()?"":" · "+x.toUpperCase(java.util.Locale.US)); }
             default: return e.status;
         }
     }

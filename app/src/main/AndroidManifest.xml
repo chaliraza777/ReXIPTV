@@ -51,6 +51,10 @@
             </intent-filter>
         </activity>
         <receiver android:name=".Updater$UpdateReceiver" android:exported="false"/>
+        <provider android:name="androidx.core.content.FileProvider" android:authorities="com.rex.iptv.files"
+            android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths"/>
+        </provider>
         <service android:name=".BgSound" android:exported="false" android:foregroundServiceType="mediaPlayback"/>
         <service android:name=".Downloads$DownloadService" android:exported="false"
             android:foregroundServiceType="dataSync"/>

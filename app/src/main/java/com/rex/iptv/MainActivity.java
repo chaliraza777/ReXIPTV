@@ -982,8 +982,11 @@ public class MainActivity extends Activity {
         boolean done=Downloads.DONE.equals(e.status);
         tc.addView(progressLine(done?1:e.percent()/100.0),new LinearLayout.LayoutParams(-1,dp(4)));
         r.addView(tc,new LinearLayout.LayoutParams(0,-2,1));
+        String cat=Downloads.category(e.fileName); boolean media=cat.equals("Videos")||cat.equals("Music");
+        boolean app=FileNames.ext(e.fileName).matches("apk|xapk|apks|apkm");
+        if(!media){ img.setImageResource(app?R.drawable.ic_download:R.drawable.ic_folder); img.setScaleType(ImageView.ScaleType.CENTER); img.setColorFilter(GOLD); }
         if(done){
-            TextView p=goldButton("Play"); p.setTextSize(13); p.setPadding(dp(14),0,dp(14),0); p.setOnClickListener(v->playDownloaded(e));
+            TextView p=goldButton(media?"Play":app?"Install":"Open"); p.setTextSize(13); p.setPadding(dp(14),0,dp(14),0); p.setOnClickListener(v->{ if(media) playDownloaded(e); else openDownloaded(e); });
             r.addView(p,new LinearLayout.LayoutParams(-2,dp(36)));
         } else if(Downloads.DOWNLOADING.equals(e.status)||Downloads.QUEUED.equals(e.status)){
             LinearLayout b=vbox(); b.setGravity(Gravity.CENTER);
@@ -994,10 +997,11 @@ public class MainActivity extends Activity {
         } else {
             r.addView(iconBtn(R.drawable.ic_play,"Resume",v->dm.resume(e.id)));
         }
-        r.setOnLongClickListener(v->{ dialog().setTitle(e.title).setItems(new String[]{done?"Play":"Watch now","Delete"},(d,w)->{
-            if(w==0){ if(done) playDownloaded(e); else watchWhileDownloading(e); }
+        r.setOnLongClickListener(v->{ dialog().setTitle(e.title).setItems(new String[]{done?(media?"Play":"Open"):"Watch now","Open with another app","Delete"},(d,w)->{
+            if(w==0){ if(done){ if(media) playDownloaded(e); else openDownloaded(e); } else watchWhileDownloading(e); }
+            else if(w==1) openDownloaded(e);
             else dm.delete(e.id); }).show(); return true; });
-        r.setOnClickListener(v->{ if(done) playDownloaded(e); else watchWhileDownloading(e); });
+        r.setOnClickListener(v->{ if(done){ if(media) playDownloaded(e); else openDownloaded(e); } else if(media) watchWhileDownloading(e); });
         return r;
     }
     // ---- downloads from any link (yt-dlp) ----
@@ -1080,6 +1084,21 @@ public class MainActivity extends Activity {
         if(!fromFile&&e.referer!=null&&!e.referer.isEmpty()) in.putExtra("referer",e.referer);
         in.putExtra("noMini",true);
         try{ startActivity(in); }catch(Throwable t){ toast("Video could not start"); }
+    }
+    /** Any downloaded file: APKs open the installer, others the app that handles them. */
+    void openDownloaded(Downloads.Entry e){
+        String u=Downloads.get(this).playUri(e);
+        if(u==null){ toast("The downloaded file is missing"); return; }
+        try{
+            android.net.Uri uri=android.net.Uri.parse(u);
+            if("file".equals(uri.getScheme())) uri=androidx.core.content.FileProvider.getUriForFile(this,"com.rex.iptv.files",new java.io.File(uri.getPath()));
+            String mime=Downloads.mimeOf(e.fileName);
+            Intent in=new Intent(Intent.ACTION_VIEW).setDataAndType(uri,mime==null?"*/*":mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_ACTIVITY_NEW_TASK);
+            if("application/vnd.android.package-archive".equals(mime)&&Build.VERSION.SDK_INT>=26&&!getPackageManager().canRequestPackageInstalls()){
+                toast("Allow ReX IPTV to install apps, then tap Install again");
+                startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,android.net.Uri.parse("package:"+getPackageName()))); return; }
+            startActivity(Intent.createChooser(in,"Open with"));
+        }catch(Throwable t){ toast("No app on this phone opens this file"); }
     }
     void playDownloaded(Downloads.Entry e){
         String u=Downloads.get(this).playUri(e);
