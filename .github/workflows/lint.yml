@@ -2,12 +2,14 @@ name: Lint scan
 on:
   push:
     branches: [scan]
-  workflow_dispatch:
 jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - name: Versions
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - name: Api
         run: |
-          for a in org/libtorrent4j/libtorrent4j org/libtorrent4j/libtorrent4j-android-arm64 androidx/media3/media3-transformer androidx/swiperefreshlayout/swiperefreshlayout; do echo "== $a"; curl -s https://repo1.maven.org/maven2/$a/maven-metadata.xml | grep -oE "<(latest|release)>[^<]*" ; curl -s https://dl.google.com/android/maven2/$a/maven-metadata.xml | grep -oE "<version>[^<]*" | tail -3; done
-          curl -s -L -o /tmp/l.jar https://repo1.maven.org/maven2/org/libtorrent4j/libtorrent4j/2.1.0-35/libtorrent4j-2.1.0-35.jar || true; ls -la /tmp/l.jar
+          curl -s -L -o l.jar https://repo1.maven.org/maven2/org/libtorrent4j/libtorrent4j/2.1.0-39/libtorrent4j-2.1.0-39.jar
+          for c in SessionManager TorrentHandle TorrentStatus TorrentInfo FileStorage SessionParams SettingsPack AlertListener; do javap -cp l.jar org.libtorrent4j.$c | grep -E "public" | grep -vE "swig|native" | head -60; done
+          javap -cp l.jar org.libtorrent4j.TorrentStatus\$State | head
