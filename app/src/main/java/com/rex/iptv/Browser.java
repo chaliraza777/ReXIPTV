@@ -61,7 +61,7 @@ final class Browser {
     class Tab {
         WebView web; String title="New tab", url="", group=""; Bitmap shot; boolean home=true;
         String playSrc=""; int playH=0; String sizeLabel=""; String sizeFor=""; String pending;
-        float tx,ty;
+        float tx,ty; boolean fromHome;
         final LinkedHashMap<String,Found> videos=new LinkedHashMap<>();
     }
 
@@ -219,11 +219,13 @@ final class Browser {
     /** Chrome / Brave group bar along the bottom: ^ opens the group, a round icon per tab (ring = this tab, × closes it), + adds to the group. */
     void updateStrip(){
         if(strip==null) return;
-        if(cur==null||cur.group.isEmpty()||tabsOpen){ strip.setVisibility(View.GONE); return; }
+        if(cur==null||tabsOpen){ strip.setVisibility(View.GONE); return; }
+        int same=0; for(Tab x:tabs) if(cur.group.equals(x.group)) same++;
+        if(cur.group.isEmpty()&&same<2){ strip.setVisibility(View.GONE); return; } // a group, or 2+ loose tabs: the bar shows
         strip.setVisibility(View.VISIBLE); stripRow.removeAllViews();
-        int gc=groupColor(cur.group);
+        int gc=cur.group.isEmpty()?MainActivity.GOLD:groupColor(cur.group);
         ImageView up=new ImageView(a); up.setImageResource(R.drawable.ic_chevron_down); up.setRotation(180); up.setColorFilter(MainActivity.TXT); up.setPadding(a.dp(10),a.dp(10),a.dp(10),a.dp(10));
-        up.setOnClickListener(v->{ openGroup=cur.group; showTabs(); }); stripRow.addView(up,new LinearLayout.LayoutParams(a.dp(40),a.dp(40)));
+        up.setOnClickListener(v->{ openGroup=cur.group.isEmpty()?null:cur.group; showTabs(); }); stripRow.addView(up,new LinearLayout.LayoutParams(a.dp(40),a.dp(40)));
         for(Tab t:tabs){ if(!cur.group.equals(t.group)) continue;
             FrameLayout f=new FrameLayout(a);
             FrameLayout ring=new FrameLayout(a); ring.setBackground(a.round(MainActivity.SURF2,a.dp(20),t==cur?gc:0,t==cur?2:0));
@@ -239,6 +241,7 @@ final class Browser {
         ImageView add=new ImageView(a); add.setImageResource(R.drawable.ic_add); add.setColorFilter(MainActivity.TXT); add.setPadding(a.dp(9),a.dp(9),a.dp(9),a.dp(9));
         add.setBackground(a.round(Color.TRANSPARENT,a.dp(20),MainActivity.TXT,1));
         add.setOnClickListener(v->{ String g=cur.group; Tab n=newTab(null); n.group=g; updateStrip(); saveTabs(); });
+        if(!cur.group.isEmpty()){ TextView gn=a.text(cur.group,11,gc,true); gn.setPadding(a.dp(4),0,a.dp(6),0); stripRow.addView(gn,1); }
         LinearLayout.LayoutParams al=new LinearLayout.LayoutParams(a.dp(40),a.dp(40)); al.leftMargin=a.dp(6); stripRow.addView(add,al);
     }
     void favicon(Tab t,ImageView iv){
@@ -428,23 +431,34 @@ final class Browser {
     }
     /** Hold on a link, a picture or a video (like Soul): one sheet with the address on top and Link / Image / Video tabs. */
     boolean longPress(Tab t){
-        WebView.HitTestResult h=t.web.getHitTestResult(); String extra=h==null?null:h.getExtra(); int type=h==null?0:h.getType();
-        if(type==WebView.HitTestResult.SRC_ANCHOR_TYPE||type==WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE||type==WebView.HitTestResult.IMAGE_TYPE){
-            android.os.Handler hd=new android.os.Handler(android.os.Looper.getMainLooper()){ @Override public void handleMessage(android.os.Message m){
-                String link=m.getData().getString("url"), title=m.getData().getString("title"), src=m.getData().getString("src");
-                if(type==WebView.HitTestResult.SRC_ANCHOR_TYPE){ link=link==null?extra:link; src=null; }
-                else { if(src==null||src.isEmpty()) src=extra; if(type==WebView.HitTestResult.IMAGE_TYPE) link=null; }
-                holdSheet(t,link,title,src,null); } };
-            t.web.requestFocusNodeHref(hd.obtainMessage());
-            return true;
-        }
-        t.web.evaluateJavascript("(function(){var r=window.devicePixelRatio||1;var e=document.elementFromPoint("+t.tx+"/r,"+t.ty+"/r);while(e&&e.tagName!=='VIDEO'){var v=e.querySelector&&e.querySelector('video');if(v){e=v;break;}e=e.parentElement;}if(!e)return '';return e.currentSrc||e.src||'blob';})()",r->{
-            if(r==null||r.length()<3) return; String src=r.substring(1,r.length()-1);
-            Found f=null; if(src.startsWith("http")){ synchronized(t.videos){ f=t.videos.get(src); } if(f==null){ found(t,src,t.url,t.web.getSettings().getUserAgentString()); synchronized(t.videos){ f=t.videos.get(src); } } }
-            if(f==null) f=pick(t);
-            if(f==null){ a.toast("This video's link isn't known yet: let it play for a moment"); return; }
-            holdSheet(t,null,null,null,f); });
-        return false;
+        WebView.HitTestResult h=t.web.getHitTestResult(); final String extra=h==null?null:h.getExtra(); final int type=h==null?0:h.getType();
+        boolean known=type==WebView.HitTestResult.SRC_ANCHOR_TYPE||type==WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE||type==WebView.HitTestResult.IMAGE_TYPE;
+        String js="(function(){var r=window.devicePixelRatio||1;var e=document.elementFromPoint("+t.tx+"/r,"+t.ty+"/r);var o={};var x=e;"
+            +"while(x){if(!o.a&&x.tagName==='A'&&x.href){o.a=x.href;o.t=(x.innerText||x.title||'').trim().slice(0,300);}"
+            +"if(!o.i&&x.tagName==='IMG'){o.i=x.currentSrc||x.src;}if(!o.v&&x.tagName==='VIDEO'){o.v=x.currentSrc||x.src||'blob';}x=x.parentElement;}"
+            +"if(!o.v&&e){var p=e;for(var k=0;k<4&&p;k++){var v=p.querySelector&&p.querySelector('video');if(v){o.v=v.currentSrc||v.src||'blob';break;}p=p.parentElement;}}"
+            +"return JSON.stringify(o);})()";
+        t.web.evaluateJavascript(js,r->{
+            String link=null,text=null,img=null,vid=null;
+            try{ JSONObject o=new JSONObject(new org.json.JSONTokener(r).nextValue().toString()); link=o.optString("a",null); text=o.optString("t",null); img=o.optString("i",null); vid=o.optString("v",null); }catch(Throwable ignored){}
+            if(link==null&&(type==WebView.HitTestResult.SRC_ANCHOR_TYPE)) link=extra;
+            if(img==null&&(type==WebView.HitTestResult.IMAGE_TYPE||type==WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE)) img=extra;
+            if(link!=null&&(link.startsWith("javascript")||link.isEmpty())) link=null;
+            Found f=null;
+            if(vid!=null&&link==null){
+                if(vid.startsWith("http")){ synchronized(t.videos){ f=t.videos.get(vid); } if(f==null){ found(t,vid,t.url,t.web.getSettings().getUserAgentString()); synchronized(t.videos){ f=t.videos.get(vid); } } }
+                if(f==null) f=pick(t);
+            }
+            if(link==null&&img==null&&f==null){ if(vid!=null) a.toast("This video's link isn't known yet: let it play for a moment"); return; }
+            holdSheet(t,link,text,img,f);
+        });
+        return known;
+    }
+    void openInGroup(Tab t,String link,boolean background){
+        if(t.group.isEmpty()){ String hh=Uri.parse(t.url).getHost(); t.group=hh==null?"Group":hh.replaceFirst("^(www|m)\\.",""); }
+        Tab n=make(); n.group=t.group; n.home=false; tabs.add(tabs.indexOf(t)+1,n); n.url=link; n.web.loadUrl(link);
+        if(background){ updateStrip(); a.toast("Opened in group "+t.group); } else select(n);
+        tabCount.setText(String.valueOf(tabs.size())); saveTabs();
     }
     void copy(String s){ android.content.ClipboardManager cm=(android.content.ClipboardManager)a.getSystemService(android.content.Context.CLIPBOARD_SERVICE); if(cm!=null) cm.setPrimaryClip(android.content.ClipData.newPlainText("link",s)); a.toast("Copied"); }
     void share(String s){ a.startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,s),"Share")); }
@@ -478,15 +492,14 @@ final class Browser {
                 items.add(new Object[]{R.drawable.ic_l_share,"Share video link",(Runnable)()->share(video.url)});
                 items.add(new Object[]{R.drawable.ic_external,"Open with",(Runnable)()->openWith(video.url)});
             } else if(mode[0].equals("Link")){
-                items.add(new Object[]{R.drawable.ic_external,"Open",(Runnable)()->go(link)});
-                items.add(new Object[]{R.drawable.ic_add,"New tab",(Runnable)()->newTab(link)});
-                items.add(new Object[]{R.drawable.ic_l_tabs,"Group tab",(Runnable)()->{ if(t.group.isEmpty()){ String hh=Uri.parse(t.url).getHost(); t.group=hh==null?"Group":hh.replaceFirst("^(www|m)\\.",""); } Tab keep=cur; Tab n=newTab(link); n.group=t.group; select(keep); updateStrip(); saveTabs(); a.toast("Opened in group "+t.group); }});
-                items.add(new Object[]{R.drawable.ic_l_bookmark,"Background tab",(Runnable)()->{ Tab keep=cur; newTab(link); select(keep); a.toast("Opened in a new tab"); }});
-                items.add(new Object[]{R.drawable.ic_l_link,"Copy URL",(Runnable)()->copy(link)});
-                items.add(new Object[]{R.drawable.ic_l_share,"Share URL",(Runnable)()->share(link)});
-                if(text!=null&&!text.trim().isEmpty()) items.add(new Object[]{R.drawable.ic_list,"Copy text",(Runnable)()->copy(text.trim())});
+                items.add(new Object[]{R.drawable.ic_add,"Open in new tab",(Runnable)()->newTab(link)});
+                items.add(new Object[]{R.drawable.ic_l_tabs,"Open in new tab in group",(Runnable)()->openInGroup(t,link,false)});
+                items.add(new Object[]{R.drawable.ic_l_bookmark,"Open in background tab in group",(Runnable)()->openInGroup(t,link,true)});
+                items.add(new Object[]{R.drawable.ic_l_link,"Copy link address",(Runnable)()->copy(link)});
+                if(text!=null&&!text.trim().isEmpty()) items.add(new Object[]{R.drawable.ic_list,"Copy link text",(Runnable)()->copy(text.trim())});
                 items.add(new Object[]{R.drawable.ic_download,"Download link",(Runnable)()->dlLink(t,link,null)});
-                items.add(new Object[]{R.drawable.ic_external,"Open with",(Runnable)()->openWith(link)});
+                items.add(new Object[]{R.drawable.ic_l_share,"Share link",(Runnable)()->share(link)});
+                items.add(new Object[]{R.drawable.ic_external,"Open with app",(Runnable)()->openWith(link)});
                 items.add(new Object[]{R.drawable.ic_close,"Block link",(Runnable)()->blockHost(link)});
             } else {
                 items.add(new Object[]{R.drawable.ic_add,"Open image in new tab",(Runnable)()->newTab(img)});
@@ -532,7 +545,7 @@ final class Browser {
         if(cur==null) return;
         String u=fix(in);
         if(u==null){ if(in==null||in.trim().isEmpty()) return; try{ u="https://www.google.com/search?q="+java.net.URLEncoder.encode(in.trim(),"UTF-8"); }catch(Exception e){ return; } }
-        cur.home=false; showPage(); cur.videos.clear(); updateFab();
+        cur.home=false; cur.fromHome=false; showPage(); cur.videos.clear(); updateFab();
         cur.web.loadUrl(u); url.setText(u);
     }
     boolean back(){
@@ -540,10 +553,11 @@ final class Browser {
         if(tabsOpen){ closeTabs(); return true; }
         if(cur==null) return false;
         if(!cur.home&&cur.web.canGoBack()){ cur.web.goBack(); return true; }
-        if(!cur.home){ showHome(); return true; }
+        if(!cur.home&&!cur.fromHome){ showHome(); return true; }
+        if(!cur.home){ cur.fromHome=false; return false; } // came back from Home: Back now leaves the browser instead of looping
         // on Home after leaving a site: Back returns to that same site (still loaded in this tab)
         String wu=cur.web.getUrl();
-        if(wu!=null&&wu.startsWith("http")){ cur.home=false; cur.url=wu; String ti=cur.web.getTitle(); cur.title=ti==null||ti.isEmpty()?wu:ti;
+        if(wu!=null&&wu.startsWith("http")){ cur.home=false; cur.fromHome=true; cur.url=wu; String ti=cur.web.getTitle(); cur.title=ti==null||ti.isEmpty()?wu:ti;
             showPage(); url.setText(wu); updateFab(); updateStrip(); saveTabs(); return true; }
         return false;
     }
@@ -712,15 +726,15 @@ final class Browser {
             for(Row r:rs){ String k=r.h>0?String.valueOf(r.h):r.label+r.url; if(!by.containsKey(k)) by.put(k,r); }
             List<Row> show=new ArrayList<>(by.values());
             if(chosen[0]==null||!show.contains(chosen[0])) chosen[0]=show.isEmpty()?null:show.get(0);
-            info.setText(show.isEmpty()?"Reading the qualities…":"Choose a quality");
+            info.setText(show.isEmpty()?"Reading the qualities…":show.size()==1?"The source has only this quality":"Choose a quality");
             cards.removeAllViews();
             int cw=(a.getResources().getDisplayMetrics().widthPixels-a.dp(32)-a.dp(20))/3;
             for(Row r:show){
                 boolean on=r==chosen[0];
                 FrameLayout cardF=new FrameLayout(a);
                 LinearLayout c=a.vbox(); c.setGravity(Gravity.CENTER); c.setBackground(a.round(MainActivity.SURF,a.dp(12),on?MainActivity.GOLD:MainActivity.LINE,on?2:1)); c.setPadding(a.dp(6),a.dp(12),a.dp(6),a.dp(12));
-                TextView q=a.text(r.h>0?r.h+"P":r.label,17,MainActivity.TXT,true); q.setGravity(Gravity.CENTER); c.addView(q,new LinearLayout.LayoutParams(-1,-2));
-                TextView sz=a.text(r.size>0?(r.est?"≈ ":"")+Core.formatFileSize(r.size):r.size==-1?"…":"Size ?",12,MainActivity.MUT,false); sz.setGravity(Gravity.CENTER); sz.setPadding(0,a.dp(4),0,0); c.addView(sz,new LinearLayout.LayoutParams(-1,-2));
+                TextView q=a.text(r.h>0?Probe.label(r.h):(r.label==null?"Original":r.label),17,MainActivity.TXT,true); q.setGravity(Gravity.CENTER); c.addView(q,new LinearLayout.LayoutParams(-1,-2));
+                TextView sz=a.text(r.size>0?(r.est?"≈ ":"")+Core.formatFileSize(r.size):r.size==-1?"Reading…":"Size unknown",12,MainActivity.MUT,false); sz.setGravity(Gravity.CENTER); sz.setPadding(0,a.dp(4),0,0); c.addView(sz,new LinearLayout.LayoutParams(-1,-2));
                 FrameLayout.LayoutParams clp=new FrameLayout.LayoutParams(-1,-2); clp.setMargins(0,a.dp(8),a.dp(8),0); cardF.addView(c,clp);
                 if(on){ ImageView ck=new ImageView(a); ck.setImageResource(R.drawable.ic_check); ck.setColorFilter(0xFF111111); ck.setPadding(a.dp(4),a.dp(4),a.dp(4),a.dp(4)); ck.setBackground(a.round(MainActivity.GOLD,a.dp(11),0,0));
                     cardF.addView(ck,new FrameLayout.LayoutParams(a.dp(22),a.dp(22),Gravity.TOP|Gravity.END)); }
@@ -753,12 +767,20 @@ final class Browser {
         new Thread(()->{
             for(Found f:l){
                 if("HLS".equals(f.type)){
-                    List<String[]> v=Downloads.hlsVariants(f.url,f.page,f.ua);
-                    if(v.isEmpty()){ Row r=new Row(); r.url=f.url; r.f=f; r.label="Auto"; r.h=f.url.equals(t.playSrc)?t.playH:0; rows.add(r); probe(r,redraw[0]); }
-                    else for(String[] x:v){ Row r=new Row(); r.url=x[0]; r.f=f; try{ r.h=Integer.parseInt(x[1].split("p")[0]); }catch(Exception e){ r.label=x[1]; } rows.add(r); probe(r,redraw[0]); }
-                } else { Row r=new Row(); r.url=f.url; r.f=f; r.label=f.type; r.h=f.url.equals(t.playSrc)?t.playH:guessH(f.url); rows.add(r); probe(r,redraw[0]); }
+                    List<Probe.Q> v=Probe.hls(f.url,f.page,f.ua,dur);
+                    for(Probe.Q q:v){ Row r=new Row(); r.url=q.url; r.f=f; r.h=q.h; r.size=q.size>0?q.size:-2; r.est=q.est;
+                        if(r.h==0) r.h=v.size()==1&&f.url.equals(t.playSrc)?t.playH:0;
+                        if(r.h==0) r.label="Original"; rows.add(r); }
+                    if(v.isEmpty()){ Row r=new Row(); r.url=f.url; r.f=f; r.h=f.url.equals(t.playSrc)?t.playH:0; r.label="Original"; r.size=-2; rows.add(r); }
+                } else {
+                    Row r=new Row(); r.url=f.url; r.f=f; r.label=f.type; r.h=guessH(f.url); rows.add(r);
+                    a.ui.post(redraw[0]);
+                    long sz=Probe.size(f.url,f.page,f.ua); r.size=sz>0?sz:-2;
+                    if(r.h==0) r.h=f.url.equals(t.playSrc)&&t.playH>0?t.playH:Probe.height(f.url,f.page,f.ua);
+                }
                 a.ui.post(redraw[0]);
             }
+            a.ui.post(()->{ if(rows.isEmpty()) info.setText("No video found on this page yet: let it play for a moment"); });
         },"qualities").start();
     }
     static String cleanTitle(String n){

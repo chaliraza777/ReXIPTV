@@ -873,15 +873,32 @@ public class MainActivity extends Activity {
     }
 
     // ================= DOWNLOADS =================
+    String dlTab="dl", dlKind="movie";
     void showDownloads(){
         LinearLayout col=vbox();
         col.addView(topBar("Downloads",false,null));
+        // tabs on top like v1: Downloads · Recent · Favorites (Recent and Favorites split by Live TV / Movies / Series)
+        LinearLayout seg=hbox(); seg.setPadding(dp(16),0,dp(16),dp(10)); col.addView(seg);
+        LinearLayout kinds=hbox(); kinds.setPadding(dp(16),0,dp(16),dp(10)); col.addView(kinds);
         LinearLayout stats=hbox(); stats.setPadding(dp(16),0,dp(16),dp(12)); col.addView(stats);
         FrameLayout body=new FrameLayout(this); col.addView(body,new LinearLayout.LayoutParams(-1,0,1));
+        Runnable[] drawAll=new Runnable[1];
+        Runnable tabs=()->{
+            seg.removeAllViews(); kinds.removeAllViews();
+            String[][] tb={{"dl","Downloads"},{"recent","Recent"},{"fav","Favorites"}};
+            for(String[] x:tb){ TextView c=chip(x[1],x[0].equals(dlTab)); c.setOnClickListener(v->{ dlTab=x[0]; drawAll[0].run(); });
+                LinearLayout.LayoutParams l=new LinearLayout.LayoutParams(0,dp(38),1); l.rightMargin=dp(8); seg.addView(c,l); }
+            kinds.setVisibility(dlTab.equals("dl")?View.GONE:View.VISIBLE);
+            stats.setVisibility(dlTab.equals("dl")?View.VISIBLE:View.GONE);
+            String[][] kd={{"live","Live TV"},{"movie","Movies"},{"series","Series"}};
+            for(String[] x:kd){ TextView c=chip(x[1],x[0].equals(dlKind)); c.setOnClickListener(v->{ dlKind=x[0]; drawAll[0].run(); });
+                LinearLayout.LayoutParams l=new LinearLayout.LayoutParams(-2,dp(34)); l.rightMargin=dp(8); kinds.addView(c,l); }
+        };
         Downloads dm=Downloads.get(this);
         long[] lastDraw={0};
         Runnable draw=()->{
             lastDraw[0]=System.currentTimeMillis();
+            if(!dlTab.equals("dl")) return;
             List<Downloads.Entry> list=dm.list();
             int act=0,wait=0; for(Downloads.Entry e:list){ if(Downloads.DOWNLOADING.equals(e.status)) act++; else if(Downloads.QUEUED.equals(e.status)||Downloads.WAITING.equals(e.status)) wait++; }
             stats.removeAllViews();
@@ -900,7 +917,14 @@ public class MainActivity extends Activity {
             TextView note=text("Saved in Download/ReXIPTV. Tap Watch to play while it is still downloading.",12,MUT,false); note.setPadding(0,dp(8),0,0); l.addView(note);
             body.addView(sv);
         };
-        draw.run();
+        drawAll[0]=()->{
+            tabs.run();
+            if(dlTab.equals("dl")){ draw.run(); return; }
+            body.removeAllViews();
+            List<Core.Item> items=dlTab.equals("recent")?recentOf(dlKind):favItems(dlKind);
+            body.addView(items.isEmpty()?emptyMsg(dlTab.equals("fav")?"No favorites yet. Tap the heart on anything to add it.":"Nothing watched yet",null,null):itemsView(dlKind,items),new FrameLayout.LayoutParams(-1,-1));
+        };
+        drawAll[0].run();
         setScreen(col);
         dlListener=()->ui.post(()->{ if(System.currentTimeMillis()-lastDraw[0]>900) draw.run(); else { ui.removeCallbacks(draw); ui.postDelayed(draw,900); } });
         dm.addListener(dlListener);
