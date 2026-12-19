@@ -117,7 +117,8 @@ public class MainActivity extends Activity {
         String aid=store.activeId();
         for(Core.Playlist p:playlists) if(p.id.equals(aid)) active=p;
         if(active==null&&!playlists.isEmpty()){ active=playlists.get(0); store.setActiveId(active.id); }
-        if(active!=null){ loadCache(active); if(needsRefresh()) loadActive(false); }
+        if(active!=null){ final Core.Playlist p0=active; loading=true;
+            io.execute(()->{ loadCache(p0); computeHome(); ui.post(()->{ loading=false; changed(); if(needsRefresh()) loadActive(false); }); }); }
         go("home");
         handleIntent(getIntent());
         String crash=store.takeCrash();
@@ -133,7 +134,7 @@ public class MainActivity extends Activity {
     @Override protected void onResume(){
         super.onResume();
         if(active!=null&&!loading&&needsRefresh()) loadActive(false);
-        if(onDataChanged!=null&&!stack.isEmpty()&&("home".equals(tab))) onDataChanged.run(); // Recently watched / resume
+        if(!loading&&!data.isEmpty()&&"home".equals(tab)) io.execute(()->{ homeRecent=recentItems(30); changed(); }); // Recently watched
     }
     @Override public void onBackPressed(){
         if(stack.size()>1){ stack.remove(stack.size()-1); stack.get(stack.size()-1).run(); return; }
@@ -182,7 +183,7 @@ public class MainActivity extends Activity {
         if(active==null){
             heroBox.addView(welcome(),new FrameLayout.LayoutParams(-1,-1));
         } else {
-            List<Core.Item> slides=newest(merge(data.get("movie"),data.get("series")),8,true);
+            List<Core.Item> slides=homeSlides;
             if(slides.isEmpty()){
                 LinearLayout w=vbox(); w.setGravity(Gravity.CENTER);
                 if(loading){ w.addView(new ProgressBar(this),new LinearLayout.LayoutParams(-2,-2)); TextView lt=text("Loading your playlist…",14,MUT,false); lt.setPadding(0,dp(10),0,0); w.addView(lt,new LinearLayout.LayoutParams(-2,-2)); }
@@ -192,9 +193,9 @@ public class MainActivity extends Activity {
         }
         heroBox.addView(homeTop(),new FrameLayout.LayoutParams(-1,dp(60)));
         if(active!=null){
-            addRow(col,"New movies",newest(data.get("movie"),30,false),"movie");
-            addRow(col,"New series",newest(data.get("series"),30,false),"series");
-            List<Core.Item> recent=recentItems(30);
+            addRow(col,"New movies",homeMovies,"movie");
+            addRow(col,"New series",homeSeries,"series");
+            List<Core.Item> recent=homeRecent;
             addRow(col,"Recently watched",recent,null);
             if(!loading&&expiryLine()!=null){ TextView ex=text(expiryLine(),12,MUT,false); ex.setPadding(dp(16),dp(4),dp(16),dp(20)); col.addView(ex); }
         }
@@ -861,7 +862,8 @@ public class MainActivity extends Activity {
     void switchTo(Core.Playlist p){
         if(active!=null&&active.id.equals(p.id)) return;
         active=p; store.setActiveId(p.id); data.clear(); cats.clear(); loadGen++; loading=false;
-        loadCache(p); if(data.isEmpty()||needsRefresh()) loadActive(false);
+        loading=true; final int g=loadGen;
+        io.execute(()->{ loadCache(p); computeHome(); ui.post(()->{ if(g!=loadGen) return; loading=false; changed(); if(data.isEmpty()||needsRefresh()) loadActive(false); }); });
     }
 
     // ================= ADD PLAYLIST =================
@@ -1094,7 +1096,8 @@ public class MainActivity extends Activity {
         final Core.Playlist p=active; final int gen=++loadGen;
         loading=true;
         for(String k:new String[]{"movie","series","live"}) loadState.put(k,p.kindEnabled(k)?"Waiting…":"Off");
-        if(manual||data.isEmpty()) showUpdating();
+        if(data.isEmpty()) showUpdating(); // first time only; with a saved list it updates quietly behind
+        else if(manual) ui.post(()->toast("Updating in the background…"));
         changed();
         io.execute(()->{
             try{
@@ -1127,14 +1130,17 @@ public class MainActivity extends Activity {
                 }
                 p.updatedAt=System.currentTimeMillis(); p.lastError="";
                 store.savePlaylists(playlists);
-                if(gen==loadGen) saveList(p);
-                if(manual) ui.post(()->toast("Playlist updated"));
+                if(gen==loadGen){
+                    computeHome(); loading=false; changed(); ui.post(this::hideUpdating);
+                    if(manual) ui.post(()->toast("Playlist updated"));
+                    saveList(p); // after the screen is free: a big list takes a while to write
+                }
             }catch(Throwable e){
                 if(gen!=loadGen) return;
                 p.lastError=String.valueOf(e.getMessage()); store.savePlaylists(playlists);
                 ui.post(()->toast(data.isEmpty()?"Playlist could not load: "+e.getMessage():"Update failed, the saved list is still here"));
             }finally{
-                if(gen==loadGen){ loading=false; changed(); ui.post(this::hideUpdating); }
+                if(gen==loadGen&&loading){ loading=false; changed(); ui.post(this::hideUpdating); }
             }
         });
     }
@@ -1229,6 +1235,17 @@ public class MainActivity extends Activity {
         d.show();
     }
 
+    /** Home rows worked out off the screen thread: big lists (200k+ movies) take a moment to sort. */
+    volatile List<Core.Item> homeSlides=new ArrayList<>(), homeMovies=new ArrayList<>(), homeSeries=new ArrayList<>(), homeRecent=new ArrayList<>();
+    void computeHome(){
+        try{
+            List<Core.Item> m=newest(data.get("movie"),30,false), s=newest(data.get("series"),30,false);
+            List<Core.Item> sl=new ArrayList<>();
+            for(Core.Item it:merge(m,s)) if(it.logo!=null&&!it.logo.trim().isEmpty()) sl.add(it);
+            Collections.sort(sl,(x,y)->Long.compare(y.added,x.added));
+            homeSlides=sl.size()>8?new ArrayList<>(sl.subList(0,8)):sl; homeMovies=m; homeSeries=s; homeRecent=recentItems(30);
+        }catch(Throwable ignored){}
+    }
     static List<Core.Item> merge(List<Core.Item> a,List<Core.Item> b){
         List<Core.Item> o=new ArrayList<>(); if(a!=null) o.addAll(a); if(b!=null) o.addAll(b); return o;
     }
@@ -1261,8 +1278,8 @@ public class MainActivity extends Activity {
         return o;
     }
     List<Core.Item> recentItems(int n){
-        Map<String,Core.Item> byKey=new HashMap<>();
-        for(String k:new String[]{"movie","series","live"}){ List<Core.Item> all=data.get(k); if(all!=null) for(Core.Item it:all) byKey.put(it.key(),it); }
+        Set<String> want=new HashSet<>(store.recent()); Map<String,Core.Item> byKey=new HashMap<>();
+        if(!want.isEmpty()) for(String k:new String[]{"movie","series","live"}){ List<Core.Item> all=data.get(k); if(all!=null) for(Core.Item it:all){ String kk=it.key(); if(want.contains(kk)) byKey.put(kk,it); } }
         List<Core.Item> o=new ArrayList<>(); for(String k:store.recent()){ Core.Item it=byKey.get(k); if(it!=null){ o.add(it); if(o.size()>=n) break; } }
         return o;
     }
