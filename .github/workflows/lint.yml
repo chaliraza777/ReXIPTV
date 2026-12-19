@@ -16,4 +16,5 @@ jobs:
       - name: Lint
         run: gradle lintDebug --continue || true
       - name: Print issues
-        run: grep -E ": (Error|Warning):" app/build/reports/lint-results-debug.txt | grep -E "NewApi|InlinedApi|WrongThread|Recycle|StaticFieldLeak|CommitPrefEdits|UnspecifiedRegisterReceiverFlag|ScopedStorage|WrongConstant|Range|DefaultLocale|MissingPermission|ForegroundService|LaunchActivityFromNotification|InvalidWakeLockTag|Wakelock|DiscouragedPrivateApi|SoonBlockedPrivateApi|BlockedPrivateApi|JavascriptInterface|SetJavaScriptEnabled|AddJavascriptInterface|WebViewApiAvailability" | grep -v "Downloads.java:103\|GrowServer" | head -80 || true
+        run: |
+          grep -E ": (Error|Warning):" app/build/reports/lint-results-debug.txt | grep -E "NewApi|InlinedApi|WrongThread|Recycle|StaticFieldLeak|CommitPrefEdits|UnspecifiedRegisterReceiverFlag|ScopedStorage|WrongConstant|Range|DefaultLocale|MissingPermission|ForegroundService|LaunchActivityFromNotification|InvalidWakeLockTag|Wakelock|DiscouragedPrivateApi|SoonBlockedPrivateApi|BlockedPrivateApi|JavascriptInterface|SetJavaScriptEnabled|AddJavascriptInterface|WebViewApiAvailability" | grep -v "Downloads.java:103\|GrowServer" | head -80 || true
