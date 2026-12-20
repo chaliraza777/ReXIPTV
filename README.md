@@ -1,14 +1,14 @@
 <p align="center"><img src="docs/assets/banner.svg" alt="ReX IPTV — Live TV, Movies and Series for Android" width="100%"></p>
 
 <p align="center">
-  <a href="https://github.com/chaliraza777/ReXIPTV/releases/latest"><img src="https://img.shields.io/github/v/release/chaliraza777/ReXIPTV?label=Download%20latest&color=F5B800&labelColor=16181D&style=for-the-badge" alt="Download latest"></a>
+  <a href="https://github.com/chaliraza777/ReXIPTV/releases"><img src="https://img.shields.io/badge/Download-latest-F5B800?labelColor=16181D&style=for-the-badge" alt="Download latest"></a>
   <img src="https://img.shields.io/badge/Android-8.0%2B%20·%20arm64-F5B800?labelColor=16181D&style=for-the-badge" alt="Android 8.0+ arm64">
   <img src="https://img.shields.io/badge/License-GPL--3.0-F5B800?labelColor=16181D&style=for-the-badge" alt="GPL-3.0">
 </p>
 
 <p align="center"><b>A fast, dark-gold IPTV player for Android.</b><br>Bring your own Xtream or M3U playlist and watch live TV, movies and series in a calm, simple player.</p>
 
-<p align="center"><a href="https://github.com/chaliraza777/ReXIPTV/releases/latest"><b>⬇ Download the latest version</b></a></p>
+<p align="center"><a href="https://github.com/chaliraza777/ReXIPTV/releases"><b>⬇ Download the latest version</b></a></p>
 
 ---
 
@@ -48,7 +48,7 @@
 
 ## Install
 
-1. Open [the latest release](https://github.com/chaliraza777/ReXIPTV/releases/latest) and download the `arm64` APK.
+1. Open [Releases](https://github.com/chaliraza777/ReXIPTV/releases), take the newest one at the top and download the `arm64` APK.
 2. Open it and allow installing from this source when Android asks.
 3. Add your Xtream or M3U playlist.
 

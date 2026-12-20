@@ -12,17 +12,17 @@ android {
         versionName = "2.0.0"
     }
     signingConfigs {
-        // Private repo: the release key lives in signing/ (one key for every build,
-        // so each new APK installs as an update over the last one).
-        val props = Properties()
-        val pf = rootProject.file("signing/keystore.properties")
-        if (pf.exists()) {
-            pf.inputStream().use { props.load(it) }
+        // The release key is never stored in the repo as plain files. CI rebuilds
+        // signing/release.jks from signing/release.jks.enc with the GitHub secret
+        // REXIPTV_KEY_PASSWORD (see .github/workflows/build.yml).
+        val ks = rootProject.file("signing/release.jks")
+        val pass = System.getenv("RX_KEY_PASS")
+        if (ks.exists() && !pass.isNullOrEmpty()) {
             create("release") {
-                storeFile = rootProject.file("signing/release.jks")
-                storePassword = props.getProperty("storePassword")
-                keyAlias = props.getProperty("keyAlias")
-                keyPassword = props.getProperty("keyPassword")
+                storeFile = ks
+                storePassword = pass
+                keyAlias = "rex"
+                keyPassword = pass
             }
         }
     }

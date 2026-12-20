@@ -52,12 +52,35 @@ jobs:
           "
           ls -la app/src/main/assets/fonts
 
+      - name: Release key (from the REXIPTV_KEY_PASSWORD secret)
+        if: steps.mode.outputs.kind != 'build'
+        env:
+          PASS: ${{ secrets.REXIPTV_KEY_PASSWORD }}
+        run: |
+          set -e
+          if [ -z "$PASS" ]; then echo "::error::Add the repository secret REXIPTV_KEY_PASSWORD (a long password you choose) and run again."; exit 1; fi
+          mkdir -p signing
+          if [ ! -f signing/release.jks.enc ]; then
+            # first signed build: make the new release key, keep only an encrypted copy in the repo
+            keytool -genkeypair -keystore signing/release.jks -storetype PKCS12 -storepass "$PASS" -keypass "$PASS" \
+              -alias rex -keyalg RSA -keysize 4096 -validity 36500 -dname "CN=ReX IPTV, O=chaliraza777" >/dev/null
+            openssl enc -aes-256-cbc -pbkdf2 -iter 300000 -salt -in signing/release.jks -out signing/release.jks.enc -pass env:PASS
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add signing/release.jks.enc
+            git commit -m "Add the encrypted release key (made in CI)"
+            git pull --rebase origin main && git push origin HEAD:main
+          else
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 300000 -in signing/release.jks.enc -out signing/release.jks -pass env:PASS
+          fi
+
       - name: Run unit tests
         run: gradle testDebugUnitTest --stacktrace
 
       - name: Build APK
         env:
           RX_VC: ${{ github.run_number }}
+          RX_KEY_PASS: ${{ secrets.REXIPTV_KEY_PASSWORD }}
         run: |
           if [ "${{ steps.mode.outputs.kind }}" = "build" ]; then
             gradle assembleDebug --stacktrace
@@ -77,6 +100,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           ls app/build/outputs/apk/release/*.apk
+          if ls app/build/outputs/apk/release/*unsigned*.apk >/dev/null 2>&1; then echo "::error::APK is not signed"; exit 1; fi
           VER=$(grep -o 'versionName = "[^"]*"' app/build.gradle.kts | cut -d'"' -f2)
           VC=$(( ${{ github.run_number }} + 100 ))
           # release notes: the commit message without the [beta]/[release] tag, plus the build number for the in-app updater

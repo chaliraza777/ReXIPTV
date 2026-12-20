@@ -4,6 +4,7 @@ assets/
 !docs/assets/
 !docs/assets/banner.svg
 !docs/assets/logo.svg
+!docs/assets/poster-*.svg
 app/build/
 build/
 .gradle/
@@ -11,6 +12,8 @@ build/
 *.aab
 *.idsig
 *.keystore
-# *.jks  (signing/release.jks is kept: private repo)
+*.jks
+signing/*.properties
+!signing/release.jks.enc
 
 app/src/main/jniLibs/
