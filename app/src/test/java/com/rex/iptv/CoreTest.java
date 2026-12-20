@@ -80,6 +80,9 @@ public class CoreTest {
         assertFalse(Core.refreshDue(refreshedAt,"Every week",refreshedAt+6*day));
         assertTrue(Core.refreshDue(refreshedAt,"Every week",refreshedAt+7*day));
         assertTrue(Core.refreshDue(0,"Everyday",refreshedAt)); // kabhi refresh nahi hua
+        assertFalse(Core.refreshDue(refreshedAt,"Every 6 hours",refreshedAt+6*3600_000L-1));
+        assertTrue(Core.refreshDue(refreshedAt,"Every 6 hours",refreshedAt+6*3600_000L));
+        assertTrue(Core.refreshDue(refreshedAt,"Every 12 hours",refreshedAt+12*3600_000L));
     }
     @Test public void cacheRoundTrip() throws Exception {
         java.util.Map<String,java.util.List<Core.Category>> cats=new java.util.HashMap<>();

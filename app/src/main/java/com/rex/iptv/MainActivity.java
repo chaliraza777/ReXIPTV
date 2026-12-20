@@ -146,6 +146,7 @@ public class MainActivity extends Activity {
         for(Core.Playlist p:playlists) if(p.id.equals(aid)) active=p;
         if(active==null&&!playlists.isEmpty()){ active=playlists.get(0); store.setActiveId(active.id); }
         if(active!=null){ final Core.Playlist p0=active; loading=!loadHomeSnap(p0); // with a saved Home there is nothing to wait for on screen
+            cacheLoading=true; // set before onResume runs: an empty list while the saved one is still being read is not a reason to update
             io.execute(()->{ cacheLoading=true; loadCache(p0); computeHome(); cacheLoading=false; ui.post(()->{ loading=false; changed(); if(needsRefresh()) loadActive(false); }); }); }
         go("home");
         handleIntent(getIntent());
@@ -165,11 +166,18 @@ public class MainActivity extends Activity {
     }
     @Override protected void onResume(){
         super.onResume();
-        if(active!=null&&!loading&&needsRefresh()) loadActive(false);
+        if(active!=null&&!loading&&!cacheLoading&&needsRefresh()) loadActive(false);
+        ui.removeCallbacks(refreshCheck); ui.postDelayed(refreshCheck,10*60_000L);
         if(!loading&&!data.isEmpty()&&"home".equals(tab)) io.execute(()->{ List<Core.Item> r=recentItems(30);
             if(!keysOf(r).equals(keysOf(homeRecent))){ homeRecent=r; changed(); } }); // Recently watched: redraw only when it changed (keeps the scroll place)
     }
-    @Override protected void onPause(){ super.onPause(); }
+    @Override protected void onPause(){ super.onPause(); ui.removeCallbacks(refreshCheck); }
+    /** While the app is open, the playlist updates when its set time has passed (checked every 10 minutes). */
+    final Runnable refreshCheck=new Runnable(){ public void run(){
+        if(isFinishing()||isDestroyed()) return;
+        if(active!=null&&!loading&&!cacheLoading&&!refreshing&&needsRefresh()) loadActive(false);
+        ui.postDelayed(this,10*60_000L);
+    }};
     @Override public void onBackPressed(){
         if(stack.size()>1){ stack.remove(stack.size()-1); restore(stack.get(stack.size()-1)); return; }
         if(!"home".equals(tab)){ go("home"); return; }
@@ -1117,6 +1125,10 @@ public class MainActivity extends Activity {
         g.addView(setRow(R.drawable.ic_playlist,"Playlists",active==null?"":active.name,v->push(this::showPlaylists)));
         g.addView(setRow(R.drawable.ic_guide,"Program guide","",v->push(this::showEpgSources)));
         g.addView(setRow(R.drawable.ic_refresh,"Update playlist",refreshing?"Updating…":"",v->{ if(active!=null) loadActive(true); }));
+        String curFreq=active!=null?active.updateFreq:"Everyday";
+        g.addView(setRow(R.drawable.ic_history,"Update playlists every",curFreq,v->pick("Update playlists every",Core.UPDATE_FREQS,curFreq,x->{
+            for(Core.Playlist pl:playlists) pl.updateFreq=x; store.savePlaylists(playlists); // all playlists; each can still be changed in Edit
+            toast(x.equals("Never")?"Playlists update only when you tap Update":"Playlists update "+x.toLowerCase(Locale.ROOT)); showSettings(); })));
         g.addView(setRow(R.drawable.ic_history,"Update EPG data",Epg.updatedAt>0?new java.text.SimpleDateFormat("d MMM, HH:mm",Locale.getDefault()).format(new java.util.Date(Epg.updatedAt)):"",v->updateEpg()));
         g.addView(setRow(R.drawable.ic_tune,"Additional settings","",v->push(this::showAdditional)));
         g.addView(setRow(R.drawable.ic_backup,"Backup & restore","",v->push(this::showBackup)));
@@ -1394,6 +1406,7 @@ public class MainActivity extends Activity {
         active=p; store.setActiveId(p.id); data.clear(); cats.clear(); loadGen++; loading=false; refreshing=false;
         homeSlides=new ArrayList<>(); homeMovies=new ArrayList<>(); homeSeries=new ArrayList<>(); homeRecent=new ArrayList<>();
         loading=!loadHomeSnap(p); final int g=loadGen;
+        cacheLoading=true;
         io.execute(()->{ cacheLoading=true; loadCache(p); computeHome(); cacheLoading=false; ui.post(()->{ if(g!=loadGen) return; loading=false; changed(); if(data.isEmpty()||needsRefresh()) loadActive(false); }); });
     }
 
@@ -1503,7 +1516,7 @@ public class MainActivity extends Activity {
         draw[0]=()->{
             opts.removeAllViews();
             opts.addView(toggleRow("Turn on playlist",p.enabled,on->p.enabled=on));
-            opts.addView(choiceRow("How often to update?",p.updateFreq,new String[]{"Everyday","Every 3 days","Every week","Never"},v->{ p.updateFreq=v; draw[0].run(); }));
+            opts.addView(choiceRow("How often to update?",p.updateFreq,Core.UPDATE_FREQS,v->{ p.updateFreq=v; draw[0].run(); }));
             if(m3u) opts.addView(choiceRow("Archive type",p.archiveType,new String[]{"Auto","Default","Flussonic","Xtream Codes","Shift","Append"},v->{ p.archiveType=v; draw[0].run(); }));
             else {
                 opts.addView(toggleRow("Enable channels",p.enableChannels,on->p.enableChannels=on));

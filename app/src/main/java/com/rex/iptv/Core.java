@@ -816,9 +816,12 @@ public class Core {
     /** "Everyday" = last refresh ke theek 24 ghante baad due (aaj 5 baje
      *  refresh hua to kal 5 baje). App chal rahi ho to refresh nahi hota;
      *  due ke baad app restart/relaunch ho tab silent refresh hota hai. */
+    public static final String[] UPDATE_FREQS={"Every 6 hours","Every 12 hours","Everyday","Every 3 days","Every week","Never"};
     public static long refreshIntervalMillis(String freq){
         if(freq==null) return 24L*3600*1000;
         switch(freq){
+            case "Every 6 hours": return 6L*3600*1000;
+            case "Every 12 hours": return 12L*3600*1000;
             case "Every 3 days": return 3L*24*3600*1000;
             case "Every week": return 7L*24*3600*1000;
             case "Never": return -1;
