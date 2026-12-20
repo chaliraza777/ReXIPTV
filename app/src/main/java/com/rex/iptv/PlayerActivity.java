@@ -519,6 +519,17 @@ public class PlayerActivity extends Activity {
                 }
             }
         });
+        // landscape quick bar (like pro players): speed 1 tap, audio language, CC subtitles, quality, tools
+        quickRow=new LinearLayout(this); quickRow.setGravity(Gravity.CENTER_VERTICAL|Gravity.END); quickRow.setPadding(dp(12),dp(2),dp(12),dp(4));
+        speedPill=quickPill(R.drawable.ic_speed,speedText(),v->{ float[] c={1f,1.25f,1.5f,2f}; int k=0; for(int i=0;i<c.length;i++) if(c[i]==speed) k=i;
+            speed=c[(k+1)%c.length]; saveBound("speed",String.valueOf(speed)); if(player!=null) player.setPlaybackSpeed(speed); speedPill.setText(speedText()); scheduleHideControls(); });
+        quickRow.addView(speedPill);
+        quickRow.addView(quickPill(R.drawable.ic_audio,"Audio",v->pickTrack(C.TRACK_TYPE_AUDIO,"Audio language")));
+        quickRow.addView(quickPill(R.drawable.ic_subtitle,"CC",v->pickTrack(C.TRACK_TYPE_TEXT,"Subtitles")));
+        quickRow.addView(quickPill(R.drawable.ic_tune,"Quality",v->pickQuality()));
+        quickRow.addView(quickPill(R.drawable.ic_grid,"Tools",v->showTools()));
+        quickRow.setVisibility(View.GONE);
+        belowCol.addView(quickRow);
         belowCol.addView(seekRow);
         belowCol.addView(controlsRow);
 
@@ -766,11 +777,13 @@ public class PlayerActivity extends Activity {
             belowCol.setLayoutParams(blp);
             belowCol.setBackgroundColor(0xB3121316);
             belowCol.setVisibility(controlsShown?View.VISIBLE:View.GONE);
+            if(quickRow!=null){ quickRow.setVisibility(View.VISIBLE); if(speedPill!=null) speedPill.setText(speedText()); }
             getWindow().getDecorView().setSystemUiVisibility(
                 View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                 |View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
             scheduleHideControls();
         } else {
+            if(quickRow!=null) quickRow.setVisibility(View.GONE);
             headerBar.setVisibility(View.VISIBLE);
             infoBar.setVisibility(View.VISIBLE);
             refreshBelow();
@@ -1213,7 +1226,14 @@ public class PlayerActivity extends Activity {
     int gMode=0; // 0 undecided, 1 volume, 2 brightness, 3 channel, 4 horizontal
     int startVol; float startBright;
     // hold on the video = fast playback (Settings → Hold speed), release = normal
-    boolean holdFast=false; Runnable holdStart; TextView fastPill;
+    boolean holdFast=false; Runnable holdStart; TextView fastPill; LinearLayout quickRow; TextView speedPill;
+    String speedText(){ return (speed==Math.round(speed)?String.valueOf((int)speed):String.valueOf(speed))+"x"; }
+    TextView quickPill(int icon,String label,View.OnClickListener on){
+        TextView t=tv(label,12,Color.WHITE,true); t.setGravity(Gravity.CENTER_VERTICAL); t.setPadding(dp(10),dp(6),dp(12),dp(6));
+        android.graphics.drawable.Drawable d=getDrawable(icon); if(d!=null){ d=d.mutate(); d.setTint(GOLD); d.setBounds(0,0,dp(16),dp(16)); t.setCompoundDrawables(d,null,null,null); t.setCompoundDrawablePadding(dp(6)); }
+        t.setBackground(bg(0x66000000,16)); t.setOnClickListener(on);
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,-2); lp.leftMargin=dp(8); t.setLayoutParams(lp); return t;
+    }
     float holdSpeed(){
         try{ return Float.parseFloat(store.pref("hold_speed","2x").replace("x","")); }catch(Exception e){ return 2f; }
     }
