@@ -188,8 +188,8 @@ public class PlayerActivity extends Activity {
         if(hud==null) return;
         int mx=Math.max(dp(8),(int)(frameW*0.05f)), my=Math.max(dp(6),(int)(frameH*0.05f));
         FrameLayout.LayoutParams h=(FrameLayout.LayoutParams)hud.getLayoutParams(); h.leftMargin=mx; h.topMargin=my; hud.setLayoutParams(h);
-        int rx=Math.max(dp(10),(int)(frameW*0.07f)); // a little further in than before, in line with the other overlays
-        FrameLayout.LayoutParams r=(FrameLayout.LayoutParams)rocketBtn.getLayoutParams(); r.rightMargin=rx-dp(6); rocketBtn.setLayoutParams(r);
+        int rx=Math.max(dp(4),(int)(frameW*0.02f)); // close to the right edge, only about 2% in
+        FrameLayout.LayoutParams r=(FrameLayout.LayoutParams)rocketBtn.getLayoutParams(); r.rightMargin=Math.max(0,rx-dp(6)); rocketBtn.setLayoutParams(r);
         FrameLayout.LayoutParams sp=(FrameLayout.LayoutParams)speakerBtn.getLayoutParams(); sp.leftMargin=mx-dp(6); speakerBtn.setLayoutParams(sp);
     }
 

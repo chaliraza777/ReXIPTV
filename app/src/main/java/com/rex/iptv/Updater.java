@@ -28,7 +28,9 @@ import java.util.regex.Pattern;
  *  Settings → Test updates also offers pre-releases. The APK is streamed straight
  *  into Android's installer (no file is left on the phone). */
 public class Updater {
-    static final String API="https://api.github.com/repos/chaliraza777/ReXIPTV-Updates/releases?per_page=15";
+    // the app's own (public) repo first; the old updates repo stays as a fallback
+    static final String[] APIS={"https://api.github.com/repos/chaliraza777/ReXIPTV/releases?per_page=20",
+        "https://api.github.com/repos/chaliraza777/ReXIPTV-Updates/releases?per_page=15"};
 
     public static class Release {
         public String tag="", name="", notes="", date="", apkUrl="";
@@ -58,7 +60,15 @@ public class Updater {
 
     /** Newest release this phone may take (null = none or no answer). Network: call off the UI thread. */
     public static Release newest(boolean includeTest) throws Exception {
-        HttpURLConnection c=Core.openFollowingRedirects(API,"ReX-IPTV-Updater",
+        Exception last=null;
+        for(String api:APIS){
+            try{ Release r=newestFrom(api,includeTest); if(r!=null) return r; }catch(Exception e){ last=e; }
+        }
+        if(last!=null) throw last;
+        return null;
+    }
+    static Release newestFrom(String api,boolean includeTest) throws Exception {
+        HttpURLConnection c=Core.openFollowingRedirects(api,"ReX-IPTV-Updater",
             x->x.setRequestProperty("Accept","application/vnd.github+json"));
         String body;
         try(InputStream in=Core.bodyStream(c)){
@@ -79,7 +89,8 @@ public class Updater {
             String url=""; long size=0;
             for(int k=0;k<as.length();k++){
                 JSONObject x=as.getJSONObject(k);
-                if(x.optString("name").toLowerCase(java.util.Locale.ROOT).endsWith(".apk")){ url=x.optString("browser_download_url"); size=x.optLong("size"); break; }
+                String nm=x.optString("name").toLowerCase(java.util.Locale.ROOT);
+                if(nm.endsWith(".apk")&&(url.isEmpty()||nm.contains("arm64"))){ url=x.optString("browser_download_url"); size=x.optLong("size"); }
             }
             if(url.isEmpty()) continue;
             if(best==null||code>best.code){
@@ -107,6 +118,7 @@ public class Updater {
         if(manual) Toast.makeText(a,"Checking for updates…",Toast.LENGTH_SHORT).show();
         new Thread(()->{
             Release r=null; String err=null;
+            if(!manual) cleanOldSessions(a.getPackageManager().getPackageInstaller()); // leftovers from an earlier update try
             try{ r=newest(test); }catch(Exception e){ err="Could not reach GitHub. Try again later."; }
             final Release fr=r; final String fe=err;
             ui().post(()->{
@@ -158,11 +170,12 @@ public class Updater {
         bar.setMax(100); col.addView(bar);
         AlertDialog dlg=new AlertDialog.Builder(a,R.style.Theme_ReX_Dialog).setTitle("Updating")
             .setView(col).setCancelable(false).setNegativeButton("Cancel",null).create();
-        final boolean[] cancel={false};
-        dlg.setOnDismissListener(d->cancel[0]=true);
+        final boolean[] cancel={false}, finished={false};
+        dlg.setOnDismissListener(d->{ if(!finished[0]) cancel[0]=true; });
         dlg.show();
         new Thread(()->{
             PackageInstaller pi=a.getPackageManager().getPackageInstaller();
+            cleanOldSessions(pi);
             PackageInstaller.Session s=null; int sid=-1; String err=null;
             try{
                 PackageInstaller.SessionParams sp=new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
@@ -195,6 +208,7 @@ public class Updater {
             }
             final String fe=err;
             ui().post(()->{
+                finished[0]=true;
                 try{ dlg.dismiss(); }catch(Exception ignored){}
                 if(fe!=null) Toast.makeText(a,fe,Toast.LENGTH_LONG).show();
                 else if(!cancel[0]) Toast.makeText(a,"Installing…",Toast.LENGTH_SHORT).show();
@@ -202,6 +216,12 @@ public class Updater {
         }).start();
     }
 
+    /** Drops this app's leftover install sessions (an update that was cancelled, failed or
+     *  never confirmed), so no downloaded APK stays on the phone. */
+    static void cleanOldSessions(PackageInstaller pi){
+        try{ for(PackageInstaller.SessionInfo si:pi.getMySessions()){ try{ pi.abandonSession(si.getSessionId()); }catch(Exception ignored){} } }
+        catch(Exception ignored){}
+    }
     /** Installer answers here: ask the user to confirm, or show what went wrong. */
     public static class UpdateReceiver extends BroadcastReceiver {
         @Override public void onReceive(Context c,Intent i){
@@ -210,7 +230,10 @@ public class Updater {
                 Intent confirm=i.getParcelableExtra(Intent.EXTRA_INTENT);
                 if(confirm!=null){ confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                     try{ c.startActivity(confirm); }catch(Exception ignored){} }
-            } else if(status!=PackageInstaller.STATUS_SUCCESS){
+            } else if(status==PackageInstaller.STATUS_SUCCESS){
+                cleanOldSessions(c.getPackageManager().getPackageInstaller()); // nothing of the update is kept
+            } else {
+                cleanOldSessions(c.getPackageManager().getPackageInstaller());
                 String msg=i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
                 Toast.makeText(c,"Update not installed"+(msg==null?"":": "+msg),Toast.LENGTH_LONG).show();
             }
