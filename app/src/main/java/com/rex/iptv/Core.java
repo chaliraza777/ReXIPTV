@@ -571,6 +571,24 @@ public class Core {
         }
         return new BufferedInputStream(in,64*1024);
     }
+    /** Download progress: bytes read so far and the size the server gave (-1 when it gave none). */
+    public interface Progress { void on(long read,long total); }
+    static final class CountIn extends java.io.FilterInputStream {
+        long n, last; final long total; final Progress pr;
+        CountIn(InputStream in,long total,Progress pr){ super(in); this.total=total; this.pr=pr; }
+        @Override public int read() throws java.io.IOException { int b=super.read(); if(b>=0) add(1); return b; }
+        @Override public int read(byte[] b,int o,int l) throws java.io.IOException { int r=super.read(b,o,l); if(r>0) add(r); return r; }
+        void add(long k){ n+=k; if(n-last>=64*1024){ last=n; try{ pr.on(n,total); }catch(Throwable ignored){} } }
+    }
+    /** Like httpReader, and tells how much of the answer has arrived (for "Updating 45%"). */
+    public static BufferedReader httpReader(String url,String ua,Progress pr) throws Exception {
+        if(pr==null) return httpReader(url,ua);
+        HttpURLConnection c=openFollowingRedirects(url,ua,null);
+        if(c.getResponseCode()>=400) bodyStream(c); // throws with the HTTP code
+        InputStream in=new CountIn(c.getInputStream(),c.getContentLengthLong(),pr);
+        if("gzip".equalsIgnoreCase(c.getContentEncoding())) in=new GZIPInputStream(in);
+        return new BufferedReader(new InputStreamReader(new BufferedInputStream(in,64*1024),StandardCharsets.UTF_8),64*1024);
+    }
     public static BufferedReader httpReader(String url) throws Exception { return httpReader(url,null); }
     public static BufferedReader httpReader(String url,String ua) throws Exception {
         return new BufferedReader(new InputStreamReader(bodyStream(openFollowingRedirects(url,ua,null)),StandardCharsets.UTF_8),64*1024);
@@ -869,6 +887,7 @@ public class Core {
     // ---- Xtream ----
     public static class Xtream {
         public final Playlist p;
+        public volatile Progress progress; // stream lists report how much has arrived
         public Xtream(Playlist p){this.p=p;}
         public String apiUrl(String action) throws Exception {
             String u=normServer(p.server)+"/player_api.php?username="+enc(p.user)+"&password="+enc(p.pass);
@@ -935,7 +954,7 @@ public class Core {
             List<Item> out=new ArrayList<>();
             String base=normServer(p.server);
             String userEnc=enc(p.user), passEnc=enc(p.pass);
-            try(JsonReader r=new JsonReader(httpReader(apiUrl(a),p.ua()))){
+            try(JsonReader r=new JsonReader(httpReader(apiUrl(a),p.ua(),progress))){
                 if(r.peek()!=JsonToken.BEGIN_ARRAY) return out;
                 r.beginArray();
                 while(r.hasNext()){
@@ -1174,6 +1193,9 @@ public class Core {
     public static List<Item> fetchM3u(String url,String ua) throws Exception {
         try(BufferedReader r=httpReader(url,ua)){ return parseM3u(r); }
     }
+    public static List<Item> fetchM3u(String url,String ua,Progress pr) throws Exception {
+        try(BufferedReader r=httpReader(url,ua,pr)){ return parseM3u(r); }
+    }
     public static List<Item> fetchM3uFile(String path) throws Exception {
         try(BufferedReader r=new BufferedReader(new InputStreamReader(
             new java.io.FileInputStream(path),StandardCharsets.UTF_8),64*1024)){ return parseM3u(r); }
@@ -1216,6 +1238,18 @@ public class Core {
             }
         }
         return out;
+    }
+    /** Like v1: an M3U link that is really an Xtream get.php link becomes an Xtream playlist
+        (expiry, movie info, series, guide). The link stays saved, shown on top and used if the
+        Xtream login does not answer. Returns true when the playlist changed. */
+    public static boolean adoptXtreamLink(Playlist p){
+        if(p==null||!"m3u".equals(p.type)||(p.m3uFile!=null&&!p.m3uFile.isEmpty())) return false;
+        Playlist x=playlistFromM3uUrl(p.m3u);
+        if(x==null||x.user.isEmpty()) return false;
+        p.type="xtream"; p.server=x.server; p.user=x.user; p.pass=x.pass;
+        String low=p.m3u.toLowerCase(java.util.Locale.ROOT);
+        p.streamType=low.contains("output=m3u8")||low.contains("output=hls")?"m3u8":"ts";
+        return true;
     }
     /** Parse get.php M3U URL into Xtream fields; returns null if not matching. */
     public static Playlist playlistFromM3uUrl(String url){

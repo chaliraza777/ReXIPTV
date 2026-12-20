@@ -277,10 +277,15 @@ public class MainActivity extends Activity {
         TextView b=text("IPTV",9,GOLD,true); b.setLetterSpacing(0.3f); nm.addView(b);
         top.addView(nm,new LinearLayout.LayoutParams(-2,-2));
         LinearLayout.LayoutParams cl=new LinearLayout.LayoutParams(-2,dp(32)); cl.leftMargin=dp(10); if(active!=null) top.addView(capsule(),cl);
-        if(active!=null&&active.expiry!=null&&!active.expiry.isEmpty()){ // expiry right after the playlist capsule
-            String[] ex=expiryShort(active.expiry); TextView et=text(ex[0],11,"1".equals(ex[1])?0xFFF87171:MUT,true); et.setPadding(dp(8),0,0,0); et.setMaxLines(2);
-            top.addView(et,new LinearLayout.LayoutParams(-2,-2)); }
-        top.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
+        if(active!=null){ // right after the playlist capsule: expiry, and under it Updating 45% / Update failed
+            LinearLayout ec=vbox(); ec.setPadding(dp(8),0,0,0);
+            if(active.expiry!=null&&!active.expiry.isEmpty()){
+                String[] ex=expiryShort(active.expiry); TextView et=text(ex[0].replace("\n"," · "),11,"1".equals(ex[1])?0xFFF87171:MUT,true);
+                et.setSingleLine(); et.setEllipsize(TextUtils.TruncateAt.END); ec.addView(et); }
+            capStatus=text("",11,MUT,true); capStatus.setSingleLine(); capStatus.setEllipsize(TextUtils.TruncateAt.END);
+            ec.addView(capStatus); updateCapStatus();
+            top.addView(ec,new LinearLayout.LayoutParams(0,-2,1)); }
+        else top.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
         top.addView(iconBtn(R.drawable.ic_search,"Search",v->push(this::showSearch)));
         top.addView(iconBtn(R.drawable.ic_settings,"Settings",v->push(this::showSettings)));
         return top;
@@ -1132,8 +1137,8 @@ public class MainActivity extends Activity {
             r.setBackground(round(failed?0x33E53935:(on?SURF2:SURF),dp(14),on?GOLD:0,1));
             LinearLayout tc=vbox();
             tc.addView(text(p.name,16,on?GOLD:TXT,true));
-            String sub="m3u".equals(p.type)?(p.m3uFileName.isEmpty()?p.m3u:p.m3uFileName):p.server;
-            TextView st=text(sub,13,MUT,false); st.setSingleLine(); st.setEllipsize(TextUtils.TruncateAt.END); st.setPadding(0,dp(3),0,0); tc.addView(st);
+            for(String line:playlistLines(p)){
+                TextView st=text(line,13,MUT,false); st.setSingleLine(); st.setEllipsize(TextUtils.TruncateAt.END); st.setPadding(0,dp(3),0,0); tc.addView(st); }
             String upd=p.updatedAt>0?df.format(new java.util.Date(p.updatedAt)):"never";
             String info=failed?"Update failed, latest version: "+upd:"Updated: "+upd+(p.expiry.isEmpty()?"":", expires: "+p.expiry)+(p.enabled?"":"  ·  Off");
             TextView it=text(info,12,failed?0xFFF87171:MUT,false); it.setPadding(0,dp(4),0,0); tc.addView(it);
@@ -1469,6 +1474,10 @@ public class MainActivity extends Activity {
             final TextView fl=fileLbl; onPicked=()->fl.setText("File: "+pickedName);
             help(form,"Provide a link to your playlist (it starts with http:// or https://), or select it from the file manager.");
         } else {
+            if(edit!=null&&!edit.m3u.isEmpty()){ // came from an M3U link: the link stays on top, Xtream under it (like v1)
+                url=line(form,"Link to the playlist",edit.m3u,InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
+                help(form,"This M3U link loads as Xtream, so expiry, movie info and series work. Change the link or the fields below.");
+            }
             user=line(form,"Username",edit==null?"":edit.user,InputType.TYPE_CLASS_TEXT);
             pass=line(form,"Password",edit==null?"":edit.pass,InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
             server=line(form,"Server address",edit==null?"":edit.server,InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
@@ -1516,13 +1525,25 @@ public class MainActivity extends Activity {
                 else { t.m3uFile=p.m3uFile; t.m3uFileName=p.m3uFileName; }
                 if(!u.matches("(?i)(https?|ftp)://.+")&&t.m3uFile.isEmpty()){ toast("Enter the playlist link or attach a file"); return; }
                 t.m3u=u; }
-            else { String sv2=Core.normServer(fServer.getText().toString().trim());
-                if(sv2.isEmpty()||fUser.getText().toString().trim().isEmpty()){ toast("Enter the server address and username"); return; }
-                t.server=sv2; t.user=fUser.getText().toString().trim(); t.pass=fPass.getText().toString(); }
+            else {
+                String lk=fUrl==null?"":fUrl.getText().toString().trim();
+                String old0=edit==null?"":edit.m3u;
+                Core.Playlist fromLink=!lk.isEmpty()&&!lk.equals(old0)?Core.playlistFromM3uUrl(lk):null;
+                if(!lk.isEmpty()&&!lk.equals(old0)&&fromLink==null){ // a plain M3U link now: load it as M3U
+                    if(!lk.matches("(?i)(https?|ftp)://.+")){ toast("Enter a link that starts with http:// or https://"); return; }
+                    t.type="m3u"; t.m3u=lk; t.m3uFile=""; t.m3uFileName="";
+                } else if(fromLink!=null){ t.m3u=lk; t.server=fromLink.server; t.user=fromLink.user; t.pass=fromLink.pass; }
+                else {
+                    String sv2=Core.normServer(fServer.getText().toString().trim());
+                    if(sv2.isEmpty()||fUser.getText().toString().trim().isEmpty()){ toast("Enter the server address and username"); return; }
+                    t.server=sv2; t.user=fUser.getText().toString().trim(); t.pass=fPass.getText().toString(); t.m3u=lk;
+                }
+            }
             String n=name.getText().toString().trim(); t.name=n.isEmpty()?(m3u?"M3U playlist":"My playlist"):n;
             t.enabled=p.enabled; t.defaultUa=ua.isChecked(); t.userAgent=uaField.getText().toString().trim(); t.updateFreq=p.updateFreq;
             t.enableChannels=p.enableChannels; t.enableMovies=p.enableMovies; t.enableSeries=p.enableSeries; t.streamType=p.streamType;
             t.archiveType=p.archiveType; t.archiveDuration=p.archiveDuration; t.loadEpg=p.loadEpg; t.useAllGuides=p.useAllGuides;
+            if(m3u) Core.adoptXtreamLink(t); // an Xtream get.php link becomes Xtream, the link stays on top (like v1)
             t.normalize();
             if(edit==null) playlists.add(t);
             store.savePlaylists(playlists);
@@ -1659,60 +1680,106 @@ public class MainActivity extends Activity {
             cats.putAll(cc); data.putAll(dd);
         }catch(Throwable t){ data.clear(); cats.clear(); }
     }
+    /** "Updating 45%" next to the playlist capsule while a list loads (−1 = not updating). */
+    volatile int updPct=-1; TextView capStatus;
+    void setPct(double v){ int n=(int)Math.max(0,Math.min(99,Math.round(v))); if(n==updPct) return; updPct=n; ui.post(this::updateCapStatus); }
+    static double frac(long read,long total){ return total>0?Math.min(1.0,(double)read/total):1-Math.exp(-read/(6.0*1024*1024)); }
+    void updateCapStatus(){
+        TextView t=capStatus; if(t==null) return;
+        Core.Playlist a=active; String txt=""; int col=MUT;
+        if(a!=null){
+            if(refreshing&&updPct>=0){ txt="Updating "+updPct+"%"; col=GOLD; }
+            else if(!a.lastError.isEmpty()){ txt="Update failed"; col=0xFFF87171; }
+            else if(a.updatedAt>0){
+                java.util.Calendar c=java.util.Calendar.getInstance(), u=java.util.Calendar.getInstance(); u.setTimeInMillis(a.updatedAt);
+                boolean today=c.get(java.util.Calendar.YEAR)==u.get(java.util.Calendar.YEAR)&&c.get(java.util.Calendar.DAY_OF_YEAR)==u.get(java.util.Calendar.DAY_OF_YEAR);
+                txt="Updated "+new java.text.SimpleDateFormat(today?"hh:mm a":"d MMM",Locale.US).format(new java.util.Date(a.updatedAt));
+            }
+        }
+        t.setText(txt); t.setTextColor(col); t.setVisibility(txt.isEmpty()?View.GONE:View.VISIBLE);
+    }
     void loadActive(boolean manual){
         if(active==null) return;
         if(refreshing&&!manual) return;
         final Core.Playlist p=active; final int gen=++loadGen;
         loading=data.isEmpty(); refreshing=true; // with a list on screen the update is silent
+        updPct=0;
         for(String k:new String[]{"movie","series","live"}) loadState.put(k,p.kindEnabled(k)?"Waiting…":"Off");
         if(manual) ui.post(()->toast("Updating in the background…")); // never in front: lists fill in as they arrive
         changed();
         io.execute(()->{
             try{
+                boolean ok;
+                // an M3U link that is an Xtream link loads as Xtream (expiry, movie info, series), like v1
+                if(Core.adoptXtreamLink(p)) store.savePlaylists(playlists);
                 if("xtream".equals(p.type)){
-                    Core.Xtream x=new Core.Xtream(p);
-                    JSONObject auth=x.auth();
-                    JSONObject u=auth.optJSONObject("user_info");
-                    String exp="";
-                    if(u!=null){ long e=u.optLong("exp_date",0); if(e>0) exp=new java.text.SimpleDateFormat("dd MMM yyyy",Locale.US).format(new java.util.Date(e*1000));
-                        String st=u.optString("status",""); if(!st.isEmpty()&&!st.equalsIgnoreCase("Active")) exp=st+(exp.isEmpty()?"":" · "+exp); }
-                    p.expiry=exp;
-                    for(String kind:new String[]{"movie","series","live"}){
-                        if(!p.kindEnabled(kind)) continue;
-                        loadState.put(kind,"Updating…"); changed();
-                        List<Core.Category> c=x.categories(kind);
-                        Map<String,String> names=new HashMap<>(); for(Core.Category cc:c) names.put(cc.id,cc.name);
-                        List<Core.Item> items=x.streams(kind,names);
+                    try{ ok=loadXtream(p,gen); }
+                    catch(Throwable xe){
                         if(gen!=loadGen) return;
-                        cats.put(kind,c); data.put(kind,items); loadState.put(kind,fmtN(items.size())); changed();
+                        if(p.m3u.isEmpty()) throw xe;
+                        ok=loadM3u(p,gen,p.m3u); // the Xtream login did not answer: the saved M3U link still works
                     }
-                } else {
-                    for(String k:new String[]{"movie","series","live"}) loadState.put(k,"Updating…"); changed();
-                    List<Core.Item> all=!p.m3uFile.isEmpty()?Core.fetchM3uFile(p.m3uFile):Core.fetchM3u(p.m3u,p.ua());
-                    if(gen!=loadGen) return;
-                    for(String kind:new String[]{"live","movie","series"}){
-                        List<Core.Item> items=new ArrayList<>(); Map<String,Core.Category> cm=new LinkedHashMap<>();
-                        for(Core.Item it:all) if(kind.equals(it.kind)){ items.add(it); if(!cm.containsKey(it.categoryId)) cm.put(it.categoryId,new Core.Category(it.categoryId,it.category)); }
-                        data.put(kind,items); cats.put(kind,new ArrayList<>(cm.values())); loadState.put(kind,fmtN(items.size()));
-                    }
-                }
+                } else ok=loadM3u(p,gen,null);
+                if(!ok) return;
                 p.updatedAt=System.currentTimeMillis(); p.lastError="";
                 store.savePlaylists(playlists);
                 if(gen==loadGen){
-                    computeHome(); loading=false; refreshing=false; changed(); ui.post(this::hideUpdating);
+                    computeHome(); loading=false; refreshing=false; updPct=-1; changed(); ui.post(this::hideUpdating);
                     if(manual) ui.post(()->toast("Playlist updated"));
                     saveList(p); // after the screen is free: a big list takes a while to write
                 }
             }catch(Throwable e){
                 if(gen!=loadGen) return;
-                p.lastError=String.valueOf(e.getMessage()); store.savePlaylists(playlists);
+                p.lastError=String.valueOf(e.getMessage()); if(p.lastError.isEmpty()) p.lastError="error"; store.savePlaylists(playlists);
                 ui.post(()->toast(data.isEmpty()?"Playlist could not load: "+e.getMessage():"Update failed, the saved list is still here"));
             }finally{
-                if(gen==loadGen){ refreshing=false; if(loading){ loading=false; changed(); ui.post(this::hideUpdating); } }
+                if(gen==loadGen){ refreshing=false; updPct=-1; if(loading){ loading=false; ui.post(this::hideUpdating); } changed(); }
             }
         });
     }
-    void changed(){ ui.post(()->{ dataVer++; if(!stack.isEmpty()) stack.get(stack.size()-1).ver=dataVer; if(overlayOn) drawUpdating(); if(onDataChanged!=null&&!overlayOn) onDataChanged.run(); }); }
+    boolean loadXtream(Core.Playlist p,int gen) throws Exception {
+        Core.Xtream x=new Core.Xtream(p);
+        JSONObject auth=x.auth();
+        JSONObject u=auth.optJSONObject("user_info");
+        if(u!=null&&u.has("auth")&&u.optInt("auth",1)==0) throw new Exception("The server refused the login");
+        if(u==null&&!p.m3u.isEmpty()) throw new Exception("No Xtream answer"); // converted M3U link: use the M3U list
+        String exp="";
+        if(u!=null){ long e=u.optLong("exp_date",0); if(e>0) exp=new java.text.SimpleDateFormat("dd MMM yyyy",Locale.US).format(new java.util.Date(e*1000));
+            String st=u.optString("status",""); if(!st.isEmpty()&&!st.equalsIgnoreCase("Active")) exp=st+(exp.isEmpty()?"":" · "+exp); }
+        p.expiry=exp;
+        setPct(5);
+        List<String> kinds=new ArrayList<>();
+        for(String kind:new String[]{"movie","series","live"}) if(p.kindEnabled(kind)) kinds.add(kind);
+        int n=Math.max(1,kinds.size());
+        for(int i=0;i<kinds.size();i++){
+            String kind=kinds.get(i);
+            final double base=5+90.0*i/n, share=90.0/n;
+            loadState.put(kind,"Updating…"); changed();
+            List<Core.Category> c=x.categories(kind);
+            setPct(base+share*0.1);
+            Map<String,String> names=new HashMap<>(); for(Core.Category cc:c) names.put(cc.id,cc.name);
+            x.progress=(r,t)->setPct(base+share*(0.1+0.85*frac(r,t)));
+            List<Core.Item> items=x.streams(kind,names);
+            x.progress=null;
+            if(gen!=loadGen) return false;
+            cats.put(kind,c); data.put(kind,items); loadState.put(kind,fmtN(items.size())); setPct(base+share); changed();
+        }
+        return true;
+    }
+    boolean loadM3u(Core.Playlist p,int gen,String link) throws Exception {
+        for(String k:new String[]{"movie","series","live"}) loadState.put(k,"Updating…"); changed();
+        setPct(3);
+        List<Core.Item> all=link==null&&!p.m3uFile.isEmpty()?Core.fetchM3uFile(p.m3uFile)
+            :Core.fetchM3u(link!=null?link:p.m3u,p.ua(),(r,t)->setPct(3+92*frac(r,t)));
+        if(gen!=loadGen) return false;
+        for(String kind:new String[]{"live","movie","series"}){
+            List<Core.Item> items=new ArrayList<>(); Map<String,Core.Category> cm=new LinkedHashMap<>();
+            for(Core.Item it:all) if(kind.equals(it.kind)){ items.add(it); if(!cm.containsKey(it.categoryId)) cm.put(it.categoryId,new Core.Category(it.categoryId,it.category)); }
+            data.put(kind,items); cats.put(kind,new ArrayList<>(cm.values())); loadState.put(kind,fmtN(items.size()));
+        }
+        return true;
+    }
+    void changed(){ ui.post(()->{ updateCapStatus(); dataVer++; if(!stack.isEmpty()) stack.get(stack.size()-1).ver=dataVer; if(overlayOn) drawUpdating(); if(onDataChanged!=null&&!overlayOn) onDataChanged.run(); }); }
 
     // ================= UPDATING SCREEN =================
     void showUpdating(){ ui.post(()->{ overlayOn=true; overlay.setAlpha(1f); overlay.setVisibility(View.VISIBLE); drawUpdating(); }); }
@@ -1788,14 +1855,24 @@ public class MainActivity extends Activity {
         ScrollView sv=new ScrollView(this); LinearLayout list=vbox(); sv.addView(list);
         for(Core.Playlist p:playlists){
             boolean on=active!=null&&p.id.equals(active.id);
-            LinearLayout r=hbox(); r.setGravity(Gravity.CENTER_VERTICAL); r.setPadding(dp(20),dp(12),dp(16),dp(12));
+            LinearLayout r=hbox(); r.setGravity(Gravity.CENTER_VERTICAL); r.setPadding(dp(20),dp(10),dp(6),dp(10));
             if(on) r.setBackgroundColor(SURF2); else r.setBackground(ripple());
             LinearLayout tc=vbox();
-            tc.addView(text(p.name,16,on?GOLD:TXT,on));
-            String sub="m3u".equals(p.type)?(p.m3uFileName.isEmpty()?p.m3u:p.m3uFileName):p.server;
-            TextView st=text(sub,13,MUT,false); st.setSingleLine(); st.setEllipsize(TextUtils.TruncateAt.END); st.setPadding(0,dp(3),0,0); tc.addView(st);
+            LinearLayout nameRow=hbox(); nameRow.setGravity(Gravity.CENTER_VERTICAL);
+            TextView nm=text(p.name,16,on?GOLD:TXT,on); nm.setSingleLine(); nm.setEllipsize(TextUtils.TruncateAt.END);
+            nameRow.addView(nm,new LinearLayout.LayoutParams(0,-2,1));
+            if(on){ ImageView ck=new ImageView(this); ck.setImageResource(R.drawable.ic_check); ck.setColorFilter(GOLD); nameRow.addView(ck,new LinearLayout.LayoutParams(dp(20),dp(20))); }
+            tc.addView(nameRow);
+            for(String line:playlistLines(p)){
+                TextView st=text(line,13,MUT,false); st.setSingleLine(); st.setEllipsize(TextUtils.TruncateAt.END); st.setPadding(0,dp(3),0,0); tc.addView(st); }
+            String state=playlistState(p);
+            if(!state.isEmpty()){ TextView ss=text(state,12,!p.lastError.isEmpty()?0xFFF87171:MUT,false); ss.setSingleLine(); ss.setEllipsize(TextUtils.TruncateAt.END); ss.setPadding(0,dp(3),0,0); tc.addView(ss); }
             r.addView(tc,new LinearLayout.LayoutParams(0,-2,1));
-            if(on){ ImageView ck=new ImageView(this); ck.setImageResource(R.drawable.ic_check); ck.setColorFilter(GOLD); r.addView(ck,new LinearLayout.LayoutParams(dp(24),dp(24))); }
+            // edit and update right on the row: no need to hold it
+            ImageView ed=iconBtn(R.drawable.ic_edit,"Edit "+p.name,v->{ d.dismiss(); push(()->showAddPlaylist(p,p.type)); });
+            ed.setColorFilter(TXT); r.addView(ed);
+            ImageView up=iconBtn(R.drawable.ic_refresh,"Update "+p.name,v->{ d.dismiss(); if(!on){ switchTo(p); go("home"); } loadActive(true); });
+            up.setColorFilter(GOLD); r.addView(up);
             r.setOnClickListener(v->{ d.dismiss(); if(!on){ switchTo(p); go("home"); } });
             r.setOnLongClickListener(v->{ d.dismiss(); playlistMenu(p); return true; });
             list.addView(r);
@@ -1813,6 +1890,20 @@ public class MainActivity extends Activity {
             android.view.WindowManager.LayoutParams a=w.getAttributes(); a.y=dp(58); w.setAttributes(a);
             w.setWindowAnimations(android.R.style.Animation_Dialog); }
         d.show();
+    }
+    /** The link on top; an M3U link that loads as Xtream also shows its Xtream server under it (like v1). */
+    List<String> playlistLines(Core.Playlist p){
+        List<String> l=new ArrayList<>();
+        if("m3u".equals(p.type)) l.add(p.m3uFileName.isEmpty()?p.m3u:p.m3uFileName);
+        else if(!p.m3u.isEmpty()){ l.add(p.m3u); l.add("Xtream  ·  "+p.server+"  ·  "+p.user); }
+        else l.add(p.server);
+        return l;
+    }
+    /** Expiry and, if the last update did not work, Update failed under it. */
+    String playlistState(Core.Playlist p){
+        String e=p.expiry.isEmpty()?"":"Expires "+p.expiry;
+        if(!p.lastError.isEmpty()) return e.isEmpty()?"Update failed":e+"  ·  Update failed";
+        return e;
     }
     void playlistSheet(){
         android.app.Dialog d=new android.app.Dialog(this); if(d.getWindow()!=null) d.getWindow().setWindowAnimations(android.R.style.Animation_Dialog);

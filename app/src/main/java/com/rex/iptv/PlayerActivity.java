@@ -120,7 +120,7 @@ public class PlayerActivity extends Activity {
         String q="";
         try{ androidx.media3.common.Format f=player==null?null:player.getVideoFormat();
             if(f!=null&&f.height>0) q=f.height+"p"; }catch(Throwable ignored){}
-        qualityBadge.setText(q); qualityBadge.setVisibility(q.isEmpty()?View.GONE:View.VISIBLE);
+        qualityBadge.setText(q); qualityBadge.setVisibility(View.GONE); // no quality on the video (Video & audio processing → Quality)
         badgeRow.setVisibility(pip||locked||!ready?View.GONE:View.VISIBLE);
         if(rocketBtn!=null) rocketBtn.setVisibility(pip||locked?View.GONE:View.VISIBLE);
     }
@@ -135,6 +135,10 @@ public class PlayerActivity extends Activity {
     LinearLayout downloadWrap; TextView downloadSizeView;
     long downloadSizeBytes=-1; boolean downloadSizeEstimated=false;
     String downloadSizeUrl="";
+    // Televizo-style panel: logo + title (landscape), programme, start/end time, buttons
+    static final int PANEL=0xFF24262D;
+    LinearLayout panel, menuRow; ImageView landLogo, subBtn, audioBtn, fsBtn; TextView landTitle, errAltBtn;
+    long liveStartMs=0, liveEndMs=0, stoppedAt=0;
 
     int dp(int v){ return Math.max(1,(int)(v*getResources().getDisplayMetrics().density*uiScreenScale)); }
     GradientDrawable bg(int color,int radius){ GradientDrawable d=new GradientDrawable(); d.setColor(color); d.setCornerRadius(dp(radius)); return d; }
@@ -344,6 +348,23 @@ public class PlayerActivity extends Activity {
         spinner=new ProgressBar(this);
         FrameLayout.LayoutParams slp=new FrameLayout.LayoutParams(dp(46),dp(46),Gravity.CENTER);
         videoFrame.addView(spinner,slp);
+        // Error card: small and in the middle, so swipes on the video still change the channel
+        errorBox=new LinearLayout(this); errorBox.setOrientation(LinearLayout.VERTICAL);
+        errorBox.setGravity(Gravity.CENTER_HORIZONTAL); errorBox.setPadding(dp(16),dp(12),dp(16),dp(12));
+        errorBox.setBackground(bg(0xF01C1D23,14)); errorBox.setVisibility(View.GONE);
+        TextView errTitle=tv("Channel is not playing",14,GOLD,true); errTitle.setGravity(Gravity.CENTER);
+        errorBox.addView(errTitle);
+        errView=tv("",12,MUTED,false); errView.setGravity(Gravity.CENTER); errView.setMaxLines(2);
+        errView.setMaxWidth(dp(300)); errView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        errView.setPadding(0,dp(4),0,dp(8)); errorBox.addView(errView);
+        LinearLayout errRow=new LinearLayout(this); errRow.setOrientation(LinearLayout.HORIZONTAL);
+        errRow.setGravity(Gravity.CENTER);
+        errRow.addView(errPill(R.drawable.ic_refresh,"Retry",v->{ triedAlternate=false; start(url,title,streamId); }));
+        errAltBtn=errPill(R.drawable.ic_tune,"TS / HLS",v->tryAlternate(true)); errRow.addView(errAltBtn);
+        errRow.addView(errPill(R.drawable.ic_back,"Back",v->{ exitToMini(); finish(); }));
+        errRow.addView(errPill(R.drawable.ic_next,"Next",v->{ lastStepAt=0; step(1); }));
+        errorBox.addView(errRow);
+        videoFrame.addView(errorBox,new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER));
         // Gesture overlay indicator (volume/brightness/channel)
         overlay=tv("",18,Color.WHITE,true); overlay.setGravity(Gravity.CENTER);
         // No background box: transparent text with a soft shadow only.
@@ -361,8 +382,8 @@ public class PlayerActivity extends Activity {
         clockView.setBackground(null); clockView.setPadding(dp(6),dp(3),dp(6),dp(3));
         clockView.setShadowLayer(dp(5),0,dp(1),0xE6000000);
         clockView.setVisibility(View.GONE);
-        FrameLayout.LayoutParams cklp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.RIGHT);
-        cklp.topMargin=dp(10); cklp.rightMargin=dp(10);
+        FrameLayout.LayoutParams cklp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.LEFT);
+        cklp.topMargin=dp(12); cklp.leftMargin=dp(22);
         videoFrame.addView(clockView,cklp);
         fsTimeView=tv("",13,GOLD,true);
         fsTimeView.setBackground(null); fsTimeView.setPadding(dp(6),dp(2),dp(6),dp(3));
@@ -371,22 +392,6 @@ public class PlayerActivity extends Activity {
         FrameLayout.LayoutParams ftlp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.RIGHT);
         ftlp.topMargin=dp(34); ftlp.rightMargin=dp(10);
         videoFrame.addView(fsTimeView,ftlp);
-        // Error box
-        errorBox=new LinearLayout(this); errorBox.setOrientation(LinearLayout.VERTICAL);
-        errorBox.setGravity(Gravity.CENTER); errorBox.setPadding(dp(24),dp(16),dp(24),dp(16));
-        errorBox.setBackgroundColor(0xE6121316); errorBox.setVisibility(View.GONE);
-        TextView errTitle=tv("Stream could not be played",17,GOLD,true); errTitle.setGravity(Gravity.CENTER);
-        errorBox.addView(errTitle);
-        errView=tv("",13,Color.WHITE,false); errView.setGravity(Gravity.CENTER);
-        errView.setPadding(0,dp(8),0,dp(4)); errorBox.addView(errView);
-        LinearLayout errRow=new LinearLayout(this); errRow.setOrientation(LinearLayout.HORIZONTAL);
-        errRow.setGravity(Gravity.CENTER);
-        errRow.addView(mkBtn("Retry",v->{ triedAlternate=false; start(url,title,streamId); }));
-        errRow.addView(mkBtn("TS / HLS",v->tryAlternate(true)));
-        errRow.addView(mkBtn("Next",v->step(1)));
-        errRow.addView(mkBtn("Back",v->finish()));
-        errorBox.addView(errRow);
-        videoFrame.addView(errorBox,new FrameLayout.LayoutParams(-1,-1));
         // small LIVE and quality badges on the video
         badgeRow=new LinearLayout(this); badgeRow.setOrientation(LinearLayout.HORIZONTAL);
         liveBadge=tv("● LIVE",10,Color.WHITE,true); liveBadge.setBackground(bg(0xE6DC2626,5));
@@ -433,63 +438,106 @@ public class PlayerActivity extends Activity {
         videoFrame.addView(centerPlay,new FrameLayout.LayoutParams(dp(76),dp(76),Gravity.CENTER));
         root.addView(videoFrame);
 
-        // Header: back + channel naam + PiP + channel list
+        // Header: back + channel name + Chromecast + PiP + ≡ menu (like the reference player)
         headerBar=new LinearLayout(this); headerBar.setOrientation(LinearLayout.HORIZONTAL);
         headerBar.setGravity(Gravity.CENTER_VERTICAL); headerBar.setBackgroundColor(SURFACE);
         headerBar.setPadding(dp(2),0,dp(4),0);
         headerBar.addView(iconBtn(R.drawable.ic_back,v->{ exitToMini(); finish(); }));
         titleView=tv("",15,Color.WHITE,true); titleView.setMaxLines(1);
         titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        titleView.setPadding(dp(6),0,0,0);
         headerBar.addView(titleView,new LinearLayout.LayoutParams(0,-2,1));
         castBtn=iconBtn(R.drawable.ic_cast,v->showCastPicker());
         castBtn.setContentDescription("Chromecast");
         headerBar.addView(castBtn);
         headerBar.addView(iconBtn(R.drawable.ic_pip,v->enterPip()));
-        headerBar.addView(iconBtn(R.drawable.ic_more,v->showPlayerMenu(v)));
+        View menuBtn=iconBtn(R.drawable.ic_compact,v->showPlayerMenu(v));
+        menuBtn.setContentDescription("Menu");
+        headerBar.addView(menuBtn);
         root.addView(headerBar,new FrameLayout.LayoutParams(-1,dp(46),Gravity.TOP));
 
-        // Neeche wala hissa: EPG info + controls + EPG list
+        // Below the video: one compact panel (programme, start/end time, buttons), then the guide
         belowCol=new LinearLayout(this); belowCol.setOrientation(LinearLayout.VERTICAL);
         belowCol.setBackgroundColor(BG);
-        infoBar=new LinearLayout(this); infoBar.setOrientation(LinearLayout.VERTICAL);
-        infoBar.setPadding(dp(14),dp(7),dp(14),0);
-        LinearLayout infoRow=new LinearLayout(this); infoRow.setOrientation(LinearLayout.HORIZONTAL);
-        infoTitle=tv("No data",13,Color.WHITE,true); infoTitle.setMaxLines(1);
+        // landscape only: the ≡ button floats above the panel on the right
+        menuRow=new LinearLayout(this); menuRow.setOrientation(LinearLayout.HORIZONTAL);
+        menuRow.setGravity(Gravity.END); menuRow.setPadding(0,0,dp(4),dp(6));
+        ImageView landMenu=iconBtn(R.drawable.ic_compact,v->showPlayerMenu(v));
+        landMenu.setContentDescription("Menu");
+        landMenu.setBackground(new RippleDrawable(ColorStateList.valueOf(0x40F5B800),bg(0x99121316,8),null));
+        landMenu.setLayoutParams(new LinearLayout.LayoutParams(dp(44),dp(40)));
+        menuRow.addView(landMenu);
+        menuRow.setVisibility(View.GONE);
+        belowCol.addView(menuRow);
+
+        panel=new LinearLayout(this); panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setBackgroundColor(PANEL);
+        infoBar=new LinearLayout(this); infoBar.setOrientation(LinearLayout.HORIZONTAL);
+        infoBar.setGravity(Gravity.CENTER_VERTICAL);
+        infoBar.setPadding(dp(14),dp(8),dp(14),0);
+        landLogo=new ImageView(this); landLogo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        landLogo.setBackground(bg(Color.WHITE,4)); landLogo.setPadding(dp(3),dp(3),dp(3),dp(3));
+        LinearLayout.LayoutParams llgp=new LinearLayout.LayoutParams(dp(46),dp(46)); llgp.rightMargin=dp(12);
+        infoBar.addView(landLogo,llgp); landLogo.setVisibility(View.GONE);
+        LinearLayout infoTexts=new LinearLayout(this); infoTexts.setOrientation(LinearLayout.VERTICAL);
+        landTitle=tv("",14,Color.WHITE,false); landTitle.setMaxLines(1);
+        landTitle.setEllipsize(android.text.TextUtils.TruncateAt.END); landTitle.setVisibility(View.GONE);
+        infoTexts.addView(landTitle);
+        infoTitle=tv("No data",14,Color.WHITE,false); infoTitle.setMaxLines(1);
         infoTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        infoRow.addView(infoTitle,new LinearLayout.LayoutParams(0,-2,1));
-        infoTime=tv("",12,GOLD,false); infoRow.addView(infoTime);
-        infoBar.addView(infoRow);
+        infoTexts.addView(infoTitle);
+        infoBar.addView(infoTexts,new LinearLayout.LayoutParams(0,-2,1));
+        infoTime=tv("",12,GOLD,false); // kept for old callers, not shown (no remaining time)
+        panel.addView(infoBar);
+
+        // Time row: live = programme start, bar, end; movies = position, seek bar, length
+        seekRow=new LinearLayout(this); seekRow.setOrientation(LinearLayout.HORIZONTAL);
+        seekRow.setGravity(Gravity.CENTER_VERTICAL);
+        seekRow.setPadding(dp(14),dp(6),dp(14),0);
+        posView=tv("",12,GOLD,false); seekRow.addView(posView);
+        seekBar=new SeekBar(this); seekBar.setMax(1000);
+        if(seekBar.getProgressDrawable()!=null)
+            seekBar.getProgressDrawable().setColorFilter(GOLD,android.graphics.PorterDuff.Mode.SRC_IN);
+        if(seekBar.getThumb()!=null)
+            seekBar.getThumb().setColorFilter(GOLD,android.graphics.PorterDuff.Mode.SRC_IN);
+        LinearLayout.LayoutParams sblp=new LinearLayout.LayoutParams(0,-2,1);
+        sblp.leftMargin=dp(6); sblp.rightMargin=dp(6);
+        seekRow.addView(seekBar,sblp);
         epgProgress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
-        epgProgress.setMax(100); epgProgress.setProgress(0);
+        epgProgress.setMax(1000); epgProgress.setProgress(0);
         if(epgProgress.getProgressDrawable()!=null)
             epgProgress.getProgressDrawable().setColorFilter(GOLD,android.graphics.PorterDuff.Mode.SRC_IN);
-        LinearLayout.LayoutParams plp=new LinearLayout.LayoutParams(-1,dp(3)); plp.topMargin=dp(5);
-        infoBar.addView(epgProgress,plp);
-        belowCol.addView(infoBar);
+        LinearLayout.LayoutParams eplp=new LinearLayout.LayoutParams(0,dp(3),1);
+        eplp.leftMargin=dp(14); eplp.rightMargin=dp(14);
+        seekRow.addView(epgProgress,eplp);
+        durView=tv("",12,GOLD,false); seekRow.addView(durView);
+        seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            public void onProgressChanged(SeekBar b,int prog,boolean fromUser){
+                if(fromUser&&player!=null&&player.getDuration()>0)
+                    posView.setText(Core.formatClock(player.getDuration()*prog/1000));
+            }
+            public void onStartTrackingTouch(SeekBar b){ seekDragging=true; if(fullscreen&&hideControls!=null) ui.removeCallbacks(hideControls); }
+            public void onStopTrackingTouch(SeekBar b){
+                seekDragging=false;
+                if(player!=null&&player.getDuration()>0){
+                    player.seekTo(player.getDuration()*b.getProgress()/1000);
+                    saveResumeNow();
+                }
+                if(fullscreen) scheduleHideControls();
+            }
+        });
+        panel.addView(seekRow);
 
+        // Buttons: play / pause on the left, the rest on the right
         controlsRow=new LinearLayout(this); controlsRow.setOrientation(LinearLayout.HORIZONTAL);
         controlsRow.setGravity(Gravity.CENTER_VERTICAL);
-        controlsRow.setPadding(dp(6),dp(2),dp(6),dp(2));
+        controlsRow.setPadding(dp(8),dp(2),dp(8),dp(6));
         playBtn=iconBtn(R.drawable.ic_pause,v->togglePlay());
-        playBtn.setColorFilter(0xFF16181D);
-        playBtn.setBackground(new RippleDrawable(ColorStateList.valueOf(0x40FFFFFF),bg(GOLD,19),null));
-        controlsRow.addView(iconBtn(R.drawable.ic_prev,v->step(-1)));
+        playBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(44),dp(44)));
         controlsRow.addView(playBtn);
-        controlsRow.addView(iconBtn(R.drawable.ic_next,v->step(1)));
         View sp=new View(this); controlsRow.addView(sp,new LinearLayout.LayoutParams(0,1,1));
-        // landscape quick buttons beside (i): speed in one tap, audio language, CC, quality, tools
-        quickRow=new LinearLayout(this); quickRow.setGravity(Gravity.CENTER_VERTICAL);
-        speedPill=quickPill(0,speedText(),v->{ float[] c={1f,1.25f,1.5f,2f}; int k=0; for(int q=0;q<c.length;q++) if(c[q]==speed) k=q;
-            speed=c[(k+1)%c.length]; saveBound("speed",String.valueOf(speed)); if(player!=null) player.setPlaybackSpeed(speed); speedPill.setText(speedText()); scheduleHideControls(); });
-        quickRow.addView(speedPill);
-        quickRow.addView(quickPill(R.drawable.ic_audio,"",v->pickTrack(C.TRACK_TYPE_AUDIO,"Audio language")));
-        quickRow.addView(quickPill(R.drawable.ic_subtitle,"",v->pickTrack(C.TRACK_TYPE_TEXT,"Subtitles")));
-        quickRow.addView(quickPill(R.drawable.ic_tune,"",v->pickQuality()));
-        quickRow.addView(quickPill(R.drawable.ic_grid,"",v->showTools()));
-        quickRow.setVisibility(View.GONE);
-        controlsRow.addView(quickRow);
         infoBtn=iconBtn(R.drawable.ic_info,v->showInfo()); controlsRow.addView(infoBtn);
-        // Download button ke neeche size (MB) bhi dikhta hai
+        // Download button (movies / episodes) with the size under it
         downloadWrap=new LinearLayout(this);
         downloadWrap.setOrientation(LinearLayout.VERTICAL);
         downloadWrap.setGravity(Gravity.CENTER);
@@ -504,45 +552,14 @@ public class PlayerActivity extends Activity {
         downloadWrap.addView(downloadSizeView,dslp);
         controlsRow.addView(downloadWrap);
         favBtn=iconBtn(R.drawable.ic_heart_border,v->toggleFav()); controlsRow.addView(favBtn);
-        muteBtn=iconBtn(R.drawable.ic_volume,v->showAudioMenu(v));
-        muteBtn.setContentDescription("Audio");
-        muteBtn.setOnLongClickListener(v->{ toggleMute(); return true; });
-        controlsRow.addView(muteBtn);
-        aspectBtn=iconBtn(R.drawable.ic_aspect,v->cycleAspect()); controlsRow.addView(aspectBtn);
-        controlsRow.addView(iconBtn(R.drawable.ic_fullscreen,v->toggleFullscreen()));
-        // (added after the seek bar below: title + time, seek bar, then the buttons)
-
-        // Seek row for movies/episodes: position, bar, duration (resume progress)
-        seekRow=new LinearLayout(this); seekRow.setOrientation(LinearLayout.HORIZONTAL);
-        seekRow.setGravity(Gravity.CENTER_VERTICAL);
-        seekRow.setPadding(dp(14),dp(4),dp(14),dp(2));
-        posView=tv("0:00",12,GOLD,false); seekRow.addView(posView);
-        seekBar=new SeekBar(this); seekBar.setMax(1000);
-        if(seekBar.getProgressDrawable()!=null)
-            seekBar.getProgressDrawable().setColorFilter(GOLD,android.graphics.PorterDuff.Mode.SRC_IN);
-        if(seekBar.getThumb()!=null)
-            seekBar.getThumb().setColorFilter(GOLD,android.graphics.PorterDuff.Mode.SRC_IN);
-        LinearLayout.LayoutParams sblp=new LinearLayout.LayoutParams(0,-2,1);
-        sblp.leftMargin=dp(8); sblp.rightMargin=dp(8);
-        seekRow.addView(seekBar,sblp);
-        durView=tv("0:00",12,MUTED,false); seekRow.addView(durView);
-        seekRow.setVisibility(View.GONE);
-        seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
-            public void onProgressChanged(SeekBar b,int prog,boolean fromUser){
-                if(fromUser&&player!=null&&player.getDuration()>0)
-                    posView.setText(Core.formatClock(player.getDuration()*prog/1000));
-            }
-            public void onStartTrackingTouch(SeekBar b){ seekDragging=true; }
-            public void onStopTrackingTouch(SeekBar b){
-                seekDragging=false;
-                if(player!=null&&player.getDuration()>0){
-                    player.seekTo(player.getDuration()*b.getProgress()/1000);
-                    saveResumeNow();
-                }
-            }
-        });
-        belowCol.addView(seekRow);
-        belowCol.addView(controlsRow);
+        subBtn=iconBtn(R.drawable.ic_subtitle,v->pickTrack(C.TRACK_TYPE_TEXT,"Subtitles"));
+        subBtn.setContentDescription("Subtitles"); controlsRow.addView(subBtn);
+        audioBtn=iconBtn(R.drawable.ic_audio,v->pickTrack(C.TRACK_TYPE_AUDIO,"Audio track"));
+        audioBtn.setContentDescription("Audio track"); controlsRow.addView(audioBtn);
+        fsBtn=iconBtn(R.drawable.ic_fullscreen,v->toggleFullscreen());
+        fsBtn.setContentDescription("Full screen"); controlsRow.addView(fsBtn);
+        panel.addView(controlsRow);
+        belowCol.addView(panel);
 
         // Episodes below the portrait player: season chips + episode list
         episodePanel=new LinearLayout(this); episodePanel.setOrientation(LinearLayout.VERTICAL);
@@ -565,7 +582,7 @@ public class PlayerActivity extends Activity {
 
         epgScroll=new ScrollView(this);
         epgView=tv("EPG not available",13,MUTED,false);
-        epgView.setPadding(dp(14),dp(8),dp(14),dp(16)); epgView.setLineSpacing(dp(2),1f);
+        epgView.setPadding(dp(14),dp(10),dp(14),dp(16)); epgView.setLineSpacing(dp(2),1f);
         epgScroll.addView(epgView);
         belowCol.addView(epgScroll,new LinearLayout.LayoutParams(-1,0,1));
         root.addView(belowCol);
@@ -636,6 +653,17 @@ public class PlayerActivity extends Activity {
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);
         lp.leftMargin=dp(4); lp.rightMargin=dp(4); lp.topMargin=dp(8); b.setLayoutParams(lp);
         return b;
+    }
+    /** Small pill for the error card: icon + short word, all four fit on one line. */
+    TextView errPill(int icon,String label,View.OnClickListener l){
+        TextView t=tv(label,12,Color.WHITE,true); t.setGravity(Gravity.CENTER);
+        t.setPadding(dp(10),dp(7),dp(11),dp(7)); t.setSingleLine(); t.setFocusable(true);
+        android.graphics.drawable.Drawable d=getDrawable(icon);
+        if(d!=null){ d=d.mutate(); d.setTint(GOLD); d.setBounds(0,0,dp(15),dp(15)); t.setCompoundDrawables(d,null,null,null); t.setCompoundDrawablePadding(dp(5)); }
+        t.setBackground(new RippleDrawable(ColorStateList.valueOf(0x40F5B800),bgStroke(0xFF2A2C34,0xFF3A3C45,16),null));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,-2); lp.leftMargin=dp(3); lp.rightMargin=dp(3);
+        t.setLayoutParams(lp); t.setOnClickListener(l);
+        return t;
     }
     String boundKey(String k){
         return "Current playlist".equals(store.pref("video_binding","Current playlist"))
@@ -750,6 +778,7 @@ public class PlayerActivity extends Activity {
     }
     @Override protected void onStop(){
         super.onStop();
+        if(player!=null&&!isChangingConfigurations()) stoppedAt=System.currentTimeMillis();
         // PiP window closed (or app left without PiP): no sound in the background
         if(player!=null&&!isChangingConfigurations()){
             // the call screen covered the player: keep the video going (muted), it is not leaving the app
@@ -778,29 +807,49 @@ public class PlayerActivity extends Activity {
         if(land) root.setPadding(0,0,0,0);
         int w=getResources().getDisplayMetrics().widthPixels;
         int h=getResources().getDisplayMetrics().heightPixels;
+        if(fsBtn!=null) fsBtn.setImageResource(land?R.drawable.ic_fullscreen_exit:R.drawable.ic_fullscreen);
+        if(badgeRow!=null&&badgeRow.getLayoutParams() instanceof FrameLayout.LayoutParams){ // under the clock in landscape
+            FrameLayout.LayoutParams bl=(FrameLayout.LayoutParams)badgeRow.getLayoutParams();
+            bl.topMargin=land?dp(42):dp(8); bl.leftMargin=land?dp(22):dp(8); badgeRow.setLayoutParams(bl); }
+        styleInfoTitle();
+        // the video uses the whole screen in landscape, also beside a camera notch
+        try{ if(Build.VERSION.SDK_INT>=28){ WindowManager.LayoutParams wl=getWindow().getAttributes();
+            wl.layoutInDisplayCutoutMode=land?WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                :WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;
+            getWindow().setAttributes(wl); } }catch(Throwable ignored){}
         if(land){
             headerBar.setVisibility(View.GONE);
-            infoBar.setVisibility(View.GONE);
             epgScroll.setVisibility(View.GONE);
             episodePanel.setVisibility(View.GONE);
             videoFrame.setLayoutParams(new FrameLayout.LayoutParams(-1,-1));
-            FrameLayout.LayoutParams blp=new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM);
+            // a floating rounded panel at the bottom middle (logo, name, programme, time, buttons)
+            int lw=Math.max(w,h);
+            int pw=Math.min(dp(760),(int)(lw*0.80f));
+            FrameLayout.LayoutParams blp=new FrameLayout.LayoutParams(pw,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);
+            blp.bottomMargin=dp(12);
             belowCol.setLayoutParams(blp);
-            belowCol.setBackgroundColor(0xB3121316);
-            belowCol.setVisibility(controlsShown?View.VISIBLE:View.GONE);
-            if(quickRow!=null){ quickRow.setVisibility(View.VISIBLE); if(speedPill!=null) speedPill.setText(speedText()); }
-            if(infoBtn!=null) infoBtn.setVisibility(View.GONE); if(aspectBtn!=null) aspectBtn.setVisibility(View.GONE);
+            belowCol.setBackgroundColor(Color.TRANSPARENT);
+            panel.setBackground(bg(0xE6262830,14));
+            menuRow.setVisibility(View.VISIBLE);
+            landTitle.setVisibility(View.VISIBLE);
+            landLogo.setVisibility(logo!=null&&!logo.isEmpty()?View.VISIBLE:View.GONE);
+            infoBar.setVisibility(View.VISIBLE);
+            belowCol.setVisibility(controlsShown&&!locked?View.VISIBLE:View.GONE);
             getWindow().getDecorView().setSystemUiVisibility(
                 View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                |View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
-            scheduleHideControls();
+                |View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN|View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                |View.SYSTEM_UI_FLAG_LAYOUT_STABLE|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+            if(controlsShown) scheduleHideControls();
         } else {
-            if(quickRow!=null) quickRow.setVisibility(View.GONE);
-            if(infoBtn!=null) infoBtn.setVisibility(View.VISIBLE); if(aspectBtn!=null) aspectBtn.setVisibility(View.VISIBLE);
-            headerBar.setVisibility(View.VISIBLE);
+            menuRow.setVisibility(View.GONE);
+            landTitle.setVisibility(View.GONE);
+            landLogo.setVisibility(View.GONE);
+            panel.setBackgroundColor(PANEL);
+            headerBar.setVisibility(locked?View.GONE:View.VISIBLE);
             infoBar.setVisibility(View.VISIBLE);
             refreshBelow();
-            int videoH=Math.min(w*9/16,h/2);
+            int pw=Math.min(w,h), ph=Math.max(w,h);
+            int videoH=Math.min(pw*9/16,ph/2);
             FrameLayout.LayoutParams vlp=new FrameLayout.LayoutParams(-1,videoH);
             vlp.topMargin=dp(46);
             videoFrame.setLayoutParams(vlp);
@@ -808,16 +857,33 @@ public class PlayerActivity extends Activity {
             blp.topMargin=dp(46)+videoH;
             belowCol.setLayoutParams(blp);
             belowCol.setBackgroundColor(BG);
-            belowCol.setVisibility(View.VISIBLE);
+            belowCol.setVisibility(locked?View.GONE:View.VISIBLE);
+            controlsShown=true;
             getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
             if(hideControls!=null) ui.removeCallbacks(hideControls);
+            root.requestApplyInsets();
+        }
+    }
+    /** Portrait: the programme (movies: their name). Landscape: name on top in white, programme under it in gold. */
+    void styleInfoTitle(){
+        if(infoTitle==null) return;
+        infoTitle.setTextColor(fullscreen?GOLD:Color.WHITE);
+        infoTitle.setTextSize((fullscreen?13:14)*uiTextScale);
+        if(isVod()){
+            String t=title==null?"":title;
+            String label=catchup?"Catch-up":hasEpisodes()?Core.episodeLabel(seasonAt(qIndex),episodeAt(qIndex)):"Movie";
+            infoTitle.setText(fullscreen?label:(t.isEmpty()?label:t));
         }
     }
     void scheduleHideControls(){
         if(hideControls!=null) ui.removeCallbacks(hideControls);
-        hideControls=()->{ if(fullscreen){ controlsShown=false; belowCol.setVisibility(View.GONE); } };
+        hideControls=()->{ if(fullscreen&&!seekDragging){ controlsShown=false; belowCol.setVisibility(View.GONE); } };
         int secs=Core.infoPanelSeconds(store.pref("info_panel_duration","4 seconds"));
         if(secs>0) ui.postDelayed(hideControls,Math.min(3,secs)*1000L); // controls stay 3 seconds at most
+    }
+    void showControlsBriefly(){
+        if(!fullscreen||locked) return;
+        controlsShown=true; belowCol.setVisibility(View.VISIBLE); scheduleHideControls();
     }
     void toggleFullscreen(){
         if(fullscreen){
@@ -863,8 +929,12 @@ public class PlayerActivity extends Activity {
     void refreshBelow(){
         boolean eps=hasEpisodes();
         episodePanel.setVisibility(eps&&!fullscreen?View.VISIBLE:View.GONE);
-        epgScroll.setVisibility(eps?View.GONE:View.VISIBLE);
-        seekRow.setVisibility(isVod()?View.VISIBLE:View.GONE);
+        // landscape: only the floating panel (a guide list here stretched the panel over the video after a channel change)
+        epgScroll.setVisibility(eps||fullscreen?View.GONE:View.VISIBLE);
+        // one time row for both: movies get the seek bar, live gets the programme bar
+        seekRow.setVisibility(View.VISIBLE);
+        seekBar.setVisibility(isVod()?View.VISIBLE:View.GONE);
+        epgProgress.setVisibility(isVod()?View.GONE:View.VISIBLE);
         if(eps){ buildSeasonChips(); episodeAdapter.refilter(); }
     }
     void buildSeasonChips(){
@@ -1132,7 +1202,7 @@ public class PlayerActivity extends Activity {
         String sid=streamId;
         start(u,(prog[3].isEmpty()?"Catch-up":prog[3]),sid);
         catchup=true; // after start(): start() resets per-stream state
-        refreshBelow();
+        refreshBelow(); styleInfoTitle();
         showOverlay("Catch-up: "+prog[0]);
     }
     void backToLive(){
@@ -1194,6 +1264,29 @@ public class PlayerActivity extends Activity {
             if(u!=null&&qUrls!=null){ int i=qUrls.indexOf(u); if(i>=0&&i!=qIndex) playQueueIndex(i); }
         }
     }
+    static final java.text.SimpleDateFormat HM=new java.text.SimpleDateFormat("hh:mm a",java.util.Locale.US);
+    /** Live: programme start and end around the bar. With no guide, the current hour (like the reference player). */
+    void setLiveSlot(long startMs,long endMs){
+        liveStartMs=startMs; liveEndMs=endMs; updateLiveBar();
+    }
+    void setDefaultLiveSlot(){
+        java.util.Calendar c=java.util.Calendar.getInstance();
+        c.set(java.util.Calendar.MINUTE,0); c.set(java.util.Calendar.SECOND,0); c.set(java.util.Calendar.MILLISECOND,0);
+        long s0=c.getTimeInMillis(); setLiveSlot(s0,s0+3600_000L);
+    }
+    void updateLiveBar(){
+        if(posView==null||!isLiveNow()) return;
+        long now=System.currentTimeMillis();
+        if(liveEndMs<=liveStartMs||now>=liveEndMs){ // programme over: next hour block
+            java.util.Calendar c=java.util.Calendar.getInstance();
+            c.set(java.util.Calendar.MINUTE,0); c.set(java.util.Calendar.SECOND,0); c.set(java.util.Calendar.MILLISECOND,0);
+            liveStartMs=c.getTimeInMillis(); liveEndMs=liveStartMs+3600_000L;
+        }
+        posView.setText(HM.format(new java.util.Date(liveStartMs)));
+        durView.setText(HM.format(new java.util.Date(liveEndMs)));
+        long span=Math.max(1,liveEndMs-liveStartMs);
+        epgProgress.setProgress((int)Math.max(0,Math.min(1000,(now-liveStartMs)*1000/span)));
+    }
     void startProgressTick(){
         if(progressTick!=null) ui.removeCallbacks(progressTick);
         progressTick=new Runnable(){ public void run(){
@@ -1204,11 +1297,8 @@ public class PlayerActivity extends Activity {
                     if(abB>0&&pos>=abB&&abA>=0){ player.seekTo(abA); pos=abA; }
                     if(stopAt>0&&System.currentTimeMillis()>=stopAt){ stopAt=0; player.pause(); showOverlay("Stop timer: paused"); }
                     if(!seekDragging) seekBar.setProgress((int)(pos*1000/dur));
-                    posView.setText(Core.formatClock(pos));
-                    durView.setText(Core.formatRemaining(pos,dur));
-                    infoTime.setText(Core.formatClock(pos)+" / "+Core.formatClock(dur)
-                        +"  •  "+Core.formatRemaining(pos,dur));
-                    updateFsTime();
+                    if(!seekDragging) posView.setText(Core.formatClock(pos));
+                    durView.setText(Core.formatClock(dur));
                     // movies / episodes have the seek bar: no second progress line
                     if(epgProgress.getVisibility()!=View.GONE) epgProgress.setVisibility(View.GONE);
                     updateNextAndSkip(pos,dur);
@@ -1229,6 +1319,7 @@ public class PlayerActivity extends Activity {
                     if(episodePanel.getVisibility()==View.VISIBLE) episodeAdapter.notifyDataSetChanged();
                 }
             }
+            else if(isLiveNow()) updateLiveBar();
             ui.postDelayed(this,1000);
         }};
         ui.postDelayed(progressTick,1000);
@@ -1321,26 +1412,18 @@ public class PlayerActivity extends Activity {
                     long seek=(long)(dx/vw*120000); // full swipe ~2 minute
                     player.seekTo(Math.max(0,player.getCurrentPosition()+seek));
                     showOverlay((seek>=0?"+":"")+(seek/1000)+"s");
-                } else if(gMode==0&&now-gDownT<300){
-                    if(now-lastTapT<350&&Math.abs(x-lastTapX)<dp(80)){
-                        // double tap: left quarter back, right quarter forward (live: channel), middle half pause / play
-                        if(pendingTap!=null){ ui.removeCallbacks(pendingTap); pendingTap=null; }
-                        boolean left=x<vw*0.25f, right=x>vw*0.75f;
-                        if(!left&&!right) togglePlay();
-                        else if(kind!=null&&isLiveNow()) step(right?1:-1);
-                        else if(player!=null){
-                            int stepS=Core.rewindSeconds(store.pref("rewind_step","10 seconds"));
-                            player.seekTo(Math.max(0,player.getCurrentPosition()+(right?stepS*1000L:-stepS*1000L)));
-                            showOverlay((right?"+":"-")+stepS+"s");
-                        }
-                        lastTapT=0;
-                    } else {
-                        lastTapT=now; lastTapX=x;
-                        // one tap: show / hide the controls (waits a moment in case it becomes a double tap)
-                        pendingTap=()->{ pendingTap=null;
-                            if(fullscreen){ controlsShown=!controlsShown; belowCol.setVisibility(controlsShown?View.VISIBLE:View.GONE); if(controlsShown) scheduleHideControls(); } };
-                        ui.postDelayed(pendingTap,300);
-                    }
+                } else if(gMode==0&&now-gDownT<350){
+                    // one tap, no double taps: the middle pauses / plays (like Televizo),
+                    // the sides show or hide the controls
+                    boolean middle=x>vw*0.3f&&x<vw*0.7f&&y>vh*0.2f&&y<vh*0.8f;
+                    if(middle&&player!=null&&errorBox.getVisibility()!=View.VISIBLE){
+                        togglePlay(); showCenter();
+                        if(fullscreen) showControlsBriefly();
+                    } else if(fullscreen){
+                        controlsShown=!controlsShown;
+                        belowCol.setVisibility(controlsShown?View.VISIBLE:View.GONE);
+                        if(controlsShown) scheduleHideControls();
+                    } else showCenter();
                 }
                 gMode=0;
                 return true;
@@ -1448,7 +1531,7 @@ public class PlayerActivity extends Activity {
             public void onIsPlayingChanged(boolean playing){
                 if(!isFinishing()&&!isDestroyed()){ playBtn.setImageResource(playing?R.drawable.ic_pause:R.drawable.ic_play);
                     if(centerPlay!=null){ centerPlay.setImageResource(playing?R.drawable.ic_pause:R.drawable.ic_play);
-                        if(!playing&&ready&&!locked){ centerPlay.setAlpha(1f); centerPlay.setVisibility(View.VISIBLE); } else if(playing&&centerPlay.getVisibility()==View.VISIBLE) showCenter(); } }
+                        if(!playing&&ready&&!locked&&errorBox.getVisibility()!=View.VISIBLE){ centerPlay.setAlpha(1f); centerPlay.setVisibility(View.VISIBLE); } else if(playing&&centerPlay.getVisibility()==View.VISIBLE) showCenter(); } }
             }
             public void onAudioSessionIdChanged(int sid){ applyBoost(); }
             public void onVideoSizeChanged(androidx.media3.common.VideoSize vs){ updateBadges(); }
@@ -1491,8 +1574,12 @@ public class PlayerActivity extends Activity {
         url=u; title=t; streamId=sid; ready=false;
         titleView.setText(seriesTitle!=null&&hasEpisodes()
             ?seriesTitle+" — "+(t==null?"":t):(t==null?"":t));
-        infoTitle.setText(isVod()?(t==null?"No data":t):"No data");
+        infoTitle.setText("No data");
+        if(landTitle!=null) landTitle.setText(titleView.getText());
+        styleInfoTitle();
+        if(landLogo!=null){ landLogo.setImageDrawable(null); if(logo!=null&&!logo.isEmpty()) loadThumb(logo,landLogo); }
         infoTime.setText(""); epgProgress.setProgress(0);
+        if(!isVod()) setDefaultLiveSlot(); else { posView.setText(""); durView.setText(""); seekBar.setProgress(0); }
         if(!hasEpisodes()){ epgView.setText("EPG not available"); epgView.setTextColor(MUTED); epgView.setOnClickListener(null); }
         refreshBelow();
         updateDownloadBtn();
@@ -1664,7 +1751,25 @@ public class PlayerActivity extends Activity {
     void showError(String msg){
         if(isFinishing()||isDestroyed()) return;
         ready=false; spinner.setVisibility(View.GONE);
-        errView.setText(msg); errorBox.setVisibility(View.VISIBLE);
+        // the pause/play circle sat over the Next button and took its taps: hide it with the card
+        if(hideCenter!=null) ui.removeCallbacks(hideCenter);
+        if(centerPlay!=null){ centerPlay.animate().cancel(); centerPlay.setVisibility(View.GONE); }
+        String m=msg==null?"":msg.trim();
+        int nl=m.indexOf('\n'); if(nl>0) m=m.substring(0,nl);   // one short line, the buttons say the rest
+        String up=m.toUpperCase(java.util.Locale.ROOT);
+        if(up.contains("BAD_HTTP_STATUS")) m="The server refused this channel (offline or busy)";
+        else if(up.contains("TIMEOUT")||up.contains("CONNECTION_FAILED")) m="The server did not answer in time";
+        else if(up.contains("PARSING")||up.contains("DECODER")||up.contains("DECODING")) m="This stream format did not open, try "+(Core.alternateUrl(url)==null?"Retry":"TS / HLS");
+        if(m.startsWith("Stream error: ")){ m=m.substring(14).replace("ERROR_CODE_","").replace('_',' ').toLowerCase(java.util.Locale.ROOT);
+            if(!m.isEmpty()) m=Character.toUpperCase(m.charAt(0))+m.substring(1); }
+        errView.setText(m);
+        if(errAltBtn!=null){
+            String alt=Core.alternateUrl(url);
+            errAltBtn.setVisibility(alt==null?View.GONE:View.VISIBLE);
+            if(alt!=null) errAltBtn.setText(alt.toLowerCase(java.util.Locale.ROOT).contains(".m3u8")?"HLS":"TS");
+        }
+        errorBox.setVisibility(View.VISIBLE);
+        if(fullscreen) showControlsBriefly();
     }
     void step(int dir){
         if(qUrls==null||qUrls.isEmpty()){ showOverlay("No channel list"); return; }
@@ -1690,6 +1795,8 @@ public class PlayerActivity extends Activity {
     }
     void togglePlay(){
         if(player==null) return;
+        if(staleLive&&isLiveNow()&&!player.isPlaying()){ staleLive=false; start(url,title,streamId); return; } // paused live: play from now
+        staleLive=false;
         if(player.isPlaying()) player.pause(); else player.play();
         updatePipActions();
         if(fullscreen) scheduleHideControls();
@@ -1704,15 +1811,10 @@ public class PlayerActivity extends Activity {
             fsTimeView.setVisibility(View.GONE);
             return;
         }
-        clockView.setText(new java.text.SimpleDateFormat("hh:mm a",java.util.Locale.US)
+        clockView.setText(new java.text.SimpleDateFormat("hh:mm",java.util.Locale.US)
             .format(new java.util.Date()));
         clockView.setVisibility(View.VISIBLE);
-        String rem="";
-        if(player!=null&&isVod()&&player.getDuration()>0)
-            rem=Core.formatRemaining(player.getCurrentPosition(),player.getDuration())
-                +"";
-        fsTimeView.setText(rem);
-        fsTimeView.setVisibility(rem.isEmpty()?View.GONE:View.VISIBLE);
+        fsTimeView.setVisibility(View.GONE); // no remaining time (start / end are on the panel)
     }
     void updateCastIcon(){
         if(castBtn!=null)
@@ -1849,7 +1951,7 @@ public class PlayerActivity extends Activity {
     void toggleMute(){
         muted=!muted;
         if(player!=null) player.setVolume(muted?0f:1f);
-        muteBtn.setImageResource(muted?R.drawable.ic_volume_off:R.drawable.ic_volume);
+        if(muteBtn!=null) muteBtn.setImageResource(muted?R.drawable.ic_volume_off:R.drawable.ic_volume);
         showOverlay(muted?"Mute":"Sound on");
     }
     void updateFavIcon(){
@@ -1928,7 +2030,10 @@ public class PlayerActivity extends Activity {
             {R.drawable.ic_info,"Info","",(Runnable)this::showStreamInfo},
         };
         int cw=(Math.min(getResources().getDisplayMetrics().widthPixels-dp(48),dp(380))-dp(20))/4;
-        for(Object[] x:it){
+        java.util.List<Object[]> items=new java.util.ArrayList<>(java.util.Arrays.asList(it));
+        if(isLiveNow()&&qUrls!=null&&qUrls.size()>1) items.add(new Object[]{R.drawable.ic_grid,"Multi-view","",(Runnable)this::startMultiView});
+        if(hasEpisodes()&&!isLocalFile()) items.add(new Object[]{R.drawable.ic_download,"Download season","",(Runnable)this::downloadSeason});
+        for(Object[] x:items){
             LinearLayout c=new LinearLayout(this); c.setOrientation(LinearLayout.VERTICAL); c.setGravity(Gravity.CENTER_HORIZONTAL); c.setPadding(dp(2),dp(8),dp(2),dp(8));
             c.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33F5B800),null,bg(Color.WHITE,12)));
             FrameLayout ic=new FrameLayout(this); ic.setBackground(bg(0xFF2A2C34,14)); ic.addView(smallIcon((Integer)x[0],GOLD,20),new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER));
@@ -1970,29 +2075,58 @@ public class PlayerActivity extends Activity {
         showDialogSafe(new AlertDialog.Builder(this,R.style.Theme_ReX_Dialog).setTitle("Stop playing after").setItems(o,(dd,w)->{
             stopAt=m[w]==0?0:System.currentTimeMillis()+m[w]*60_000L; showOverlay(m[w]==0?"Stop timer off":"Stops in "+o[w]); }));
     }
+    /** ≡ menu like the reference player: a simple card in the middle (landscape: from the right). */
     void showPlayerMenu(View anchor){
         java.util.List<MenuEntry> e=new java.util.ArrayList<>();
-        e.add(new MenuEntry(R.drawable.ic_grid,"Tools","Speed, A-B repeat, equalizer, sound boost, stop timer…",false,()->showTools()));
         e.add(new MenuEntry(R.drawable.ic_search,"Full search","",false,()->showFullSearch()));
-        e.add(new MenuEntry(R.drawable.ic_list,hasEpisodes()?"Episodes":"Channel list","",false,()->showQueue()));
-        e.add(new MenuEntry(R.drawable.ic_guide,"Program guide","",false,()->showProgramGuide()));
+        e.add(new MenuEntry(R.drawable.ic_list,hasEpisodes()?"Episode list":isLiveNow()||catchup?"Channel list":"Movie list","",false,()->showQueue()));
+        if(isLiveNow()||catchup) e.add(new MenuEntry(R.drawable.ic_guide,"Program guide","",false,()->showProgramGuide()));
         if(catchup) e.add(new MenuEntry(R.drawable.ic_tv,"Back to live","",false,()->backToLive()));
         else if(isLiveNow()&&archiveDays>0&&iServer!=null)
-            e.add(new MenuEntry(R.drawable.ic_history,"Catch-up","Watch past programmes ("+archiveDays+(archiveDays==1?" day)":" days)"),false,()->showCatchup()));
-        if(isLiveNow()&&qUrls!=null&&qUrls.size()>1)
-            e.add(new MenuEntry(R.drawable.ic_grid,"Multi-view","2–4 channels on one screen",false,()->startMultiView()));
-        e.add(new MenuEntry(R.drawable.ic_tune,"Video & audio processing",
-            aspectLabel+"  •  "+speed+"x",true,()->showProcessingMenu(anchor)));
-        e.add(new MenuEntry(R.drawable.ic_cast,"Chromecast",
-            cast!=null&&cast.isConnected()?cast.deviceName():"Cast to TV",false,
-            ()->showCastPicker()));
-        e.add(new MenuEntry(R.drawable.ic_info,"Stream info","Resolution, codec, bitrate",false,()->showStreamInfo()));
-        if(hasEpisodes()&&!isLocalFile())
-            e.add(new MenuEntry(R.drawable.ic_download,"Download season","Queues every episode of this season",false,()->downloadSeason()));
+            e.add(new MenuEntry(R.drawable.ic_history,"Catch-up","",false,()->showCatchup()));
+        e.add(new MenuEntry(R.drawable.ic_movie,"Video & audio processing","",false,()->showProcessingMenu(anchor)));
         e.add(new MenuEntry(R.drawable.ic_pip,"Picture-in-picture","",false,()->enterPip()));
         e.add(new MenuEntry(R.drawable.ic_lock,"Lock screen","",false,()->lockScreen()));
         e.add(new MenuEntry(R.drawable.ic_external,"External player","",false,()->openExternal()));
-        showMenu(anchor,e);
+        e.add(new MenuEntry(R.drawable.ic_grid,"Tools","",false,()->showTools()));
+        centerMenu(e);
+    }
+    void centerMenu(java.util.List<MenuEntry> entries){
+        if(isFinishing()||isDestroyed()||!initialized) return;
+        if(fullscreen&&hideControls!=null) ui.removeCallbacks(hideControls);
+        android.app.Dialog d=new android.app.Dialog(this);
+        d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        LinearLayout col=new LinearLayout(this); col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(dp(18),dp(4),dp(18),dp(4));
+        for(int i=0;i<entries.size();i++){
+            MenuEntry e=entries.get(i);
+            LinearLayout row=new LinearLayout(this); row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL); row.setFocusable(true);
+            row.setPadding(dp(6),0,dp(4),0);
+            row.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33F5B800),null,bg(Color.WHITE,6)));
+            row.addView(smallIcon(e.icon,GOLD,24));
+            TextView l=tv(e.label,15,Color.WHITE,false); l.setPadding(dp(20),0,dp(8),0); l.setSingleLine();
+            l.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            row.addView(l,new LinearLayout.LayoutParams(0,-2,1));
+            if(e.sub!=null&&!e.sub.isEmpty()){ TextView sv=tv(e.sub,12,MUTED,false); sv.setSingleLine(); sv.setMaxWidth(dp(120));
+                sv.setEllipsize(android.text.TextUtils.TruncateAt.END); row.addView(sv); }
+            if(e.checked) row.addView(smallIcon(R.drawable.ic_check,GOLD,18));
+            row.setOnClickListener(v->{ d.dismiss(); e.action.run(); });
+            col.addView(row,new LinearLayout.LayoutParams(-1,dp(52)));
+            if(i<entries.size()-1){ View div=new View(this); div.setBackgroundColor(0xFF3A3C44);
+                col.addView(div,new LinearLayout.LayoutParams(-1,dp(1))); }
+        }
+        ScrollView sc=new ScrollView(this); sc.setVerticalScrollBarEnabled(false);
+        sc.setBackground(bg(0xFF2A2C33,6)); sc.addView(col);
+        d.setContentView(sc);
+        d.setCanceledOnTouchOutside(true);
+        d.setOnDismissListener(x->{ if(fullscreen) scheduleHideControls(); });
+        android.view.Window w=d.getWindow();
+        if(w!=null){ w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            int sw=getResources().getDisplayMetrics().widthPixels;
+            w.setLayout(Math.min((int)(sw*0.80f),dp(380)),-2); w.setDimAmount(0.55f);
+            w.setWindowAnimations(android.R.style.Animation_Dialog); }
+        try{ d.show(); sideIfLandscape(d); }catch(Throwable ignored){}
     }
     void showFullSearch(){
         if(qTitles==null||qTitles.isEmpty()){
@@ -2039,14 +2173,17 @@ public class PlayerActivity extends Activity {
     }
     void showProcessingMenu(View anchor){
         java.util.List<MenuEntry> e=new java.util.ArrayList<>();
-        e.add(new MenuEntry(R.drawable.ic_tune,"Quality",qualityLabel(),true,()->pickQuality()));
+        e.add(new MenuEntry(R.drawable.ic_tune,"Quality",qualityLabel().split("  ")[0],true,()->pickQuality()));
         e.add(new MenuEntry(R.drawable.ic_aspect,"Aspect ratio",aspectLabel,true,()->pickAspect()));
         e.add(new MenuEntry(R.drawable.ic_audio,"Audio track",trackSummary(C.TRACK_TYPE_AUDIO),true,
             ()->pickTrack(C.TRACK_TYPE_AUDIO,"Audio track")));
         e.add(new MenuEntry(R.drawable.ic_subtitle,"Subtitles",trackSummary(C.TRACK_TYPE_TEXT),true,
             ()->pickTrack(C.TRACK_TYPE_TEXT,"Subtitles")));
         e.add(new MenuEntry(R.drawable.ic_speed,"Playback speed",speed+"x",true,()->pickSpeed()));
-        showMenu(anchor,e);
+        e.add(new MenuEntry(R.drawable.ic_volume,"Volume",(audio==null?100:volumeLevel())+"%",true,()->pickVolume()));
+        e.add(new MenuEntry(muted?R.drawable.ic_volume_off:R.drawable.ic_volume,muted?"Sound on":"Mute","",false,muted,()->toggleMute()));
+        e.add(new MenuEntry(R.drawable.ic_info,"Stream info","",false,()->showStreamInfo()));
+        centerMenu(e);
     }
     void pickAspect(){
         String[] opts={"Fit","Fill","Zoom"};
@@ -2328,7 +2465,8 @@ public class PlayerActivity extends Activity {
                 if(epg.isEmpty()){ epgView.setText("EPG not available"); return; }
                 epgView.setText(epg);
                 String first=epg.split("\n")[0].replace("▶ NOW: ","").trim();
-                infoTitle.setText(first.isEmpty()?"No data":first);
+                String prog=first.replaceFirst("^\\d{1,2}:\\d{2}\\s(AM|PM)\\s–\\s\\d{1,2}:\\d{2}\\s(AM|PM)\\s*","").trim();
+                infoTitle.setText(prog.isEmpty()?(first.isEmpty()?"No data":first):prog);
                 // "01:00 PM – 02:00 PM  Title" se progress
                 try{
                     java.util.regex.Matcher m=java.util.regex.Pattern
@@ -2341,9 +2479,9 @@ public class PlayerActivity extends Activity {
                         int en=toMin(m.group(4),m.group(5),m.group(6));
                         if(en<=st) en+=24*60;
                         int c2=cur<st?cur+24*60:cur;
-                        epgProgress.setVisibility(View.VISIBLE);   // live: how far the TV programme is
-                        epgProgress.setProgress(Math.max(0,Math.min(100,(c2-st)*100/Math.max(1,en-st))));
-                        infoTime.setText(m.group(1)+":"+m.group(2)+" "+m.group(3));
+                        long startMs=System.currentTimeMillis()-(c2-st)*60_000L;
+                        startMs-=startMs%60_000L;
+                        setLiveSlot(startMs,startMs+(en-st)*60_000L);   // live: how far the TV programme is
                     }
                 }catch(Exception ignored){}
             });
@@ -2425,13 +2563,33 @@ public class PlayerActivity extends Activity {
         // Only resume if it was playing before: a manual pause, an error
         // screen or the sleep timer must stay paused.
         updateCastIcon(); updateFsTime();
-        if(pausedByLock){ pausedByLock=false; return; }   // unlocked: the video stays paused
+        long away=stoppedAt>0?System.currentTimeMillis()-stoppedAt:-1; stoppedAt=0;
+        if(pausedByLock){ pausedByLock=false; if(isLiveNow()) staleLive=true; return; }   // unlocked: the video stays paused (play gives a fresh live stream)
+        if(away>=0&&refreshOnReturn(away)) return;
         if(player!=null&&wasPlaying&&ready&&errorBox!=null
                 &&!(cast!=null&&cast.isConnected())
                 &&errorBox.getVisibility()!=View.VISIBLE
                 &&!isFinishing()&&!isDestroyed()){
             try{ player.play(); }catch(Throwable ignored){}
         }
+    }
+    boolean staleLive=false;
+    /** Back from the home screen or another app: live gets a fresh stream from the live edge,
+        a video that was away a minute or more reloads at the same spot, an error screen retries. */
+    boolean refreshOnReturn(long away){
+        if(player==null||url==null||url.trim().isEmpty()||!initialized||isFinishing()) return false;
+        if(cast!=null&&cast.isConnected()) return false;
+        if(Build.VERSION.SDK_INT>=24&&isInPictureInPictureMode()) return false;
+        if(errorBox!=null&&errorBox.getVisibility()==View.VISIBLE){ triedAlternate=false; start(url,title,streamId); return true; }
+        if(player.isPlaying()) return false;          // background sound / call kept it going
+        if(!wasPlaying){ if(isLiveNow()) staleLive=true; return false; }   // you paused it: stays paused
+        if(isLiveNow()){ start(url,title,streamId); return true; }
+        if(away>=60_000L){
+            try{ long pos=player.getCurrentPosition(); ready=false; spinner.setVisibility(View.VISIBLE);
+                player.stop(); player.seekTo(pos); player.prepare(); player.setPlayWhenReady(true); return true; }
+            catch(Throwable t){ return false; }
+        }
+        return false;
     }
     @Override protected void onDestroy(){
         releaseFx(); BgSound.stop(this);

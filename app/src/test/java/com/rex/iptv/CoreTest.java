@@ -22,6 +22,18 @@ public class CoreTest {
         assertEquals("u1",p.user); assertEquals("p1",p.pass);
         assertNull(Core.playlistFromM3uUrl("https://example.com/list.m3u"));
     }
+    @Test public void m3uXtreamLinkBecomesXtream(){
+        Core.Playlist p=new Core.Playlist(); p.type="m3u";
+        p.m3u="http://geo.example:80/get.php?username=ali&password=x1&type=m3u_plus&output=m3u8";
+        assertTrue(Core.adoptXtreamLink(p));
+        assertEquals("xtream",p.type); assertEquals("http://geo.example:80",p.server);
+        assertEquals("ali",p.user); assertEquals("x1",p.pass); assertEquals("m3u8",p.streamType);
+        assertTrue(p.m3u.contains("get.php")); // the link stays to show on top
+        Core.Playlist plain=new Core.Playlist(); plain.type="m3u"; plain.m3u="https://example.com/list.m3u";
+        assertFalse(Core.adoptXtreamLink(plain)); assertEquals("m3u",plain.type);
+        Core.Playlist file=new Core.Playlist(); file.type="m3u"; file.m3u=p.m3u; file.m3uFile="/x.m3u";
+        assertFalse(Core.adoptXtreamLink(file));
+    }
     @Test public void parseM3uLargeStreaming() throws Exception {
         // 80k entries: purani 60MB cap wali soch se aage, stream parse fail na ho
         StringBuilder sb=new StringBuilder("#EXTM3U\n");
