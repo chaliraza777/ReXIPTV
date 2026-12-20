@@ -52,21 +52,11 @@
             </intent-filter>
 
         </activity>
-        <activity android:name=".ShareActivity" android:exported="true" android:theme="@style/Theme.ReX.Share"
-            android:excludeFromRecents="true" android:noHistory="true" android:configChanges="orientation|screenSize|keyboardHidden">
-            <!-- "Share" a video link from another app (Facebook, Instagram…) to ReX IPTV -->
-            <intent-filter android:label="Download with ReX IPTV">
-                <action android:name="android.intent.action.SEND"/>
-                <category android:name="android.intent.category.DEFAULT"/>
-                <data android:mimeType="text/plain"/>
-            </intent-filter>
-        </activity>
         <receiver android:name=".Updater$UpdateReceiver" android:exported="false"/>
         <provider android:name="androidx.core.content.FileProvider" android:authorities="com.rex.iptv.files"
             android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths"/>
         </provider>
-        <service android:name=".LinkJobService" android:exported="false" android:foregroundServiceType="dataSync"/>
         <service android:name=".BgSound" android:exported="false" android:foregroundServiceType="mediaPlayback"/>
         <service android:name=".Downloads$DownloadService" android:exported="false"
             android:foregroundServiceType="dataSync"/>

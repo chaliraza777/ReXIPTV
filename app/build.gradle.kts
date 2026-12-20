@@ -56,8 +56,6 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.5.1")
     implementation("androidx.viewpager2:viewpager2:1.1.0")
     implementation("androidx.recyclerview:recyclerview:1.3.2")
-    implementation("androidx.webkit:webkit:1.12.1")
-    implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0")
     // App DNS (DNS over HTTPS) for the player and all connections
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.squareup.okhttp3:okhttp-dnsoverhttps:4.12.0")
@@ -65,7 +63,6 @@ dependencies {
     // Link downloads (yt-dlp + Python + FFmpeg inside the app)
     implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
     implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1")
-    implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0")
     implementation("com.google.android.gms:play-services-cast-framework:21.5.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
