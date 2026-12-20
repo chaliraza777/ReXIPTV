@@ -100,29 +100,49 @@ public class PlayerActivity extends Activity {
     void toggleRocket(){
         rocket=!rocket; store.setPref("rocket",rocket?"On":"Off"); styleRocket();
         showOverlay(rocket?"🚀 Rocket on: loading far ahead":"Rocket off");
+        rebuildPlayer();
+    }
+    /** New player with the new settings (rocket buffer, decoder), going on from the same spot. */
+    void rebuildPlayer(){
         if(player==null||url==null) return;
         long pos=isVod()?player.getCurrentPosition():0;
         boolean wasCatchup=catchup;
         saveResumeNow();
         try{ view.setPlayer(null); player.release(); }catch(Throwable ignored){}
+        try{ if(loud!=null) loud.release(); }catch(Throwable ignored){}
+        releaseFx();
         player=null; loud=null; loudSid=0;
         String u=url;
         start(u,title,streamId);
         catchup=wasCatchup;
         if(pos>0&&player!=null) player.seekTo(pos);
     }
+    /** Decoder, like the reference player: hardware or software (also in Settings → Additional settings). */
+    void pickDecoder(){
+        String cur=Core.normalizeProcessing(store.pref("processing_default","Prefer hardware"));
+        String[] o=Core.PROCESSING_OPTIONS; int ci=java.util.Arrays.asList(o).indexOf(cur);
+        showDialogSafe(new AlertDialog.Builder(this,R.style.Theme_ReX_Dialog).setTitle("Video & audio processing")
+            .setSingleChoiceItems(o,Math.max(0,ci),(d,w)->{ d.dismiss();
+                if(o[w].equals(cur)) return;
+                store.setPref("processing_default",o[w]); showOverlay(o[w]); rebuildPlayer(); })
+            .setNegativeButton("Cancel",null));
+    }
     void updateBadges(){
         if(badgeRow==null) return;
         boolean pip=Build.VERSION.SDK_INT>=24&&isInPictureInPictureMode();
         liveBadge.setVisibility(isLiveNow()?View.VISIBLE:View.GONE);
         if(catchup){ liveBadge.setText("⏪ CATCH-UP"); liveBadge.setVisibility(View.VISIBLE); }
-        else liveBadge.setText("● LIVE");
+        else { android.text.SpannableString ls=new android.text.SpannableString("● LIVE");
+            ls.setSpan(new android.text.style.ForegroundColorSpan(0xFFFF3B3B),0,1,0); liveBadge.setText(ls); }
         String q="";
         try{ androidx.media3.common.Format f=player==null?null:player.getVideoFormat();
             if(f!=null&&f.height>0) q=f.height+"p"; }catch(Throwable ignored){}
         qualityBadge.setText(q); qualityBadge.setVisibility(View.GONE); // no quality on the video (Video & audio processing → Quality)
         badgeRow.setVisibility(pip||locked||!ready?View.GONE:View.VISIBLE);
         if(rocketBtn!=null) rocketBtn.setVisibility(pip||locked?View.GONE:View.VISIBLE);
+        if(speakerBtn!=null) speakerBtn.setVisibility(pip||locked?View.GONE:View.VISIBLE);
+        if(hud!=null) hud.setVisibility(pip||locked?View.GONE:View.VISIBLE);
+        if(speedView!=null) speedView.setText(speedText());
     }
     // next-episode countdown and skip intro
     LinearLayout nextCard; TextView nextText, skipBtn; int nextCancelledAt=-1, introSkippedAt=-1;
@@ -138,7 +158,30 @@ public class PlayerActivity extends Activity {
     // Televizo-style panel: logo + title (landscape), programme, start/end time, buttons
     static final int PANEL=0xFF24262D;
     LinearLayout panel, menuRow; ImageView landLogo, subBtn, audioBtn, fsBtn; TextView landTitle, errAltBtn;
-    long liveStartMs=0, liveEndMs=0, stoppedAt=0;
+    long liveStartMs=0, liveEndMs=0, stoppedAt=0, livePausedAt=0;
+    LinearLayout hud, speakerBtn; ImageView speakerIcon; TextView speakerText, speedView;
+    void styleSpeaker(){
+        if(speakerBtn==null) return;
+        speakerIcon.setColorFilter(boost>0?GOLD:Color.WHITE);
+        speakerBtn.setAlpha(boost>0?1f:0.7f);
+        speakerText.setText(boost>0?(100+boost)+"%":""); speakerText.setVisibility(boost>0?View.VISIBLE:View.GONE);
+    }
+    void cycleSpeed(){
+        float[] c={1f,1.25f,1.5f,2f}; int k=0; for(int q=0;q<c.length;q++) if(c[q]==speed) k=q;
+        setSpeed(c[(k+1)%c.length]);
+    }
+    void setSpeed(float v){
+        speed=v; saveBound("speed",String.valueOf(speed)); if(player!=null) player.setPlaybackSpeed(speed);
+        if(speedView!=null) speedView.setText(speedText()); showOverlay("Speed "+speedText());
+    }
+    /** 5% in from the edges, so a phone case or screen glass does not cover the time, LIVE, speed, speaker and rocket. */
+    void placeEdgeItems(int frameW,int frameH){
+        if(hud==null) return;
+        int mx=Math.max(dp(8),(int)(frameW*0.05f)), my=Math.max(dp(6),(int)(frameH*0.05f));
+        FrameLayout.LayoutParams h=(FrameLayout.LayoutParams)hud.getLayoutParams(); h.leftMargin=mx; h.topMargin=my; hud.setLayoutParams(h);
+        FrameLayout.LayoutParams r=(FrameLayout.LayoutParams)rocketBtn.getLayoutParams(); r.rightMargin=mx-dp(6); rocketBtn.setLayoutParams(r);
+        FrameLayout.LayoutParams sp=(FrameLayout.LayoutParams)speakerBtn.getLayoutParams(); sp.leftMargin=mx-dp(6); speakerBtn.setLayoutParams(sp);
+    }
 
     int dp(int v){ return Math.max(1,(int)(v*getResources().getDisplayMetrics().density*uiScreenScale)); }
     GradientDrawable bg(int color,int radius){ GradientDrawable d=new GradientDrawable(); d.setColor(color); d.setCornerRadius(dp(radius)); return d; }
@@ -271,18 +314,52 @@ public class PlayerActivity extends Activity {
     }
     void showDialogSafe(AlertDialog.Builder b){
         if(!initialized||isFinishing()||isDestroyed()) return;
-        try{ android.app.Dialog d=b.show(); sideIfLandscape(d); }catch(Throwable ignored){}
+        try{ android.app.Dialog d=b.show(); glassify(d); sideIfLandscape(d); }catch(Throwable ignored){}
     }
-    /** In landscape, pickers come in from the right as a slim panel (not a big box in the middle). */
+    /** In landscape, pickers come in from the right as a slim glass panel, 5% in from the edge and inside the screen. */
     void sideIfLandscape(android.app.Dialog d){
         if(!fullscreen||d==null||d.getWindow()==null) return;
         android.view.Window w=d.getWindow();
         d.setCanceledOnTouchOutside(true); d.setOnDismissListener(x->scheduleHideControls());
+        int sw=getResources().getDisplayMetrics().widthPixels, sh=getResources().getDisplayMetrics().heightPixels;
         w.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
-        w.setLayout(Math.min(dp(320),getResources().getDisplayMetrics().widthPixels/2),-2);
-        w.setDimAmount(0.25f); w.setWindowAnimations(0);
+        w.setLayout(sideWidth(),-2);
+        WindowManager.LayoutParams a=w.getAttributes(); a.x=Math.max(dp(10),(int)(Math.max(sw,sh)*0.05f)); w.setAttributes(a);
+        w.setDimAmount(0.2f); w.setWindowAnimations(0);
         View dv=w.getDecorView(); dv.setTranslationX(dp(340)); dv.setAlpha(0f);
         dv.animate().translationX(0).alpha(1f).setDuration(220).setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+    }
+    int sideWidth(){
+        int sw=getResources().getDisplayMetrics().widthPixels, sh=getResources().getDisplayMetrics().heightPixels;
+        return Math.min(dp(300),(int)(Math.max(sw,sh)*0.40f));
+    }
+    /** Glass card: dark, see-through, thin light edge (the phone blurs what is behind on Android 12+). */
+    GradientDrawable glass(int radius){
+        GradientDrawable d=bg(0xCC17181D,radius); d.setStroke(dp(1),0x33FFFFFF); return d;
+    }
+    /** Pickers over the video: the same see-through glass card. */
+    void glassify(android.app.Dialog d){
+        android.view.Window w=d==null?null:d.getWindow(); if(w==null) return;
+        w.setBackgroundDrawable(glass(16)); w.setDimAmount(0.35f);
+        if(Build.VERSION.SDK_INT>=31){ try{ w.setBackgroundBlurRadius(dp(22)); }catch(Throwable ignored){} }
+    }
+    void glassWindow(android.app.Dialog d,int width){
+        android.view.Window w=d.getWindow(); if(w==null) return;
+        w.setBackgroundDrawable(glass(16));
+        w.setLayout(width,-2); w.setDimAmount(0.35f);
+        if(Build.VERSION.SDK_INT>=31){ try{ w.setBackgroundBlurRadius(dp(22)); }catch(Throwable ignored){} }
+        w.setWindowAnimations(android.R.style.Animation_Dialog);
+    }
+    /** A scroll box that never grows past the screen (minus a small edge), so a menu always fits. */
+    ScrollView boundedScroll(){
+        final int maxH=getResources().getDisplayMetrics().heightPixels-dp(fullscreen?40:120);
+        ScrollView sc=new ScrollView(this){
+            @Override protected void onMeasure(int wSpec,int hSpec){
+                super.onMeasure(wSpec,View.MeasureSpec.makeMeasureSpec(Math.max(dp(160),maxH),View.MeasureSpec.AT_MOST));
+            }
+        };
+        sc.setVerticalScrollBarEnabled(false); sc.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        return sc;
     }
     void initPlayer(){
         Core.Store.installCrashHandler(this);
@@ -306,6 +383,9 @@ public class PlayerActivity extends Activity {
         userAgent=getIntent().getStringExtra("userAgent");
         referer=getIntent().getStringExtra("referer");
         rocket="On".equals(store.pref("rocket","Off"));
+        // sound boost from the start (Settings → Sound boost at start, 200% by default)
+        String sb=store.pref("sound_boost","200%");
+        boost="Off".equals(sb)?0:"150%".equals(sb)?50:100;
         logo=getIntent().getStringExtra("logo");
         archiveDays=getIntent().getIntExtra("archive",0);
         iServer=getIntent().getStringExtra("iServer"); iUser=getIntent().getStringExtra("iUser"); iPass=getIntent().getStringExtra("iPass");
@@ -377,33 +457,44 @@ public class PlayerActivity extends Activity {
         fastPill.setBackground(null); fastPill.setShadowLayer(dp(4),0,dp(1),0xE6000000); fastPill.setTextSize(15); fastPill.setVisibility(View.GONE);
         FrameLayout.LayoutParams fpl=new FrameLayout.LayoutParams(-2,-2,Gravity.END|Gravity.CENTER_VERTICAL); fpl.rightMargin=dp(6); fpl.bottomMargin=dp(110);
         videoFrame.addView(fastPill,fpl);
-        clockView=tv("",15,Color.WHITE,true);
-        // Transparent: time text only, no background behind it.
-        clockView.setBackground(null); clockView.setPadding(dp(6),dp(3),dp(6),dp(3));
-        clockView.setShadowLayer(dp(5),0,dp(1),0xE6000000);
+        // Top-left: time, LIVE and speed, small and see-through like the rocket, 5% in from the edges
+        hud=new LinearLayout(this); hud.setOrientation(LinearLayout.VERTICAL);
+        clockView=tv("",13,Color.WHITE,true);
+        clockView.setBackground(null); clockView.setPadding(dp(2),0,dp(2),0);
+        clockView.setShadowLayer(dp(4),0,dp(1),0xE6000000);
         clockView.setVisibility(View.GONE);
-        FrameLayout.LayoutParams cklp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.LEFT);
-        cklp.topMargin=dp(12); cklp.leftMargin=dp(22);
-        videoFrame.addView(clockView,cklp);
-        fsTimeView=tv("",13,GOLD,true);
-        fsTimeView.setBackground(null); fsTimeView.setPadding(dp(6),dp(2),dp(6),dp(3));
-        fsTimeView.setShadowLayer(dp(5),0,dp(1),0xE6000000);
-        fsTimeView.setVisibility(View.GONE);
-        FrameLayout.LayoutParams ftlp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.RIGHT);
-        ftlp.topMargin=dp(34); ftlp.rightMargin=dp(10);
-        videoFrame.addView(fsTimeView,ftlp);
-        // small LIVE and quality badges on the video
+        hud.addView(clockView);
+        fsTimeView=tv("",13,GOLD,true); fsTimeView.setVisibility(View.GONE); // no time left on the video
         badgeRow=new LinearLayout(this); badgeRow.setOrientation(LinearLayout.HORIZONTAL);
-        liveBadge=tv("● LIVE",10,Color.WHITE,true); liveBadge.setBackground(bg(0xE6DC2626,5));
-        liveBadge.setPadding(dp(6),dp(1),dp(6),dp(2)); badgeRow.addView(liveBadge);
-        qualityBadge=tv("",10,Color.BLACK,true); qualityBadge.setBackground(bg(GOLD,5));
-        qualityBadge.setPadding(dp(6),dp(1),dp(6),dp(2));
-        LinearLayout.LayoutParams qlp=new LinearLayout.LayoutParams(-2,-2); qlp.leftMargin=dp(5);
-        badgeRow.addView(qualityBadge,qlp);
-        qualityBadge.setOnClickListener(v->pickQuality()); // tap the quality (like 720p) to change it
-        FrameLayout.LayoutParams blp2=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.LEFT);
-        blp2.topMargin=dp(8); blp2.leftMargin=dp(8);
-        videoFrame.addView(badgeRow,blp2);
+        android.text.SpannableString ls=new android.text.SpannableString("● LIVE");
+        ls.setSpan(new android.text.style.ForegroundColorSpan(0xFFFF3B3B),0,1,0);
+        liveBadge=tv("",10,Color.WHITE,true); liveBadge.setText(ls); liveBadge.setBackground(null);
+        liveBadge.setShadowLayer(dp(4),0,dp(1),0xE6000000); liveBadge.setPadding(dp(2),dp(1),dp(2),0);
+        badgeRow.addView(liveBadge);
+        qualityBadge=tv("",10,Color.BLACK,true); qualityBadge.setVisibility(View.GONE); // no quality on the video
+        badgeRow.addView(qualityBadge);
+        hud.addView(badgeRow);
+        speedView=tv(speedText(),11,GOLD,true); speedView.setBackground(null);
+        speedView.setShadowLayer(dp(4),0,dp(1),0xE6000000); speedView.setPadding(dp(2),dp(1),dp(8),dp(4));
+        speedView.setContentDescription("Playback speed");
+        speedView.setOnClickListener(v->cycleSpeed()); // tap: 1x → 1.25x → 1.5x → 2x
+        hud.addView(speedView);
+        videoFrame.addView(hud,new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.LEFT));
+        // speaker on the left edge (like the rocket on the right): sound boost up to 200%
+        speakerBtn=new LinearLayout(this); speakerBtn.setOrientation(LinearLayout.VERTICAL);
+        speakerBtn.setGravity(Gravity.CENTER_HORIZONTAL); speakerBtn.setPadding(dp(6),dp(6),dp(6),dp(6));
+        speakerIcon=new ImageView(this); speakerIcon.setImageResource(R.drawable.ic_speaker);
+        GradientDrawable sglow=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0x55000000,0x00000000});
+        sglow.setGradientType(GradientDrawable.RADIAL_GRADIENT); sglow.setGradientRadius(dp(18));
+        speakerIcon.setBackground(sglow);
+        speakerBtn.addView(speakerIcon,new LinearLayout.LayoutParams(dp(28),dp(28)));
+        speakerText=tv("",11,GOLD,true); speakerText.setShadowLayer(dp(4),0,dp(1),0xE6000000);
+        speakerText.setGravity(Gravity.CENTER); speakerBtn.addView(speakerText,new LinearLayout.LayoutParams(-2,-2));
+        speakerBtn.setContentDescription("Sound boost");
+        speakerBtn.setOnClickListener(v->{ boost=boost>0?0:100; applyBoost(); showOverlay(boost>0?"🔊 Sound 200%":"Sound 100%"); });
+        speakerBtn.setOnLongClickListener(v->{ pickVolume(); return true; });
+        videoFrame.addView(speakerBtn,new FrameLayout.LayoutParams(-2,-2,Gravity.LEFT|Gravity.CENTER_VERTICAL));
+        styleSpeaker();
         // rocket button: right edge of the video, see-through
         rocketBtn=new LinearLayout(this); rocketBtn.setOrientation(LinearLayout.VERTICAL);
         rocketBtn.setGravity(Gravity.CENTER_HORIZONTAL); rocketBtn.setPadding(dp(6),dp(6),dp(6),dp(6));
@@ -419,9 +510,7 @@ public class PlayerActivity extends Activity {
         rocketBtn.addView(rocketTime,new LinearLayout.LayoutParams(-2,-2));
         rocketBtn.setOnClickListener(v->toggleRocket());
         rocketBtn.setContentDescription("Rocket buffering");
-        FrameLayout.LayoutParams rlp=new FrameLayout.LayoutParams(-2,-2,Gravity.RIGHT|Gravity.CENTER_VERTICAL);
-        rlp.rightMargin=dp(4);
-        videoFrame.addView(rocketBtn,rlp);
+        videoFrame.addView(rocketBtn,new FrameLayout.LayoutParams(-2,-2,Gravity.RIGHT|Gravity.CENTER_VERTICAL));
         styleRocket();
         // Lock screen: sirf ye button kaam karega, baqi gestures/controls band
         lockBtn=iconBtn(R.drawable.ic_lock,v->unlockScreen());
@@ -556,6 +645,8 @@ public class PlayerActivity extends Activity {
         subBtn.setContentDescription("Subtitles"); controlsRow.addView(subBtn);
         audioBtn=iconBtn(R.drawable.ic_audio,v->pickTrack(C.TRACK_TYPE_AUDIO,"Audio track"));
         audioBtn.setContentDescription("Audio track"); controlsRow.addView(audioBtn);
+        aspectBtn=iconBtn(R.drawable.ic_aspect,v->{ cycleAspect(); if(fullscreen) scheduleHideControls(); });
+        aspectBtn.setContentDescription("Aspect ratio"); controlsRow.addView(aspectBtn);
         fsBtn=iconBtn(R.drawable.ic_fullscreen,v->toggleFullscreen());
         fsBtn.setContentDescription("Full screen"); controlsRow.addView(fsBtn);
         panel.addView(controlsRow);
@@ -754,6 +845,7 @@ public class PlayerActivity extends Activity {
         showOverlay("Volume  "+level+"%"+(level>100?"  🔊":""));
     }
     void applyBoost(){
+        styleSpeaker();
         try{
             if(player==null) return;
             int sid=player.getAudioSessionId();
@@ -808,9 +900,6 @@ public class PlayerActivity extends Activity {
         int w=getResources().getDisplayMetrics().widthPixels;
         int h=getResources().getDisplayMetrics().heightPixels;
         if(fsBtn!=null) fsBtn.setImageResource(land?R.drawable.ic_fullscreen_exit:R.drawable.ic_fullscreen);
-        if(badgeRow!=null&&badgeRow.getLayoutParams() instanceof FrameLayout.LayoutParams){ // under the clock in landscape
-            FrameLayout.LayoutParams bl=(FrameLayout.LayoutParams)badgeRow.getLayoutParams();
-            bl.topMargin=land?dp(42):dp(8); bl.leftMargin=land?dp(22):dp(8); badgeRow.setLayoutParams(bl); }
         styleInfoTitle();
         // the video uses the whole screen in landscape, also beside a camera notch
         try{ if(Build.VERSION.SDK_INT>=28){ WindowManager.LayoutParams wl=getWindow().getAttributes();
@@ -824,6 +913,7 @@ public class PlayerActivity extends Activity {
             videoFrame.setLayoutParams(new FrameLayout.LayoutParams(-1,-1));
             // a floating rounded panel at the bottom middle (logo, name, programme, time, buttons)
             int lw=Math.max(w,h);
+            placeEdgeItems(lw,Math.min(w,h));
             int pw=Math.min(dp(760),(int)(lw*0.80f));
             FrameLayout.LayoutParams blp=new FrameLayout.LayoutParams(pw,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);
             blp.bottomMargin=dp(12);
@@ -850,6 +940,7 @@ public class PlayerActivity extends Activity {
             refreshBelow();
             int pw=Math.min(w,h), ph=Math.max(w,h);
             int videoH=Math.min(pw*9/16,ph/2);
+            placeEdgeItems(pw,videoH);
             FrameLayout.LayoutParams vlp=new FrameLayout.LayoutParams(-1,videoH);
             vlp.topMargin=dp(46);
             videoFrame.setLayoutParams(vlp);
@@ -1319,7 +1410,7 @@ public class PlayerActivity extends Activity {
                     if(episodePanel.getVisibility()==View.VISIBLE) episodeAdapter.notifyDataSetChanged();
                 }
             }
-            else if(isLiveNow()) updateLiveBar();
+            else if(isLiveNow()){ updateLiveBar(); if(++tickCount%10==0) catchUpLive(); }
             ui.postDelayed(this,1000);
         }};
         ui.postDelayed(progressTick,1000);
@@ -1459,7 +1550,7 @@ public class PlayerActivity extends Activity {
         // Ek hi player poori zindagi: har channel par naya ExoPlayer banana
         // decoder/memory kha kar TV chalte hue app gira deta tha.
         // OkHttp with the app DNS (Settings → DNS): streams work where the ISP's DNS blocks the server
-        Net.setMode(store.pref("dns","Auto"));
+        Net.setMode("System"); // no app DNS any more: the phone's own DNS
         androidx.media3.datasource.okhttp.OkHttpDataSource.Factory http=new androidx.media3.datasource.okhttp.OkHttpDataSource.Factory((okhttp3.Call.Factory)Net.client())
             .setUserAgent(userAgent==null||userAgent.trim().isEmpty()?"ReX IPTV/0.2":userAgent.trim());
         java.util.Map<String,String> hd=new java.util.HashMap<>();
@@ -1521,6 +1612,13 @@ public class PlayerActivity extends Activity {
                     errorBox.setVisibility(View.GONE); saveResumeNow();
                     if(reconnectTries>0){ reconnectTries=0; showOverlay("Connected"); } }
                 else if(state==Player.STATE_BUFFERING&&!ready) spinner.setVisibility(View.VISIBLE);
+                else if(state==Player.STATE_BUFFERING&&isLiveNow()&&player.getPlayWhenReady()){
+                    final int gen=playGen;
+                    ui.postDelayed(()->{ // still stuck after 6 s: reconnect at the live point instead of playing late
+                        if(gen!=playGen||player==null||isFinishing()||isDestroyed()) return;
+                        if(player.getPlaybackState()==Player.STATE_BUFFERING&&player.getPlayWhenReady()&&isLiveNow()) start(url,title,streamId);
+                    },6000);
+                }
                 else if(state==Player.STATE_ENDED&&hasEpisodes()&&"End of episode".equals(store.pref("sleep_timer","Off"))){
                     saveResumeNow(); showOverlay("Sleep timer: stopped after this episode");
                 }
@@ -1795,9 +1893,11 @@ public class PlayerActivity extends Activity {
     }
     void togglePlay(){
         if(player==null) return;
-        if(staleLive&&isLiveNow()&&!player.isPlaying()){ staleLive=false; start(url,title,streamId); return; } // paused live: play from now
+        if(isLiveNow()&&!player.isPlaying()&&(staleLive||(livePausedAt>0&&System.currentTimeMillis()-livePausedAt>3000))){
+            staleLive=false; livePausedAt=0; start(url,title,streamId); return; } // paused live: play from now, never behind
         staleLive=false;
-        if(player.isPlaying()) player.pause(); else player.play();
+        if(player.isPlaying()){ player.pause(); if(isLiveNow()) livePausedAt=System.currentTimeMillis(); }
+        else { livePausedAt=0; player.play(); }
         updatePipActions();
         if(fullscreen) scheduleHideControls();
     }
@@ -1944,7 +2044,7 @@ public class PlayerActivity extends Activity {
                 break;
             case AudioManager.AUDIOFOCUS_GAIN:
                 callEnd(); player.setVolume(muted?0f:1f);                // sound back (unless you muted it)
-                if(focusPaused&&!pausedByLock){ focusPaused=false; player.play(); }
+                if(focusPaused&&!pausedByLock){ focusPaused=false; if(isLiveNow()) start(url,title,streamId); else player.play(); }
                 break;
         }
     }
@@ -2005,9 +2105,8 @@ public class PlayerActivity extends Activity {
     void showTools(){
         if(isFinishing()||isDestroyed()) return;
         android.app.Dialog d=new android.app.Dialog(this); d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE); if(d.getWindow()!=null) d.getWindow().setWindowAnimations(android.R.style.Animation_Dialog);
-        LinearLayout col=new LinearLayout(this); col.setOrientation(LinearLayout.VERTICAL); col.setPadding(dp(10),dp(14),dp(10),dp(12));
-        col.setBackground(bgStroke(0xFF1C1D23,0xFF30323A,18));
-        TextView ti=tv("Tools",17,Color.WHITE,true); ti.setPadding(dp(8),0,0,dp(10)); col.addView(ti);
+        LinearLayout col=new LinearLayout(this); col.setOrientation(LinearLayout.VERTICAL); col.setPadding(dp(8),dp(12),dp(8),dp(10));
+        TextView ti=tv("Tools",15,Color.WHITE,true); ti.setPadding(dp(8),0,0,dp(6)); col.addView(ti);
         android.widget.GridLayout g=new android.widget.GridLayout(this); g.setColumnCount(4); col.addView(g);
         String ab=abA<0?"Off":abB<0?"A set":Core.formatClock(abA)+"–"+Core.formatClock(abB);
         String stop=stopAt>0?((stopAt-System.currentTimeMillis())/60000+1)+" min":"Off";
@@ -2016,7 +2115,7 @@ public class PlayerActivity extends Activity {
             {R.drawable.ic_tune,"Quality",qualityLabel().split("  ")[0],(Runnable)this::pickQuality},
             {R.drawable.ic_refresh,"A-B repeat",ab,(Runnable)this::abRepeat},
             {R.drawable.ic_audio,"Equalizer",eqPreset<0?"Off":eqName(eqPreset),(Runnable)this::pickEq},
-            {R.drawable.ic_volume,"Sound boost",boost<=0?"Off":"+"+boost+"%",(Runnable)this::pickBoost},
+            {R.drawable.ic_speaker,"Sound boost",boost<=0?"Off":(100+boost)+"%",(Runnable)this::pickBoost},
             {R.drawable.ic_history,"Stop timer",stop,(Runnable)this::pickStop},
             {R.drawable.ic_playlist,"Background sound",bgSound?"On":"Off",(Runnable)()->{ bgSound=!bgSound;
                 store.setPref("bg_sound",bgSound?"On":"Off");
@@ -2029,24 +2128,25 @@ public class PlayerActivity extends Activity {
             {R.drawable.ic_lock,"Lock","",(Runnable)this::lockScreen},
             {R.drawable.ic_info,"Info","",(Runnable)this::showStreamInfo},
         };
-        int cw=(Math.min(getResources().getDisplayMetrics().widthPixels-dp(48),dp(380))-dp(20))/4;
+        // the cells are sized from the panel's own width, so the grid always fits (landscape: the slim side panel)
+        int panelW=fullscreen?sideWidth():Math.min(getResources().getDisplayMetrics().widthPixels-dp(28),dp(400));
+        int cw=(panelW-dp(16))/4;
         java.util.List<Object[]> items=new java.util.ArrayList<>(java.util.Arrays.asList(it));
         if(isLiveNow()&&qUrls!=null&&qUrls.size()>1) items.add(new Object[]{R.drawable.ic_grid,"Multi-view","",(Runnable)this::startMultiView});
         if(hasEpisodes()&&!isLocalFile()) items.add(new Object[]{R.drawable.ic_download,"Download season","",(Runnable)this::downloadSeason});
         for(Object[] x:items){
-            LinearLayout c=new LinearLayout(this); c.setOrientation(LinearLayout.VERTICAL); c.setGravity(Gravity.CENTER_HORIZONTAL); c.setPadding(dp(2),dp(8),dp(2),dp(8));
+            LinearLayout c=new LinearLayout(this); c.setOrientation(LinearLayout.VERTICAL); c.setGravity(Gravity.CENTER_HORIZONTAL); c.setPadding(dp(2),dp(6),dp(2),dp(6));
             c.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33F5B800),null,bg(Color.WHITE,12)));
-            FrameLayout ic=new FrameLayout(this); ic.setBackground(bg(0xFF2A2C34,14)); ic.addView(smallIcon((Integer)x[0],GOLD,20),new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER));
-            c.addView(ic,new LinearLayout.LayoutParams(dp(44),dp(44)));
-            TextView l=tv((String)x[1],11,Color.WHITE,false); l.setGravity(Gravity.CENTER); l.setPadding(0,dp(5),0,0); l.setMaxLines(2); c.addView(l,new LinearLayout.LayoutParams(-1,-2));
+            FrameLayout ic=new FrameLayout(this); ic.setBackground(bgStroke(0x1FFFFFFF,0x26FFFFFF,12)); ic.addView(smallIcon((Integer)x[0],GOLD,18),new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER));
+            c.addView(ic,new LinearLayout.LayoutParams(dp(fullscreen?34:40),dp(fullscreen?34:40)));
+            TextView l=tv((String)x[1],10,Color.WHITE,false); l.setGravity(Gravity.CENTER); l.setPadding(0,dp(4),0,0); l.setMaxLines(2); c.addView(l,new LinearLayout.LayoutParams(-1,-2));
             String v=(String)x[2]; if(v!=null&&!v.isEmpty()){ TextView vv=tv(v,10,MUTED,false); vv.setGravity(Gravity.CENTER); vv.setSingleLine(); c.addView(vv,new LinearLayout.LayoutParams(-1,-2)); }
             final Runnable run=(Runnable)x[3]; c.setOnClickListener(vw->{ d.dismiss(); run.run(); });
             android.widget.GridLayout.LayoutParams lp=new android.widget.GridLayout.LayoutParams(); lp.width=cw; g.addView(c,lp);
         }
-        d.setContentView(col);
-        android.view.Window w=d.getWindow();
-        if(w!=null){ w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
-            w.setLayout(Math.min(getResources().getDisplayMetrics().widthPixels-dp(28),dp(400)),-2); w.setDimAmount(0.5f); }
+        ScrollView sc=boundedScroll(); sc.addView(col);
+        d.setContentView(sc);
+        glassWindow(d,panelW);
         try{ d.show(); sideIfLandscape(d); }catch(Throwable ignored){}
     }
     void abRepeat(){
@@ -2066,9 +2166,10 @@ public class PlayerActivity extends Activity {
             try{ if(w==0){ eq.setEnabled(false); eqPreset=-1; } else { eq.usePreset((short)(w-1)); eq.setEnabled(true); eqPreset=w-1; } showOverlay("Equalizer: "+names[w]); }catch(Throwable e){ showOverlay("Equalizer could not change"); } }));
     }
     void pickBoost(){
-        String[] o={"Off","+25%","+50%","+75%","+100%"}; int[] v={0,25,50,75,100};
+        String[] o={"Off (100%)","125%","150%","175%","200%"}; int[] v={0,25,50,75,100};
         int cur=0; for(int i=0;i<v.length;i++) if(v[i]==boost) cur=i;
-        showDialogSafe(new AlertDialog.Builder(this,R.style.Theme_ReX_Dialog).setTitle("Sound boost").setSingleChoiceItems(o,cur,(dd,w)->{ dd.dismiss(); setVolumeLevel(100+v[w]); }));
+        showDialogSafe(new AlertDialog.Builder(this,R.style.Theme_ReX_Dialog).setTitle("Sound boost").setSingleChoiceItems(o,cur,(dd,w)->{ dd.dismiss();
+            boost=v[w]; applyBoost(); showOverlay(boost>0?"🔊 Sound "+(100+boost)+"%":"Sound boost off"); }));
     }
     void pickStop(){
         String[] o={"Off","15 minutes","30 minutes","45 minutes","1 hour","2 hours"}; int[] m={0,15,30,45,60,120};
@@ -2097,35 +2198,32 @@ public class PlayerActivity extends Activity {
         android.app.Dialog d=new android.app.Dialog(this);
         d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
         LinearLayout col=new LinearLayout(this); col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(dp(18),dp(4),dp(18),dp(4));
+        col.setPadding(dp(12),dp(4),dp(12),dp(4));
+        int rowH=dp(fullscreen?42:46);
         for(int i=0;i<entries.size();i++){
             MenuEntry e=entries.get(i);
             LinearLayout row=new LinearLayout(this); row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL); row.setFocusable(true);
             row.setPadding(dp(6),0,dp(4),0);
-            row.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33F5B800),null,bg(Color.WHITE,6)));
-            row.addView(smallIcon(e.icon,GOLD,24));
-            TextView l=tv(e.label,15,Color.WHITE,false); l.setPadding(dp(20),0,dp(8),0); l.setSingleLine();
+            row.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33F5B800),null,bg(Color.WHITE,8)));
+            row.addView(smallIcon(e.icon,GOLD,20));
+            TextView l=tv(e.label,14,Color.WHITE,false); l.setPadding(dp(16),0,dp(8),0); l.setSingleLine();
             l.setEllipsize(android.text.TextUtils.TruncateAt.END);
             row.addView(l,new LinearLayout.LayoutParams(0,-2,1));
-            if(e.sub!=null&&!e.sub.isEmpty()){ TextView sv=tv(e.sub,12,MUTED,false); sv.setSingleLine(); sv.setMaxWidth(dp(120));
+            if(e.sub!=null&&!e.sub.isEmpty()){ TextView sv=tv(e.sub,12,MUTED,false); sv.setSingleLine(); sv.setMaxWidth(dp(110));
                 sv.setEllipsize(android.text.TextUtils.TruncateAt.END); row.addView(sv); }
-            if(e.checked) row.addView(smallIcon(R.drawable.ic_check,GOLD,18));
+            if(e.checked) row.addView(smallIcon(R.drawable.ic_check,GOLD,16));
             row.setOnClickListener(v->{ d.dismiss(); e.action.run(); });
-            col.addView(row,new LinearLayout.LayoutParams(-1,dp(52)));
-            if(i<entries.size()-1){ View div=new View(this); div.setBackgroundColor(0xFF3A3C44);
-                col.addView(div,new LinearLayout.LayoutParams(-1,dp(1))); }
+            col.addView(row,new LinearLayout.LayoutParams(-1,rowH));
+            if(i<entries.size()-1){ View div=new View(this); div.setBackgroundColor(0x1FFFFFFF);
+                LinearLayout.LayoutParams dl=new LinearLayout.LayoutParams(-1,1); dl.leftMargin=dp(42); col.addView(div,dl); }
         }
-        ScrollView sc=new ScrollView(this); sc.setVerticalScrollBarEnabled(false);
-        sc.setBackground(bg(0xFF2A2C33,6)); sc.addView(col);
+        ScrollView sc=boundedScroll(); sc.addView(col);
         d.setContentView(sc);
         d.setCanceledOnTouchOutside(true);
         d.setOnDismissListener(x->{ if(fullscreen) scheduleHideControls(); });
-        android.view.Window w=d.getWindow();
-        if(w!=null){ w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
-            int sw=getResources().getDisplayMetrics().widthPixels;
-            w.setLayout(Math.min((int)(sw*0.80f),dp(380)),-2); w.setDimAmount(0.55f);
-            w.setWindowAnimations(android.R.style.Animation_Dialog); }
+        int sw=getResources().getDisplayMetrics().widthPixels;
+        glassWindow(d,fullscreen?sideWidth():Math.min((int)(sw*0.78f),dp(340)));
         try{ d.show(); sideIfLandscape(d); }catch(Throwable ignored){}
     }
     void showFullSearch(){
@@ -2173,6 +2271,7 @@ public class PlayerActivity extends Activity {
     }
     void showProcessingMenu(View anchor){
         java.util.List<MenuEntry> e=new java.util.ArrayList<>();
+        e.add(new MenuEntry(R.drawable.ic_movie,"Decoder",Core.normalizeProcessing(store.pref("processing_default","Prefer hardware")),true,()->pickDecoder()));
         e.add(new MenuEntry(R.drawable.ic_tune,"Quality",qualityLabel().split("  ")[0],true,()->pickQuality()));
         e.add(new MenuEntry(R.drawable.ic_aspect,"Aspect ratio",aspectLabel,true,()->pickAspect()));
         e.add(new MenuEntry(R.drawable.ic_audio,"Audio track",trackSummary(C.TRACK_TYPE_AUDIO),true,
@@ -2181,6 +2280,7 @@ public class PlayerActivity extends Activity {
             ()->pickTrack(C.TRACK_TYPE_TEXT,"Subtitles")));
         e.add(new MenuEntry(R.drawable.ic_speed,"Playback speed",speed+"x",true,()->pickSpeed()));
         e.add(new MenuEntry(R.drawable.ic_volume,"Volume",(audio==null?100:volumeLevel())+"%",true,()->pickVolume()));
+        e.add(new MenuEntry(R.drawable.ic_speaker,"Sound boost",boost<=0?"Off":(100+boost)+"%",true,()->pickBoost()));
         e.add(new MenuEntry(muted?R.drawable.ic_volume_off:R.drawable.ic_volume,muted?"Sound on":"Mute","",false,muted,()->toggleMute()));
         e.add(new MenuEntry(R.drawable.ic_info,"Stream info","",false,()->showStreamInfo()));
         centerMenu(e);
@@ -2199,9 +2299,7 @@ public class PlayerActivity extends Activity {
         for(int i=0;i<vals.length;i++){ opts[i]=vals[i]+"x"; if(vals[i]==speed) cur=i; }
         showDialogSafe(new AlertDialog.Builder(this,R.style.Theme_ReX_Dialog).setTitle("Playback speed")
             .setSingleChoiceItems(opts,cur,(d,w)->{
-                d.dismiss(); speed=vals[w]; saveBound("speed",String.valueOf(speed));
-                if(player!=null) player.setPlaybackSpeed(speed);
-                showOverlay("Speed "+speed+"x");
+                d.dismiss(); setSpeed(vals[w]);
             }).setNegativeButton("Cancel",null));
     }
     String trackSummary(int type){
@@ -2324,15 +2422,14 @@ public class PlayerActivity extends Activity {
         int cap=autoCap();
         int best=hs.isEmpty()?0:hs.first(); if(cap>0) for(int h:hs) if(h<=cap){ best=h; break; }
         android.app.Dialog d=new android.app.Dialog(this); d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE); if(d.getWindow()!=null) d.getWindow().setWindowAnimations(android.R.style.Animation_Dialog);
-        LinearLayout col=new LinearLayout(this); col.setOrientation(LinearLayout.VERTICAL); col.setPadding(dp(8),dp(14),dp(8),dp(10));
-        col.setBackground(bgStroke(0xFF1C1D23,0xFF30323A,18));
+        LinearLayout col=new LinearLayout(this); col.setOrientation(LinearLayout.VERTICAL); col.setPadding(dp(8),dp(12),dp(8),dp(10));
         TextView title=tv("Quality",17,Color.WHITE,true); title.setPadding(dp(12),0,0,dp(2)); col.addView(title);
         TextView sub=tv(now>0?"Playing "+qName(now):"Choose how the video plays",12,MUTED,false); sub.setPadding(dp(12),0,0,dp(10)); col.addView(sub);
         java.util.List<Object[]> rows=new java.util.ArrayList<>();
         rows.add(new Object[]{0,"Best"+(best>0?"  ·  "+best+"p":""),cap>0?"Highest up to "+cap+"p (Settings)":"Always the highest the source has"});
         if(hs.size()>1) for(int h:hs) rows.add(new Object[]{h,qName(h),h==now?"Playing now":""});
         if(hs.size()>1) rows.add(new Object[]{-1,"Auto","Follows your internet speed"});
-        ScrollView sv=new ScrollView(this); LinearLayout list=new LinearLayout(this); list.setOrientation(LinearLayout.VERTICAL); sv.addView(list);
+        LinearLayout sv=new LinearLayout(this); sv.setOrientation(LinearLayout.VERTICAL); LinearLayout list=new LinearLayout(this); list.setOrientation(LinearLayout.VERTICAL); sv.addView(list);
         for(Object[] r:rows){
             int val=(Integer)r[0]; boolean on=val==pickedHeight;
             LinearLayout row=new LinearLayout(this); row.setGravity(Gravity.CENTER_VERTICAL); row.setPadding(dp(14),dp(11),dp(12),dp(11));
@@ -2349,10 +2446,9 @@ public class PlayerActivity extends Activity {
         col.addView(sv,new LinearLayout.LayoutParams(-1,-2));
         if(hs.size()<=1){ TextView note=tv(hs.isEmpty()?"The source has not said its quality yet.":"The source sends only this quality ("+hs.first()+"p).",12,MUTED,false);
             note.setPadding(dp(14),dp(8),dp(12),dp(4)); col.addView(note); }
-        d.setContentView(col);
-        android.view.Window w=d.getWindow();
-        if(w!=null){ w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
-            int wd=Math.min(getResources().getDisplayMetrics().widthPixels-dp(48),dp(340)); w.setLayout(wd,-2); w.setDimAmount(0.5f); }
+        ScrollView outer=boundedScroll(); outer.addView(col);
+        d.setContentView(outer);
+        glassWindow(d,fullscreen?sideWidth():Math.min(getResources().getDisplayMetrics().widthPixels-dp(48),dp(340)));
         try{ d.show(); sideIfLandscape(d); }catch(Throwable ignored){}
     }
     static String qName(int h){
@@ -2361,13 +2457,13 @@ public class PlayerActivity extends Activity {
     }
     void lockScreen(){
         if(centerPlay!=null) centerPlay.setVisibility(View.GONE);
-        locked=true; lockBtn.setVisibility(View.VISIBLE); updateFsTime();
+        locked=true; lockBtn.setVisibility(View.VISIBLE); updateFsTime(); updateBadges();
         headerBar.setVisibility(View.GONE);
         belowCol.setVisibility(View.GONE);
         showOverlay("Screen locked");
     }
     void unlockScreen(){
-        locked=false; lockBtn.setVisibility(View.GONE); updateFsTime();
+        locked=false; lockBtn.setVisibility(View.GONE); updateFsTime(); updateBadges();
         applyOrientation(fullscreen);
         showOverlay("Unlocked");
     }
@@ -2542,8 +2638,10 @@ public class PlayerActivity extends Activity {
             if(skipBtn!=null) skipBtn.setVisibility(View.GONE);
             if(badgeRow!=null) badgeRow.setVisibility(View.GONE);
             if(rocketBtn!=null) rocketBtn.setVisibility(View.GONE);
+            if(speakerBtn!=null) speakerBtn.setVisibility(View.GONE);
+            if(hud!=null) hud.setVisibility(View.GONE);
             videoFrame.setLayoutParams(new FrameLayout.LayoutParams(-1,-1));
-        } else { applyOrientation(fullscreen); updateBadges(); }
+        } else { applyOrientation(fullscreen); updateBadges(); catchUpLive(); }
     }
     void releaseFx(){ try{ if(eq!=null) eq.release(); }catch(Throwable ignored){} eq=null; }
     @Override protected void onPause(){
@@ -2574,6 +2672,14 @@ public class PlayerActivity extends Activity {
         }
     }
     boolean staleLive=false;
+    /** Live that has fallen behind (HLS live window) jumps back to the newest point. */
+    void catchUpLive(){
+        try{
+            if(player==null||!isLiveNow()||!player.isPlaying()||!player.isCurrentMediaItemLive()) return;
+            long off=player.getCurrentLiveOffset();
+            if(off!=C.TIME_UNSET&&off>40_000L){ player.seekToDefaultPosition(); showOverlay("Live: back to now"); }
+        }catch(Throwable ignored){}
+    }
     /** Back from the home screen or another app: live gets a fresh stream from the live edge,
         a video that was away a minute or more reloads at the same spot, an error screen retries. */
     boolean refreshOnReturn(long away){

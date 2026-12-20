@@ -105,7 +105,7 @@ public class MainActivity extends Activity {
         Core.Store.installCrashHandler(this);
         store=new Core.Store(this);
         uiTextScale=Core.textScale(store.pref("text_size","Default"));
-        Net.setMode(store.pref("dns","Auto"));
+        Net.setMode("System"); // the DNS option is gone: the phone's own DNS (VPN or not)
         HIDE_ADULT=hideAdult();
         applyTheme(store.pref("color_theme","ReX Gold"));
         if(LIGHT&&Build.VERSION.SDK_INT>=26) getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
@@ -1110,8 +1110,6 @@ public class MainActivity extends Activity {
         g.addView(setRow(R.drawable.ic_refresh,"Update playlist",refreshing?"Updating…":"",v->{ if(active!=null) loadActive(true); }));
         g.addView(setRow(R.drawable.ic_history,"Update EPG data",Epg.updatedAt>0?new java.text.SimpleDateFormat("d MMM, HH:mm",Locale.getDefault()).format(new java.util.Date(Epg.updatedAt)):"",v->updateEpg()));
         g.addView(setRow(R.drawable.ic_tune,"Additional settings","",v->push(this::showAdditional)));
-        g.addView(setRow(R.drawable.ic_l_globe,"DNS",store.pref("dns","Auto"),v->pick("DNS (for blocked servers, VPN or not)",Net.MODES,store.pref("dns","Auto"),x->{
-            store.setPref("dns",x); Net.setMode(x); failedAt.clear(); hostSlow.clear(); hostScheme.clear(); toast("DNS: "+x); showSettings(); })));
         g.addView(setRow(R.drawable.ic_backup,"Backup & restore","",v->push(this::showBackup)));
         g.addView(setRow(R.drawable.ic_delete,"Data deletion","",v->push(this::showDataDeletion)));
         g.addView(setRow(R.drawable.ic_theme,"Color theme",store.pref("color_theme","ReX Gold"),v->pick("Color theme",new String[]{"ReX Gold","Black","White"},store.pref("color_theme","ReX Gold"),x->{ store.setPref("color_theme",x); recreate(); })));
@@ -1181,6 +1179,7 @@ public class MainActivity extends Activity {
         prefRow(g,"Video scaling (full screen)","scaling_fullscreen","Fit",new String[]{"Fit","Fill","Zoom"});
         prefRow(g,"Video scaling (window)","scaling_window","Fit",new String[]{"Fit","Fill","Zoom"});
         prefRow(g,"Video & audio processing","processing_default","Prefer hardware",Core.PROCESSING_OPTIONS);
+        prefRow(g,"Sound boost at start","sound_boost","200%",new String[]{"Off","150%","200%"});
         prefRow(g,"Information panel duration","info_panel_duration","4 seconds",new String[]{"2 seconds","3 seconds","4 seconds","5 seconds","10 seconds","Always"});
         prefRow(g,"Clock","clock","Off",new String[]{"Off","Show in player","Show everywhere"});
         l.addView(g);
