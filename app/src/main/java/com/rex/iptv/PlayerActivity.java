@@ -140,7 +140,7 @@ public class PlayerActivity extends Activity {
         qualityBadge.setText(q); qualityBadge.setVisibility(View.GONE); // no quality on the video (Video & audio processing → Quality)
         badgeRow.setVisibility(View.GONE); // no LIVE label on the video
         if(rocketBtn!=null) rocketBtn.setVisibility(pip||locked?View.GONE:View.VISIBLE);
-        if(speakerBtn!=null) speakerBtn.setVisibility(pip||locked?View.GONE:View.VISIBLE);
+        if(speakerBtn!=null) speakerBtn.setVisibility(View.GONE); // no speaker on the video
         if(hud!=null) hud.setVisibility(pip||locked?View.GONE:View.VISIBLE);
         if(speedView!=null) speedView.setVisibility(View.GONE); // no 1x label on the video
     }
@@ -494,6 +494,7 @@ public class PlayerActivity extends Activity {
         speakerBtn.setContentDescription("Sound boost");
         speakerBtn.setOnClickListener(v->{ boost=boost>0?0:100; applyBoost(); showOverlay(boost>0?"🔊 Sound 200%":"Sound 100%"); });
         speakerBtn.setOnLongClickListener(v->{ pickVolume(); return true; });
+        speakerBtn.setVisibility(View.GONE); // not on the video: sound boost lives in Tools, Video & audio processing and Settings
         videoFrame.addView(speakerBtn,new FrameLayout.LayoutParams(-2,-2,Gravity.LEFT|Gravity.CENTER_VERTICAL));
         styleSpeaker();
         // rocket button: right edge of the video, see-through
