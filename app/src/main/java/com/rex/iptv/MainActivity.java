@@ -163,7 +163,10 @@ public class MainActivity extends Activity {
         if(i.getBooleanExtra("openDownloads",false)) go("downloads");
         String pid=i.getStringExtra("playDownload");
         if(pid!=null){ Downloads.Entry e=Downloads.get(this).byId(pid); if(e!=null) playDownloaded(e); else go("downloads"); }
+        String hl=i.getStringExtra("highlightSetting"); // player: hold PiP → this switch, blinking
+        if(hl!=null){ i.removeExtra("highlightSetting"); push(this::showSettings); pendingHighlight=hl; push(this::showAdditional); }
     }
+    String pendingHighlight;
     @Override protected void onResume(){
         super.onResume();
         if(active!=null&&!loading&&!cacheLoading&&needsRefresh()) loadActive(false);
@@ -1121,7 +1124,7 @@ public class MainActivity extends Activity {
         LinearLayout col=vbox(); col.addView(topBar("Settings",true,null));
         ScrollView sv=new ScrollView(this); LinearLayout l=vbox(); l.setPadding(dp(16),dp(4),dp(16),dp(24)); sv.addView(l);
         col.addView(sv,new LinearLayout.LayoutParams(-1,0,1));
-        LinearLayout g=group();
+        l.addView(section("PLAYLISTS")); LinearLayout g=group();
         g.addView(setRow(R.drawable.ic_playlist,"Playlists",active==null?"":active.name,v->push(this::showPlaylists)));
         g.addView(setRow(R.drawable.ic_guide,"Program guide","",v->push(this::showEpgSources)));
         g.addView(setRow(R.drawable.ic_refresh,"Update playlist",refreshing?"Updating…":"",v->{ if(active!=null) loadActive(true); }));
@@ -1130,15 +1133,19 @@ public class MainActivity extends Activity {
             for(Core.Playlist pl:playlists) pl.updateFreq=x; store.savePlaylists(playlists); // all playlists; each can still be changed in Edit
             toast(x.equals("Never")?"Playlists update only when you tap Update":"Playlists update "+x.toLowerCase(Locale.ROOT)); showSettings(); })));
         g.addView(setRow(R.drawable.ic_history,"Update EPG data",Epg.updatedAt>0?new java.text.SimpleDateFormat("d MMM, HH:mm",Locale.getDefault()).format(new java.util.Date(Epg.updatedAt)):"",v->updateEpg()));
-        g.addView(setRow(R.drawable.ic_tune,"Additional settings","",v->push(this::showAdditional)));
-        g.addView(setRow(R.drawable.ic_backup,"Backup & restore","",v->push(this::showBackup)));
-        g.addView(setRow(R.drawable.ic_delete,"Data deletion","",v->push(this::showDataDeletion)));
+        l.addView(g);
+        l.addView(section("PLAYER & APP")); g=group();
+        g.addView(setRow(R.drawable.ic_tune,"Additional settings","Player, downloads, display",v->push(this::showAdditional)));
         g.addView(setRow(R.drawable.ic_theme,"Color theme",store.pref("color_theme","ReX Gold"),v->pick("Color theme",new String[]{"ReX Gold","Black","White"},store.pref("color_theme","ReX Gold"),x->{ store.setPref("color_theme",x); recreate(); })));
         g.addView(setRow(R.drawable.ic_language,"Language","English",v->pick("Language",new String[]{"English"},"English",x->{})));
+        l.addView(g);
+        l.addView(section("DATA")); g=group();
+        g.addView(setRow(R.drawable.ic_backup,"Backup & restore","",v->push(this::showBackup)));
+        g.addView(setRow(R.drawable.ic_delete,"Data deletion","",v->push(this::showDataDeletion)));
+        l.addView(g);
+        l.addView(section("HELP & UPDATES")); g=group();
         g.addView(setRow(R.drawable.ic_help,"Help","",v->dialog().setTitle("Help").setMessage(
             "• Tap a movie to play it, hold it for Details, Download, Favorites.\n• Hold a category to hide it or lock it with a PIN.\n• The sort button orders categories and lists.\n• Downloads: Watch plays while it saves. Paste any video link at the top of Downloads.\n• The playlist capsule on Home switches playlists.").setPositiveButton("OK",null).show()));
-        l.addView(g);
-        l.addView(section("UPDATES")); g=group();
         g.addView(setRow(R.drawable.ic_download,"Check for updates","ReX IPTV "+Updater.myName(this)+" · build "+Updater.myCode(this),v->Updater.check(this,true)));
         g.addView(setRow(R.drawable.ic_rocket,"Test updates",store.pref("test_updates","Off"),v->pick("Test updates (beta)",new String[]{"Off","On"},store.pref("test_updates","Off"),x->{ store.setPref("test_updates",x); showSettings(); })));
         l.addView(g);
@@ -1176,8 +1183,23 @@ public class MainActivity extends Activity {
         dialog().setTitle(title).setSingleChoiceItems(opts,sel,(d,w)->{ d.dismiss(); cb.on(opts[w]); }).setNegativeButton("Cancel",null).show();
     }
     void prefRow(LinearLayout g,String title,String key,String def,String[] opts){
-        g.addView(setRow(0,title,store.pref(key,def),v->pick(title,opts,store.pref(key,def),x->{ store.setPref(key,x);
-            if(key.equals("text_size")) uiTextScale=Core.textScale(x); showAdditional(); })));
+        View r=setRow(0,title,store.pref(key,def),v->pick(title,opts,store.pref(key,def),x->{ store.setPref(key,x);
+            if(key.equals("text_size")) uiTextScale=Core.textScale(x); showAdditional(); }));
+        r.setTag("pref:"+key); g.addView(r);
+    }
+    /** Scrolls to a settings row and makes it blink gold a few times. */
+    void highlightRow(ScrollView sv,LinearLayout l,String key){
+        View row=l.findViewWithTag("pref:"+key); if(row==null) return;
+        int y=row.getTop(); for(View p=(View)row.getParent(); p!=null&&p!=l; p=(View)p.getParent()) y+=p.getTop();
+        sv.smoothScrollTo(0,Math.max(0,y-sv.getHeight()/3));
+        android.graphics.drawable.Drawable old=row.getBackground();
+        GradientDrawable hl=round(0x00000000,dp(12),GOLD,2); row.setBackground(hl);
+        android.animation.ValueAnimator a=android.animation.ValueAnimator.ofInt(0,0x55);
+        a.setDuration(450); a.setRepeatMode(android.animation.ValueAnimator.REVERSE); a.setRepeatCount(5);
+        a.addUpdateListener(an->hl.setColor(((int)an.getAnimatedValue()<<24)|(GOLD&0x00FFFFFF)));
+        a.addListener(new android.animation.AnimatorListenerAdapter(){ @Override public void onAnimationEnd(android.animation.Animator an){ row.setBackground(old); } });
+        a.setStartDelay(250); a.start();
+        toast("Turn this on to get picture-in-picture when you leave the player");
     }
     void showAdditional(){
         LinearLayout col=vbox(); col.addView(topBar("Additional settings",true,null));
@@ -1194,7 +1216,7 @@ public class MainActivity extends Activity {
         l.addView(g);
         l.addView(section("PLAYER")); g=group();
         prefRow(g,"Mini player","mini_player","On",new String[]{"On","Off"});
-        prefRow(g,"Auto picture-in-picture","auto_pip","On",new String[]{"On","Off"});
+        prefRow(g,"Auto picture-in-picture","auto_pip","Off",new String[]{"On","Off"});
         prefRow(g,"Background sound (with notification)","bg_sound","Off",new String[]{"Off","On"});
         prefRow(g,"Video rewind step","rewind_step","10 seconds",new String[]{"5 seconds","10 seconds","15 seconds","30 seconds","60 seconds"});
         prefRow(g,"Video scaling (full screen)","scaling_fullscreen","Fit",new String[]{"Fit","Fill","Zoom"});
@@ -1221,6 +1243,8 @@ public class MainActivity extends Activity {
             toast("Pictures will load again"); }));
         l.addView(g);
         setScreen(col);
+        String hk=pendingHighlight; pendingHighlight=null;
+        if(hk!=null) sv.postDelayed(()->highlightRow(sv,l,hk),300);
     }
     // ---- parental lock ----
     boolean hasPin(){ return !store.pref("pin_hash","").isEmpty(); }
@@ -2550,12 +2574,17 @@ public class MainActivity extends Activity {
         return b;
     }
     TextView section(String s){ TextView t=text(s,12,GOLD,true); t.setLetterSpacing(0.08f); t.setPadding(dp(4),dp(18),0,dp(8)); return t; }
-    LinearLayout group(){ LinearLayout g=vbox(); g.setBackground(round(SURF,dp(14),0,0)); return g; }
+    LinearLayout group(){ LinearLayout g=vbox(); g.setBackground(round(SURF,dp(16),0,0)); g.setClipToOutline(true);
+        GradientDrawable line=new GradientDrawable(); line.setColor((MUT&0x00FFFFFF)|0x26000000); line.setSize(1,Math.max(1,dp(1)/2));
+        g.setDividerDrawable(new android.graphics.drawable.InsetDrawable(line,dp(14),0,dp(14),0)); g.setShowDividers(LinearLayout.SHOW_DIVIDER_MIDDLE);
+        return g; }
     View setRow(int icon,String title,String value,View.OnClickListener l){
         LinearLayout r=hbox(); r.setGravity(Gravity.CENTER_VERTICAL); r.setPadding(dp(14),0,dp(10),0); r.setMinimumHeight(dp(54));
-        if(icon!=0){ ImageView iv=new ImageView(this); iv.setImageResource(icon); iv.setColorFilter(GOLD); r.addView(iv,new LinearLayout.LayoutParams(dp(20),dp(20))); }
-        TextView t=text(title,15,TXT,false); t.setPadding(icon!=0?dp(14):0,0,dp(8),0); r.addView(t,new LinearLayout.LayoutParams(0,-2,1));
-        if(value!=null&&!value.isEmpty()) r.addView(text(value,13,MUT,false));
+        if(icon!=0){ ImageView iv=new ImageView(this); iv.setImageResource(icon); iv.setColorFilter(GOLD); iv.setPadding(dp(8),dp(8),dp(8),dp(8));
+            iv.setBackground(round((GOLD&0x00FFFFFF)|0x22000000,dp(10),0,0)); r.addView(iv,new LinearLayout.LayoutParams(dp(34),dp(34))); }
+        TextView t=text(title,15,TXT,false); t.setPadding(icon!=0?dp(14):0,dp(12),dp(8),dp(12)); r.addView(t,new LinearLayout.LayoutParams(0,-2,1));
+        if(value!=null&&!value.isEmpty()){ TextView vt=text(value,13,MUT,false); vt.setSingleLine(); vt.setEllipsize(TextUtils.TruncateAt.END);
+            vt.setMaxWidth((int)(getResources().getDisplayMetrics().widthPixels*0.42f)); r.addView(vt); }
         if(l!=null){ ImageView ch=new ImageView(this); ch.setImageResource(R.drawable.ic_chevron); ch.setColorFilter(MUT); r.addView(ch,new LinearLayout.LayoutParams(dp(24),dp(18))); r.setOnClickListener(l); r.setBackground(ripple()); }
         return r;
     }

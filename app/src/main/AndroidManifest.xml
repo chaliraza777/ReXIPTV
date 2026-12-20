@@ -10,6 +10,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    <uses-permission android:name="android.permission.REORDER_TASKS"/>
     <!-- Public Download/ReXIPTV on Android 9 and below (MediaStore needs
          no permission on Android 10+) -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"

@@ -87,7 +87,7 @@ public class PlayerActivity extends Activity {
     boolean leaveByApp=false;
     LinearLayout badgeRow; TextView liveBadge, qualityBadge;
     // rocket: keep loading far ahead so the video does not stop to buffer
-    boolean rocket=false; LinearLayout rocketBtn; ImageView rocketIcon; TextView rocketTime; String referer;
+    long rocketLabelUntil=0; boolean rocket=false; LinearLayout rocketBtn; ImageView rocketIcon; TextView rocketTime; String referer;
     /** No box: a clean line icon with a soft shadow, like the clock. Gold when on. */
     void styleRocket(){
         if(rocketBtn==null) return;
@@ -96,10 +96,16 @@ public class PlayerActivity extends Activity {
         rocketTime.setVisibility(rocket?View.VISIBLE:View.GONE);
         rocketTime.setTextColor(GOLD);
     }
+    /** Under the rocket for one second: "Fast buffer" (like before), then back to the loaded time. */
+    void flashRocketLabel(String t){
+        if(rocketTime==null) return;
+        rocketLabelUntil=android.os.SystemClock.uptimeMillis()+1000; rocketTime.setText(t); rocketTime.setVisibility(View.VISIBLE);
+        ui.postDelayed(()->{ if(isDestroyed()) return; styleRocket(); if(rocket) rocketTime.setText(""); },1000);
+    }
     /** Rocket on/off: the player is rebuilt with the big buffer and goes on from the same spot. */
     void toggleRocket(){
         rocket=!rocket; store.setPref("rocket",rocket?"On":"Off"); styleRocket();
-        showOverlay(rocket?"🚀 Rocket on: loading far ahead":"Rocket off");
+        flashRocketLabel(rocket?"Fast buffer":"Fast buffer off");
         rebuildPlayer();
     }
     /** New player with the new settings (rocket buffer, decoder), going on from the same spot. */
@@ -182,7 +188,8 @@ public class PlayerActivity extends Activity {
         if(hud==null) return;
         int mx=Math.max(dp(8),(int)(frameW*0.05f)), my=Math.max(dp(6),(int)(frameH*0.05f));
         FrameLayout.LayoutParams h=(FrameLayout.LayoutParams)hud.getLayoutParams(); h.leftMargin=mx; h.topMargin=my; hud.setLayoutParams(h);
-        FrameLayout.LayoutParams r=(FrameLayout.LayoutParams)rocketBtn.getLayoutParams(); r.rightMargin=mx-dp(6); rocketBtn.setLayoutParams(r);
+        int rx=Math.max(dp(10),(int)(frameW*0.07f)); // a little further in than before, in line with the other overlays
+        FrameLayout.LayoutParams r=(FrameLayout.LayoutParams)rocketBtn.getLayoutParams(); r.rightMargin=rx-dp(6); rocketBtn.setLayoutParams(r);
         FrameLayout.LayoutParams sp=(FrameLayout.LayoutParams)speakerBtn.getLayoutParams(); sp.leftMargin=mx-dp(6); speakerBtn.setLayoutParams(sp);
     }
 
@@ -544,7 +551,14 @@ public class PlayerActivity extends Activity {
         castBtn=iconBtn(R.drawable.ic_cast,v->showCastPicker());
         castBtn.setContentDescription("Chromecast");
         headerBar.addView(castBtn);
-        headerBar.addView(iconBtn(R.drawable.ic_pip,v->enterPip()));
+        View pipBtn=iconBtn(R.drawable.ic_pip,v->enterPip());
+        pipBtn.setOnLongClickListener(v->{ // hold: Settings, with the Auto picture-in-picture switch blinking
+            try{ saveResumeNow(); Intent in=new Intent(this,MainActivity.class);
+                in.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                in.putExtra("highlightSetting","auto_pip"); leaveByApp=true; startActivity(in); finish(); }
+            catch(Throwable t){ Toast.makeText(this,"Settings could not open",Toast.LENGTH_SHORT).show(); }
+            return true; });
+        headerBar.addView(pipBtn);
         View menuBtn=iconBtn(R.drawable.ic_compact,v->showPlayerMenu(v));
         menuBtn.setContentDescription("Menu");
         headerBar.addView(menuBtn);
@@ -876,7 +890,7 @@ public class PlayerActivity extends Activity {
         // Home while a video plays: keep watching in a small window
         if(leaveByApp||Build.VERSION.SDK_INT<26||player==null||!player.isPlaying()) return;
         if(cast!=null&&cast.isConnected()) return;
-        if(!"On".equals(store.pref("auto_pip","On"))) return;
+        if(!"On".equals(store.pref("auto_pip","Off"))) return; // off by default (Settings → Auto picture-in-picture)
         if(isInPictureInPictureMode()) return;
         enterPip();
     }
@@ -1412,7 +1426,7 @@ public class PlayerActivity extends Activity {
                 }
                 if(rocket&&rocketBtn!=null&&player!=null){
                     long b=player.getTotalBufferedDuration()/1000;
-                    rocketTime.setText(b>=60?(b/60)+"m "+(b%60)+"s":b+"s");
+                    if(android.os.SystemClock.uptimeMillis()>=rocketLabelUntil) rocketTime.setText(b>=60?(b/60)+"m "+(b%60)+"s":b+"s");
                 }
                 if(tickCount%5==0){ // save resume every 5 seconds
                     saveResumeNow();
@@ -2671,14 +2685,21 @@ public class PlayerActivity extends Activity {
                 android.app.PendingIntent.FLAG_UPDATE_CURRENT|android.app.PendingIntent.FLAG_IMMUTABLE);
             android.app.RemoteAction a=new android.app.RemoteAction(android.graphics.drawable.Icon.createWithResource(this,playing?R.drawable.ic_pause:R.drawable.ic_play),
                 playing?"Pause":"Play",playing?"Pause":"Play",pi);
-            java.util.ArrayList<android.app.RemoteAction> l=new java.util.ArrayList<>(); l.add(a); b.setActions(l);
+            java.util.ArrayList<android.app.RemoteAction> l=new java.util.ArrayList<>(); l.add(a);
+            android.app.PendingIntent fi=android.app.PendingIntent.getBroadcast(this,78,new android.content.Intent(PIP_FULL).setPackage(getPackageName()),
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT|android.app.PendingIntent.FLAG_IMMUTABLE);
+            l.add(new android.app.RemoteAction(android.graphics.drawable.Icon.createWithResource(this,R.drawable.ic_fullscreen),"Full screen","Full screen",fi));
+            b.setActions(l);
         }catch(Throwable ignored){}
         return b.build();
     }
-    static final String PIP_ACTION="com.rex.iptv.PIP_TOGGLE";
+    static final String PIP_ACTION="com.rex.iptv.PIP_TOGGLE", PIP_FULL="com.rex.iptv.PIP_FULL";
     boolean pipRxOn=false;
     final android.content.BroadcastReceiver pipRx=new android.content.BroadcastReceiver(){
         @Override public void onReceive(android.content.Context c,android.content.Intent i){
+            if(PIP_FULL.equals(i.getAction())){ // back to the full player
+                try{ ((android.app.ActivityManager)getSystemService(ACTIVITY_SERVICE)).moveTaskToFront(getTaskId(),0); }catch(Throwable ignored){}
+                return; }
             if(player==null) return;
             if(player.isPlaying()) player.pause(); else player.play();
             updatePipActions();
@@ -2692,8 +2713,9 @@ public class PlayerActivity extends Activity {
         super.onPictureInPictureModeChanged(inPip,c);
         if(inPip&&centerPlay!=null) centerPlay.setVisibility(View.GONE);
         try{
-            if(inPip&&!pipRxOn){ if(Build.VERSION.SDK_INT>=33) registerReceiver(pipRx,new android.content.IntentFilter(PIP_ACTION),android.content.Context.RECEIVER_NOT_EXPORTED);
-                else registerReceiver(pipRx,new android.content.IntentFilter(PIP_ACTION)); pipRxOn=true; updatePipActions(); }
+            if(inPip&&!pipRxOn){ android.content.IntentFilter pf=new android.content.IntentFilter(PIP_ACTION); pf.addAction(PIP_FULL);
+                if(Build.VERSION.SDK_INT>=33) registerReceiver(pipRx,pf,android.content.Context.RECEIVER_NOT_EXPORTED);
+                else registerReceiver(pipRx,pf); pipRxOn=true; updatePipActions(); }
             else if(!inPip&&pipRxOn){ unregisterReceiver(pipRx); pipRxOn=false; }
         }catch(Throwable ignored){}
         if(!initialized||headerBar==null||belowCol==null||videoFrame==null) return;
