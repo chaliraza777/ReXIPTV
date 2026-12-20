@@ -340,6 +340,11 @@ public class PlayerActivity extends Activity {
         overlay.setShadowLayer(dp(5),0,dp(1),0xE6000000);
         overlay.setVisibility(View.GONE);
         videoFrame.addView(overlay,new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER));
+        // hold-for-speed pill near the top (not over the middle of the picture)
+        fastPill=tv("",13,Color.WHITE,true); fastPill.setGravity(Gravity.CENTER); fastPill.setPadding(dp(12),dp(5),dp(12),dp(5));
+        fastPill.setBackground(bg(0x99000000,14)); fastPill.setVisibility(View.GONE);
+        FrameLayout.LayoutParams fpl=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL); fpl.topMargin=dp(28);
+        videoFrame.addView(fastPill,fpl);
         clockView=tv("",15,Color.WHITE,true);
         // Transparent: time text only, no background behind it.
         clockView.setBackground(null); clockView.setPadding(dp(6),dp(3),dp(6),dp(3));
@@ -1208,13 +1213,13 @@ public class PlayerActivity extends Activity {
     int gMode=0; // 0 undecided, 1 volume, 2 brightness, 3 channel, 4 horizontal
     int startVol; float startBright;
     // hold on the video = fast playback (Settings → Hold speed), release = normal
-    boolean holdFast=false; Runnable holdStart;
+    boolean holdFast=false; Runnable holdStart; TextView fastPill;
     float holdSpeed(){
         try{ return Float.parseFloat(store.pref("hold_speed","2x").replace("x","")); }catch(Exception e){ return 2f; }
     }
     void endHold(){
         if(holdStart!=null){ ui.removeCallbacks(holdStart); holdStart=null; }
-        if(holdFast){ holdFast=false; if(player!=null) player.setPlaybackSpeed(speed); overlay.setVisibility(View.GONE); }
+        if(holdFast){ holdFast=false; if(player!=null) player.setPlaybackSpeed(speed); fastPill.setVisibility(View.GONE); }
     }
     boolean onGesture(View v,MotionEvent ev){
         lastActivityAt=System.currentTimeMillis();
@@ -1231,9 +1236,8 @@ public class PlayerActivity extends Activity {
                         if(gMode!=0||player==null||!player.isPlaying()) return;
                         holdFast=true; float hs=holdSpeed();
                         player.setPlaybackSpeed(hs);
-                        overlay.setText((hs==Math.round(hs)?String.valueOf((int)hs):String.valueOf(hs))+"x  ▶▶");
-                        overlay.setVisibility(View.VISIBLE);
-                        if(hideOverlay!=null) ui.removeCallbacks(hideOverlay);
+                        fastPill.setText((hs==Math.round(hs)?String.valueOf((int)hs):String.valueOf(hs))+"x  ▶▶");
+                        fastPill.setAlpha(0f); fastPill.setVisibility(View.VISIBLE); fastPill.animate().alpha(1f).setDuration(120).start();
                     };
                     ui.postDelayed(holdStart,450);
                 }
