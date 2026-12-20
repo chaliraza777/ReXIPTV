@@ -54,6 +54,24 @@ jobs:
           "
           ls -la app/src/main/assets/fonts
 
+      - name: Release key check (secret opens and signs; no release)
+        env:
+          PASS: ${{ secrets.REXIPTV_KEY_PASSWORD }}
+          B64: ${{ secrets.REXIPTV_KEY_B64 }}
+        run: |
+          set -e
+          if [ -z "$B64" ] || [ -z "$PASS" ]; then echo "::warning::REXIPTV_KEY_B64 or REXIPTV_KEY_PASSWORD is missing"; exit 0; fi
+          K=$(mktemp -d)
+          printf '%s' "$B64" | tr -d ' \r\n' | base64 -d > "$K/k.enc"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 300000 -in "$K/k.enc" -out "$K/k.jks" -pass env:PASS
+          FP=$(keytool -list -v -keystore "$K/k.jks" -storepass "$PASS" -alias rex 2>/dev/null | grep -m1 "SHA256:" | awk '{print $2}')
+          if [ "$FP" != "D4:6C:0F:8A:07:85:78:1A:03:2E:AA:5E:E1:3F:25:1C:84:47:FE:E4:FB:F6:B0:01:B3:C6:45:55:30:39:79:8F" ]; then echo "::error::Key from the secret is not the v2.0.0 key"; rm -rf "$K"; exit 1; fi
+          echo ok > "$K/t.txt"; (cd "$K" && jar cf t.jar t.txt)
+          jarsigner -keystore "$K/k.jks" -storepass "$PASS" "$K/t.jar" rex >/dev/null
+          jarsigner -verify "$K/t.jar" | grep -q "jar verified"
+          rm -rf "$K"
+          echo "Release key check passed: the secret opens the v2.0.0 key and signs"
+
       - name: Release key (from the REXIPTV_KEY_PASSWORD secret)
         if: steps.mode.outputs.kind != 'build'
         env:
