@@ -138,11 +138,11 @@ public class PlayerActivity extends Activity {
         try{ androidx.media3.common.Format f=player==null?null:player.getVideoFormat();
             if(f!=null&&f.height>0) q=f.height+"p"; }catch(Throwable ignored){}
         qualityBadge.setText(q); qualityBadge.setVisibility(View.GONE); // no quality on the video (Video & audio processing → Quality)
-        badgeRow.setVisibility(pip||locked||!ready?View.GONE:View.VISIBLE);
+        badgeRow.setVisibility(View.GONE); // no LIVE label on the video
         if(rocketBtn!=null) rocketBtn.setVisibility(pip||locked?View.GONE:View.VISIBLE);
         if(speakerBtn!=null) speakerBtn.setVisibility(pip||locked?View.GONE:View.VISIBLE);
         if(hud!=null) hud.setVisibility(pip||locked?View.GONE:View.VISIBLE);
-        if(speedView!=null) speedView.setText(speedText());
+        if(speedView!=null) speedView.setVisibility(View.GONE); // no 1x label on the video
     }
     // next-episode countdown and skip intro
     LinearLayout nextCard; TextView nextText, skipBtn; int nextCancelledAt=-1, introSkippedAt=-1;
@@ -164,7 +164,7 @@ public class PlayerActivity extends Activity {
         if(speakerBtn==null) return;
         speakerIcon.setColorFilter(boost>0?GOLD:Color.WHITE);
         speakerBtn.setAlpha(boost>0?1f:0.7f);
-        speakerText.setText(boost>0?(100+boost)+"%":""); speakerText.setVisibility(boost>0?View.VISIBLE:View.GONE);
+        speakerText.setVisibility(View.GONE); // no 200% label: the gold speaker means the boost is on
     }
     void cycleSpeed(){
         float[] c={1f,1.25f,1.5f,2f}; int k=0; for(int q=0;q<c.length;q++) if(c[q]==speed) k=q;
@@ -455,7 +455,7 @@ public class PlayerActivity extends Activity {
         // hold-for-speed pill near the top (not over the middle of the picture)
         fastPill=tv("",13,Color.WHITE,true); fastPill.setGravity(Gravity.CENTER); fastPill.setPadding(dp(12),dp(5),dp(12),dp(5));
         fastPill.setBackground(null); fastPill.setShadowLayer(dp(4),0,dp(1),0xE6000000); fastPill.setTextSize(15); fastPill.setVisibility(View.GONE);
-        FrameLayout.LayoutParams fpl=new FrameLayout.LayoutParams(-2,-2,Gravity.END|Gravity.CENTER_VERTICAL); fpl.rightMargin=dp(6); fpl.bottomMargin=dp(110);
+        FrameLayout.LayoutParams fpl=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL); fpl.topMargin=dp(14); // hold speed: top centre, 3 seconds
         videoFrame.addView(fastPill,fpl);
         // Top-left: time, LIVE and speed, small and see-through like the rocket, 5% in from the edges
         hud=new LinearLayout(this); hud.setOrientation(LinearLayout.VERTICAL);
@@ -478,6 +478,7 @@ public class PlayerActivity extends Activity {
         speedView.setShadowLayer(dp(4),0,dp(1),0xE6000000); speedView.setPadding(dp(2),dp(1),dp(8),dp(4));
         speedView.setContentDescription("Playback speed");
         speedView.setOnClickListener(v->cycleSpeed()); // tap: 1x → 1.25x → 1.5x → 2x
+        speedView.setVisibility(View.GONE);
         hud.addView(speedView);
         videoFrame.addView(hud,new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.LEFT));
         // speaker on the left edge (like the rocket on the right): sound boost up to 200%
@@ -626,6 +627,13 @@ public class PlayerActivity extends Activity {
         controlsRow.addView(playBtn);
         View sp=new View(this); controlsRow.addView(sp,new LinearLayout.LayoutParams(0,1,1));
         infoBtn=iconBtn(R.drawable.ic_info,v->showInfo()); controlsRow.addView(infoBtn);
+        // speed button: press to set the hold speed (.25x … 2x); at 1x the hold plays 2x
+        holdBtn=tv("1x",13,Color.WHITE,true); holdBtn.setGravity(Gravity.CENTER); holdBtn.setMinWidth(dp(40));
+        holdBtn.setPadding(dp(6),0,dp(6),0); holdBtn.setContentDescription("Hold speed");
+        holdBtn.setBackground(new RippleDrawable(ColorStateList.valueOf(0x40F5B800),null,bg(Color.WHITE,19)));
+        holdBtn.setOnClickListener(v->cycleHoldValue());
+        controlsRow.addView(holdBtn,new LinearLayout.LayoutParams(-2,dp(37)));
+        styleHoldBtn();
         // Download button (movies / episodes) with the size under it
         downloadWrap=new LinearLayout(this);
         downloadWrap.setOrientation(LinearLayout.VERTICAL);
@@ -1421,7 +1429,7 @@ public class PlayerActivity extends Activity {
     int gMode=0; // 0 undecided, 1 volume, 2 brightness, 3 channel, 4 horizontal
     int startVol; float startBright;
     // hold on the video = fast playback (Settings → Hold speed), release = normal
-    boolean holdFast=false; Runnable holdStart; TextView fastPill; LinearLayout quickRow; TextView speedPill; View infoBtn, aspectBtn;
+    boolean holdFast=false; Runnable holdStart; TextView fastPill, holdBtn; LinearLayout quickRow; TextView speedPill; View infoBtn, aspectBtn;
     String speedText(){ return (speed==Math.round(speed)?String.valueOf((int)speed):String.valueOf(speed))+"x"; }
     TextView quickPill(int icon,String label,View.OnClickListener on){
         TextView t=tv(label,14,Color.WHITE,true); t.setGravity(Gravity.CENTER); t.setPadding(dp(11),dp(10),dp(11),dp(10)); t.setMinWidth(dp(44));
@@ -1430,9 +1438,23 @@ public class PlayerActivity extends Activity {
         t.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF),null,bg(Color.WHITE,20)));
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,-2); lp.leftMargin=dp(2); t.setLayoutParams(lp); return t;
     }
-    float holdSpeed(){
-        try{ return Float.parseFloat(store.pref("hold_speed","2x").replace("x","")); }catch(Exception e){ return 2f; }
+    static final float[] HOLD_VALUES={0.25f,0.5f,0.75f,1f,1.25f,1.5f,2f};
+    /** The value set on the speed button (and Settings → Hold speed). */
+    float holdValue(){
+        try{ float v=Float.parseFloat(store.pref("hold_value","1x").replace("x","")); return v>0&&v<=3?v:1f; }catch(Exception e){ return 1f; }
     }
+    /** Hold on the video plays at the set value; at 1x the hold plays 2x. */
+    float holdSpeed(){ float v=holdValue(); return v==1f?2f:v; }
+    static String speedLabel(float v){ return (v==Math.round(v)?String.valueOf((int)v):String.valueOf(v)).replace("0.",".")+"x"; }
+    void cycleHoldValue(){
+        float v=holdValue(); int k=3; for(int i=0;i<HOLD_VALUES.length;i++) if(HOLD_VALUES[i]==v) k=i;
+        float nv=HOLD_VALUES[(k+1)%HOLD_VALUES.length];
+        store.setPref("hold_value",(nv==Math.round(nv)?String.valueOf((int)nv):String.valueOf(nv))+"x"); // like 0.25x, 1x, 1.5x
+        styleHoldBtn();
+        showOverlay("Hold speed: "+speedLabel(holdSpeed())+(nv==1f?" (set 1x)":""));
+        if(fullscreen) scheduleHideControls();
+    }
+    void styleHoldBtn(){ if(holdBtn!=null){ float v=holdValue(); holdBtn.setText(speedLabel(v)); holdBtn.setTextColor(v==1f?Color.WHITE:GOLD); } }
     void endHold(){
         if(holdStart!=null){ ui.removeCallbacks(holdStart); holdStart=null; }
         if(holdFast){ holdFast=false; if(player!=null) player.setPlaybackSpeed(speed); fastPill.setVisibility(View.GONE); }
@@ -1446,14 +1468,16 @@ public class PlayerActivity extends Activity {
             case MotionEvent.ACTION_DOWN:
                 gDownX=gAnchorX=x; gDownY=gAnchorY=y; gDownT=System.currentTimeMillis(); gMode=0;
                 endHold();
-                if(isVod()&&player!=null&&!"Off".equals(store.pref("hold_speed","2x"))){
+                if(isVod()&&player!=null){
                     holdStart=()->{
                         holdStart=null;
                         if(gMode!=0||player==null||!player.isPlaying()) return;
                         holdFast=true; float hs=holdSpeed();
                         player.setPlaybackSpeed(hs);
                         fastPill.setText((hs==Math.round(hs)?String.valueOf((int)hs):String.valueOf(hs))+"x  ▶▶");
+                        fastPill.setText(speedLabel(hs)+"  "+(hs>=1f?"▶▶":"▶"));
                         fastPill.setAlpha(0f); fastPill.setVisibility(View.VISIBLE); fastPill.animate().alpha(1f).setDuration(120).start();
+                        ui.postDelayed(()->{ if(fastPill.getVisibility()==View.VISIBLE) fastPill.animate().alpha(0f).setDuration(250).withEndAction(()->fastPill.setVisibility(View.GONE)).start(); },3000);
                     };
                     ui.postDelayed(holdStart,450);
                 }
@@ -1504,17 +1528,29 @@ public class PlayerActivity extends Activity {
                     player.seekTo(Math.max(0,player.getCurrentPosition()+seek));
                     showOverlay((seek>=0?"+":"")+(seek/1000)+"s");
                 } else if(gMode==0&&now-gDownT<350){
-                    // one tap, no double taps: the middle pauses / plays (like Televizo),
-                    // the sides show or hide the controls
-                    boolean middle=x>vw*0.3f&&x<vw*0.7f&&y>vh*0.2f&&y<vh*0.8f;
-                    if(middle&&player!=null&&errorBox.getVisibility()!=View.VISIBLE){
+                    // exactly the centre: pause / play at once (like Televizo)
+                    float cx=vw/2f, cy=vh/2f, r=Math.max(dp(60),Math.min(vw,vh)*0.2f);
+                    boolean centre=(x-cx)*(x-cx)+(y-cy)*(y-cy)<=r*r;
+                    if(centre&&player!=null&&errorBox.getVisibility()!=View.VISIBLE){
+                        if(pendingTap!=null){ ui.removeCallbacks(pendingTap); pendingTap=null; }
+                        lastTapT=0;
                         togglePlay(); showCenter();
                         if(fullscreen) showControlsBriefly();
-                    } else if(fullscreen){
-                        controlsShown=!controlsShown;
-                        belowCol.setVisibility(controlsShown?View.VISIBLE:View.GONE);
-                        if(controlsShown) scheduleHideControls();
-                    } else showCenter();
+                    } else if(now-lastTapT<300&&pendingTap!=null){
+                        // double tap on the empty screen: landscape ⇄ portrait
+                        ui.removeCallbacks(pendingTap); pendingTap=null; lastTapT=0;
+                        toggleFullscreen();
+                    } else {
+                        lastTapT=now;
+                        pendingTap=()->{ pendingTap=null;
+                            if(fullscreen){
+                                controlsShown=!controlsShown;
+                                belowCol.setVisibility(controlsShown?View.VISIBLE:View.GONE);
+                                if(controlsShown) scheduleHideControls();
+                            } else showCenter();
+                        };
+                        ui.postDelayed(pendingTap,300);
+                    }
                 }
                 gMode=0;
                 return true;
@@ -2102,10 +2138,21 @@ public class PlayerActivity extends Activity {
     // ---------- Tools (ideas from PLAYit, our own code) ----------
     long abA=-1, abB=-1, stopAt=0; boolean bgSound=false; int eqPreset=-1;
     android.media.audiofx.Equalizer eq;
+    int menuWidth(){
+        return fullscreen?sideWidth():Math.min(getResources().getDisplayMetrics().widthPixels-dp(28),dp(400));
+    }
     void showTools(){
         if(isFinishing()||isDestroyed()) return;
-        android.app.Dialog d=new android.app.Dialog(this); d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE); if(d.getWindow()!=null) d.getWindow().setWindowAnimations(android.R.style.Animation_Dialog);
-        LinearLayout col=new LinearLayout(this); col.setOrientation(LinearLayout.VERTICAL); col.setPadding(dp(8),dp(12),dp(8),dp(10));
+        android.app.Dialog d=new android.app.Dialog(this); d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        int panelW=menuWidth();
+        ScrollView sc=boundedScroll(); sc.addView(toolsGrid(d,panelW));
+        d.setContentView(sc);
+        glassWindow(d,panelW);
+        try{ d.show(); sideIfLandscape(d); }catch(Throwable ignored){}
+    }
+    /** The Tools tiles (4 in a row, sized from the panel width); a tap closes the dialog it sits in. */
+    LinearLayout toolsGrid(android.app.Dialog d,int panelW){
+        LinearLayout col=new LinearLayout(this); col.setOrientation(LinearLayout.VERTICAL); col.setPadding(dp(8),dp(10),dp(8),dp(10));
         TextView ti=tv("Tools",15,Color.WHITE,true); ti.setPadding(dp(8),0,0,dp(6)); col.addView(ti);
         android.widget.GridLayout g=new android.widget.GridLayout(this); g.setColumnCount(4); col.addView(g);
         String ab=abA<0?"Off":abB<0?"A set":Core.formatClock(abA)+"–"+Core.formatClock(abB);
@@ -2129,7 +2176,6 @@ public class PlayerActivity extends Activity {
             {R.drawable.ic_info,"Info","",(Runnable)this::showStreamInfo},
         };
         // the cells are sized from the panel's own width, so the grid always fits (landscape: the slim side panel)
-        int panelW=fullscreen?sideWidth():Math.min(getResources().getDisplayMetrics().widthPixels-dp(28),dp(400));
         int cw=(panelW-dp(16))/4;
         java.util.List<Object[]> items=new java.util.ArrayList<>(java.util.Arrays.asList(it));
         if(isLiveNow()&&qUrls!=null&&qUrls.size()>1) items.add(new Object[]{R.drawable.ic_grid,"Multi-view","",(Runnable)this::startMultiView});
@@ -2144,10 +2190,7 @@ public class PlayerActivity extends Activity {
             final Runnable run=(Runnable)x[3]; c.setOnClickListener(vw->{ d.dismiss(); run.run(); });
             android.widget.GridLayout.LayoutParams lp=new android.widget.GridLayout.LayoutParams(); lp.width=cw; g.addView(c,lp);
         }
-        ScrollView sc=boundedScroll(); sc.addView(col);
-        d.setContentView(sc);
-        glassWindow(d,panelW);
-        try{ d.show(); sideIfLandscape(d); }catch(Throwable ignored){}
+        return col;
     }
     void abRepeat(){
         if(player==null||!isVod()){ showOverlay("A-B repeat works on movies and episodes"); return; }
@@ -2189,10 +2232,10 @@ public class PlayerActivity extends Activity {
         e.add(new MenuEntry(R.drawable.ic_pip,"Picture-in-picture","",false,()->enterPip()));
         e.add(new MenuEntry(R.drawable.ic_lock,"Lock screen","",false,()->lockScreen()));
         e.add(new MenuEntry(R.drawable.ic_external,"External player","",false,()->openExternal()));
-        e.add(new MenuEntry(R.drawable.ic_grid,"Tools","",false,()->showTools()));
-        centerMenu(e);
+        centerMenu(e,true); // the Tools box comes with the ≡ menu (portrait and landscape)
     }
-    void centerMenu(java.util.List<MenuEntry> entries){
+    void centerMenu(java.util.List<MenuEntry> entries){ centerMenu(entries,false); }
+    void centerMenu(java.util.List<MenuEntry> entries,boolean withTools){
         if(isFinishing()||isDestroyed()||!initialized) return;
         if(fullscreen&&hideControls!=null) ui.removeCallbacks(hideControls);
         android.app.Dialog d=new android.app.Dialog(this);
@@ -2218,12 +2261,18 @@ public class PlayerActivity extends Activity {
             if(i<entries.size()-1){ View div=new View(this); div.setBackgroundColor(0x1FFFFFFF);
                 LinearLayout.LayoutParams dl=new LinearLayout.LayoutParams(-1,1); dl.leftMargin=dp(42); col.addView(div,dl); }
         }
+        int sw=getResources().getDisplayMetrics().widthPixels;
+        int panelW=withTools?menuWidth():fullscreen?sideWidth():Math.min((int)(sw*0.78f),dp(340));
+        if(withTools){
+            View div=new View(this); div.setBackgroundColor(0x33F5B800);
+            LinearLayout.LayoutParams dl=new LinearLayout.LayoutParams(-1,1); dl.topMargin=dp(4); col.addView(div,dl);
+            LinearLayout tg=toolsGrid(d,panelW-dp(24)); tg.setPadding(0,dp(8),0,dp(6)); col.addView(tg);
+        }
         ScrollView sc=boundedScroll(); sc.addView(col);
         d.setContentView(sc);
         d.setCanceledOnTouchOutside(true);
         d.setOnDismissListener(x->{ if(fullscreen) scheduleHideControls(); });
-        int sw=getResources().getDisplayMetrics().widthPixels;
-        glassWindow(d,fullscreen?sideWidth():Math.min((int)(sw*0.78f),dp(340)));
+        glassWindow(d,panelW);
         try{ d.show(); sideIfLandscape(d); }catch(Throwable ignored){}
     }
     void showFullSearch(){

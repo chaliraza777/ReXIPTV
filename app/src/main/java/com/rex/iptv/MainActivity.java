@@ -1168,7 +1168,7 @@ public class MainActivity extends Activity {
         prefRow(g,"Sleep timer","sleep_timer","Off",new String[]{"Off","15 minutes","30 minutes","45 minutes","60 minutes","90 minutes","120 minutes","End of episode"});
         prefRow(g,"Quality on mobile data","q_mobile","Best",new String[]{"240p","360p","480p","720p","1080p","Best"});
         prefRow(g,"Quality on Wi-Fi","q_wifi","Best",new String[]{"360p","480p","720p","1080p","Best"});
-        prefRow(g,"Hold speed","hold_speed","2x",new String[]{"Off","1.5x","2x","3x"});
+        prefRow(g,"Hold speed (1x = hold plays 2x)","hold_value","1x",new String[]{"0.25x","0.5x","0.75x","1x","1.25x","1.5x","2x"});
         prefRow(g,"Skip intro button","skip_intro","85 seconds",new String[]{"Off","30 seconds","60 seconds","85 seconds","90 seconds","120 seconds"});
         l.addView(g);
         l.addView(section("PLAYER")); g=group();
