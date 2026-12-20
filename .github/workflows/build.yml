@@ -30,7 +30,9 @@ jobs:
         run: |
           MSG="$(git log -1 --pretty=%B)"
           echo "commit: $MSG"
-          if echo "$MSG" | grep -q '\[release\]'; then
+          if echo "$MSG" | grep -q '\[prerelease\]'; then
+            echo "kind=prerelease" >> "$GITHUB_OUTPUT"
+          elif echo "$MSG" | grep -q '\[release\]'; then
             echo "kind=release" >> "$GITHUB_OUTPUT"
           elif echo "$MSG" | grep -q '\[beta\]'; then
             echo "kind=beta" >> "$GITHUB_OUTPUT"
@@ -104,7 +106,7 @@ jobs:
           VER=$(grep -o 'versionName = "[^"]*"' app/build.gradle.kts | cut -d'"' -f2)
           VC=$(( ${{ github.run_number }} + 100 ))
           # release notes: the commit message without the [beta]/[release] tag, plus the build number for the in-app updater
-          git log -1 --pretty=%B | sed -e 's/\[beta\]//g' -e 's/\[release\]//g' -e 's/^ *//' > notes.md
+          git log -1 --pretty=%B | sed -e 's/\[beta\]//g' -e 's/\[prerelease\]//g' -e 's/\[release\]//g' -e 's/^ *//' > notes.md
           printf '\n\nvc:%s\n' "$VC" >> notes.md
           if [ "${{ steps.mode.outputs.kind }}" = "beta" ]; then
             TAG="v$VER-test.${{ github.run_number }}"
@@ -113,7 +115,9 @@ jobs:
           else
             TAG="v$VER"
             for f in app/build/outputs/apk/release/*.apk; do case "$f" in *arm64*) cp "$f" "ReXIPTV-$TAG-arm64.apk";; *armeabi*) cp "$f" "ReXIPTV-$TAG-arm32.apk";; esac; done
-            gh release create "$TAG" ReXIPTV-$TAG-*.apk --title "ReX IPTV $TAG" --notes-file notes.md
+            # [prerelease]: the version's own tag (v2.0.0), marked as pre-release
+            if [ "${{ steps.mode.outputs.kind }}" = "prerelease" ]; then PRE="--prerelease"; else PRE=""; fi
+            gh release create "$TAG" ReXIPTV-$TAG-*.apk $PRE --title "ReX IPTV $TAG" --notes-file notes.md
           fi
 
       - name: Copy to the public updates repo (for in-app updates)
@@ -123,5 +127,5 @@ jobs:
         run: |
           if [ -z "$GH_TOKEN" ]; then echo "UPDATES_TOKEN not set: skipping (in-app update check needs it)"; exit 0; fi
           VER=$(grep -o 'versionName = "[^"]*"' app/build.gradle.kts | cut -d'"' -f2)
-          if [ "${{ steps.mode.outputs.kind }}" = "beta" ]; then TAG="v$VER-test.${{ github.run_number }}"; PRE="--prerelease"; else TAG="v$VER"; PRE=""; fi
+          if [ "${{ steps.mode.outputs.kind }}" = "beta" ]; then TAG="v$VER-test.${{ github.run_number }}"; PRE="--prerelease"; elif [ "${{ steps.mode.outputs.kind }}" = "prerelease" ]; then TAG="v$VER"; PRE="--prerelease"; else TAG="v$VER"; PRE=""; fi
           gh release create "$TAG" ReXIPTV-$TAG-*.apk -R chaliraza777/ReXIPTV-Updates $PRE --title "ReX IPTV ${TAG#v}" --notes-file notes.md
