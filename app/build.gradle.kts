@@ -12,9 +12,8 @@ android {
         versionName = "2.0.0"
     }
     signingConfigs {
-        // The release key is never stored in the repo as plain files. CI rebuilds
-        // signing/release.jks from signing/release.jks.enc with the GitHub secret
-        // REXIPTV_KEY_PASSWORD (see .github/workflows/build.yml).
+        // The release key is never stored in the repo. CI rebuilds signing/release.jks
+        // from the REXIPTV_KEY_B64 and REXIPTV_KEY_PASSWORD secrets (see .github/workflows/build.yml).
         val ks = rootProject.file("signing/release.jks")
         val pass = System.getenv("RX_KEY_PASS")
         if (ks.exists() && !pass.isNullOrEmpty()) {

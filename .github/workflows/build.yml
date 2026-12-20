@@ -72,27 +72,19 @@ jobs:
           rm -rf "$K"
           echo "Release key check passed: the secret opens the v2.0.0 key and signs"
 
-      - name: Release key (from the REXIPTV_KEY_PASSWORD secret)
+      - name: Release key (from the REXIPTV_KEY_B64 and REXIPTV_KEY_PASSWORD secrets)
         if: steps.mode.outputs.kind != 'build'
         env:
           PASS: ${{ secrets.REXIPTV_KEY_PASSWORD }}
+          B64: ${{ secrets.REXIPTV_KEY_B64 }}
         run: |
           set -e
-          if [ -z "$PASS" ]; then echo "::error::Add the repository secret REXIPTV_KEY_PASSWORD (a long password you choose) and run again."; exit 1; fi
+          if [ -z "$B64" ] || [ -z "$PASS" ]; then echo "::error::Add the secrets REXIPTV_KEY_B64 and REXIPTV_KEY_PASSWORD"; exit 1; fi
+          # the key is kept only in secrets (an AES-256 locked copy + its password), never in the repo
           mkdir -p signing
-          if [ ! -f signing/release.jks.enc ]; then
-            # first signed build: make the new release key, keep only an encrypted copy in the repo
-            keytool -genkeypair -keystore signing/release.jks -storetype PKCS12 -storepass "$PASS" -keypass "$PASS" \
-              -alias rex -keyalg RSA -keysize 4096 -validity 36500 -dname "CN=ReX IPTV, O=chaliraza777" >/dev/null
-            openssl enc -aes-256-cbc -pbkdf2 -iter 300000 -salt -in signing/release.jks -out signing/release.jks.enc -pass env:PASS
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add signing/release.jks.enc
-            git commit -m "Add the encrypted release key (made in CI)"
-            git pull --rebase origin main && git push origin HEAD:main
-          else
-            openssl enc -d -aes-256-cbc -pbkdf2 -iter 300000 -in signing/release.jks.enc -out signing/release.jks -pass env:PASS
-          fi
+          printf '%s' "$B64" | tr -d ' \r\n' | base64 -d > signing/release.jks.enc
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 300000 -in signing/release.jks.enc -out signing/release.jks -pass env:PASS
+          rm -f signing/release.jks.enc
 
       - name: Run unit tests
         run: gradle testDebugUnitTest --stacktrace

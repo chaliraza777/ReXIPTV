@@ -13,7 +13,6 @@ build/
 *.idsig
 *.keystore
 *.jks
-signing/*.properties
-!signing/release.jks.enc
+signing/
 
 app/src/main/jniLibs/
