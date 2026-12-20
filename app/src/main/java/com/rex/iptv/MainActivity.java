@@ -1199,7 +1199,7 @@ public class MainActivity extends Activity {
         prefRow(g,"Video rewind step","rewind_step","10 seconds",new String[]{"5 seconds","10 seconds","15 seconds","30 seconds","60 seconds"});
         prefRow(g,"Video scaling (full screen)","scaling_fullscreen","Fit",new String[]{"Fit","Fill","Zoom"});
         prefRow(g,"Video scaling (window)","scaling_window","Fit",new String[]{"Fit","Fill","Zoom"});
-        prefRow(g,"Video & audio processing","processing_default","Prefer hardware",Core.PROCESSING_OPTIONS);
+        prefRow(g,"Video & audio processing","processing_default","Auto",Core.PROCESSING_OPTIONS);
         prefRow(g,"Sound boost at start","sound_boost","200%",new String[]{"Off","150%","200%"});
         prefRow(g,"Information panel duration","info_panel_duration","4 seconds",new String[]{"2 seconds","3 seconds","4 seconds","5 seconds","10 seconds","Always"});
         prefRow(g,"Clock","clock","Off",new String[]{"Off","Show in player","Show everywhere"});

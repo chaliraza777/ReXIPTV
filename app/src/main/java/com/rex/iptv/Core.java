@@ -761,11 +761,12 @@ public class Core {
         if(bytes<1024*1024) return String.format(java.util.Locale.US,"%.1f kB",bytes/1024f);
         return String.format(java.util.Locale.US,"%.1f MB",bytes/(1024f*1024f));
     }
+    /** Auto: the phone's hardware decoder first; a video it cannot play goes to the software decoder by itself. */
     public static final String[] PROCESSING_OPTIONS=
-        {"Only hardware","Prefer hardware","Only software","Prefer software"};
+        {"Auto","Only hardware","Prefer hardware","Only software","Prefer software"};
     public static String normalizeProcessing(String v){
         for(String o:PROCESSING_OPTIONS) if(o.equals(v)) return v;
-        return "Prefer hardware"; // default, also migrates old Auto/Subtitles values
+        return "Auto"; // default, also replaces old unknown values
     }
     public static String normalizeLogoUrl(String url){ return normalizeLogoUrl(url,null); }
     /** Logo URLs from real panels are messy: relative paths, no scheme,

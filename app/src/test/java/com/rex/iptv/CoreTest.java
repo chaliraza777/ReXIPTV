@@ -178,11 +178,12 @@ public class CoreTest {
         assertEquals("512 B",Core.formatFileSize(512));
         assertEquals("8.2 kB",Core.formatFileSize(8397));
         assertEquals("1.5 MB",Core.formatFileSize(1572864));
-        assertEquals("Prefer hardware",Core.normalizeProcessing(null));
-        assertEquals("Prefer hardware",Core.normalizeProcessing("Auto"));
-        assertEquals("Prefer hardware",Core.normalizeProcessing("Subtitles off"));
+        assertEquals("Auto",Core.normalizeProcessing(null));
+        assertEquals("Auto",Core.normalizeProcessing("Auto"));
+        assertEquals("Auto",Core.normalizeProcessing("Subtitles off"));
         assertEquals("Only software",Core.normalizeProcessing("Only software"));
-        assertEquals(4,Core.PROCESSING_OPTIONS.length);
+        assertEquals("Prefer hardware",Core.normalizeProcessing("Prefer hardware"));
+        assertEquals(5,Core.PROCESSING_OPTIONS.length);
     }
 
     @Test public void castAndRemainingHelpers(){

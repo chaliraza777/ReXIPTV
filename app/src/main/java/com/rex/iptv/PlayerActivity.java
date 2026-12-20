@@ -116,14 +116,15 @@ public class PlayerActivity extends Activity {
         start(u,title,streamId);
         catchup=wasCatchup;
         if(pos>0&&player!=null) player.seekTo(pos);
+        if(player!=null) player.setPlayWhenReady(true); // goes on by itself, no second press
     }
     /** Decoder, like the reference player: hardware or software (also in Settings → Additional settings). */
     void pickDecoder(){
-        String cur=Core.normalizeProcessing(store.pref("processing_default","Prefer hardware"));
+        String cur=Core.normalizeProcessing(store.pref("processing_default","Auto"));
         String[] o=Core.PROCESSING_OPTIONS; int ci=java.util.Arrays.asList(o).indexOf(cur);
         showDialogSafe(new AlertDialog.Builder(this,R.style.Theme_ReX_Dialog).setTitle("Video & audio processing")
             .setSingleChoiceItems(o,Math.max(0,ci),(d,w)->{ d.dismiss();
-                if(o[w].equals(cur)) return;
+                if(o[w].equals(cur)) return; autoSoft=false;
                 store.setPref("processing_default",o[w]); showOverlay(o[w]); rebuildPlayer(); })
             .setNegativeButton("Cancel",null));
     }
@@ -159,6 +160,8 @@ public class PlayerActivity extends Activity {
     static final int PANEL=0xFF24262D;
     LinearLayout panel, menuRow; ImageView landLogo, subBtn, audioBtn, fsBtn; TextView landTitle, errAltBtn;
     long liveStartMs=0, liveEndMs=0, stoppedAt=0, livePausedAt=0;
+    boolean subsOn=false; // subtitles start off; turning them on keeps them on in this player
+    boolean autoSoft=false; // Auto decoder: this phone's hardware decoder failed once, software goes first now
     LinearLayout hud, speakerBtn; ImageView speakerIcon; TextView speakerText, speedView;
     void styleSpeaker(){
         if(speakerBtn==null) return;
@@ -1198,7 +1201,7 @@ public class PlayerActivity extends Activity {
             if(b!=null) ui.post(()->{ if(!isDestroyed()) img.setImageBitmap(b); });
         }catch(Throwable ignored){} });
     }
-    /** Movies: rating, year, genre, plot and cast under the player (and a trailer link). */
+    /** Movies: rating, year, genre, plot and cast under the player. */
     void loadMovieInfo(){
         if(iServer==null||streamId==null||streamId.isEmpty()) return;
         final String sid=streamId; final int gen=playGen;
@@ -1210,12 +1213,9 @@ public class PlayerActivity extends Activity {
             ui.post(()->{
                 if(gen!=playGen||!sid.equals(streamId)||isFinishing()||isDestroyed()) return;
                 if(info[0].isEmpty()){ epgView.setText("No movie details from the server"); return; }
-                epgView.setText(info[0]+(info[1].isEmpty()?"":"\n\n▶ Watch trailer"));
+                epgView.setText(info[0]); // only the movie info: no trailer, a tap does nothing
                 epgView.setTextColor(Color.WHITE);
-                if(!info[1].isEmpty()) epgView.setOnClickListener(v->{
-                    try{ leaveByApp=true; startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse(info[1]))); }
-                    catch(Throwable t){ Toast.makeText(this,"No app can open the trailer",Toast.LENGTH_SHORT).show(); }
-                }); else epgView.setOnClickListener(null);
+                epgView.setOnClickListener(null); epgView.setClickable(false);
             });
           }catch(Throwable ignored){} }); }catch(Throwable ignored){}
     }
@@ -1600,22 +1600,26 @@ public class PlayerActivity extends Activity {
         String ck=getIntent().getStringExtra("cookie"); // the page's sign-in / session for its video
         if(ck!=null&&!ck.isEmpty()) hd.put("Cookie",ck);
         if(!hd.isEmpty()) http.setDefaultRequestProperties(hd);
-        String proc=Core.normalizeProcessing(store.pref("processing_default","Prefer hardware"));
+        String proc=Core.normalizeProcessing(store.pref("processing_default","Auto"));
         DefaultRenderersFactory renderers=new DefaultRenderersFactory(this);
-        switch(proc){
-            case "Only hardware":
-                renderers.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF);
-                renderers.setEnableDecoderFallback(false); break;
-            case "Only software":
-                renderers.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER);
-                renderers.setEnableDecoderFallback(false); break;
-            case "Prefer software":
-                renderers.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER);
-                renderers.setEnableDecoderFallback(true); break;
-            default: // Prefer hardware
-                renderers.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON);
-                renderers.setEnableDecoderFallback(true); break;
-        }
+        renderers.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON);
+        renderers.setEnableDecoderFallback(!proc.startsWith("Only")); // a decoder that fails hands over to the next one
+        // which decoders go first: hardware (smooth, light on the battery) or software (plays more formats)
+        final String mode=proc; final boolean soft=autoSoft;
+        renderers.setMediaCodecSelector((mime,secure,tunnel)->{
+            java.util.List<androidx.media3.exoplayer.mediacodec.MediaCodecInfo> all=
+                androidx.media3.exoplayer.mediacodec.MediaCodecSelector.DEFAULT.getDecoderInfos(mime,secure,tunnel);
+            if(all.size()<2) return all;
+            java.util.List<androidx.media3.exoplayer.mediacodec.MediaCodecInfo> l=new java.util.ArrayList<>(all);
+            boolean wantSoft="Only software".equals(mode)||"Prefer software".equals(mode)||("Auto".equals(mode)&&soft);
+            if(mode.startsWith("Only")){ // only that kind, if the phone has it
+                java.util.List<androidx.media3.exoplayer.mediacodec.MediaCodecInfo> f=new java.util.ArrayList<>();
+                for(androidx.media3.exoplayer.mediacodec.MediaCodecInfo i:l) if(wantSoft?i.softwareOnly:i.hardwareAccelerated) f.add(i);
+                return f.isEmpty()?all:f;
+            }
+            java.util.Collections.sort(l,(x,y)->Boolean.compare(wantSoft?!x.softwareOnly:!x.hardwareAccelerated,wantSoft?!y.softwareOnly:!y.hardwareAccelerated));
+            return l;
+        });
         player=new ExoPlayer.Builder(this)
             .setRenderersFactory(renderers)
             .setBandwidthMeter(new androidx.media3.exoplayer.upstream.DefaultBandwidthMeter.Builder(this).setInitialBitrateEstimate(onMobileData(this)?6_000_000L:12_000_000L).build())
@@ -1642,6 +1646,8 @@ public class PlayerActivity extends Activity {
             requestFocus();
             player.setHandleAudioBecomingNoisy(true); }catch(Throwable ignored){}
         player.setPlaybackSpeed(speed);
+        try{ player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT,!subsOn).build()); }catch(Throwable ignored){} // subtitles off until you pick one
         player.addListener(new Player.Listener(){
             public void onPlaybackStateChanged(int state){
                 if(isFinishing()||isDestroyed()) return;
@@ -1690,6 +1696,15 @@ public class PlayerActivity extends Activity {
                             player.prepare(); player.setPlayWhenReady(true);
                         }catch(Throwable t){ showError("Stream error: could not reconnect"); }
                     },Math.min(8000,1500L*n));
+                    return;
+                }
+                int ec=e.errorCode;
+                boolean decoderErr=ec==PlaybackException.ERROR_CODE_DECODER_INIT_FAILED||ec==PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED
+                    ||ec==PlaybackException.ERROR_CODE_DECODING_FAILED||ec==PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES
+                    ||ec==PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED||ec==PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED;
+                if(decoderErr&&!autoSoft&&"Auto".equals(Core.normalizeProcessing(store.pref("processing_default","Auto")))){
+                    autoSoft=true; showOverlay("Switching to the software decoder…");
+                    ui.post(()->{ if(!isFinishing()&&!isDestroyed()) rebuildPlayer(); });
                     return;
                 }
                 if(!triedAlternate&&Core.alternateUrl(url)!=null){ tryAlternate(false); return; }
@@ -2057,6 +2072,7 @@ public class PlayerActivity extends Activity {
     boolean screenOffOn=false, pausedByLock=false;
     void requestFocus(){
         if(!screenOffOn){ try{ registerReceiver(screenOff,new android.content.IntentFilter(android.content.Intent.ACTION_SCREEN_OFF)); screenOffOn=true; }catch(Throwable ignored){} }
+        try{ if(focusReq!=null) audio.abandonAudioFocusRequest(focusReq); }catch(Throwable ignored){} // else its "focus lost" paused the new player
         try{
             focusReq=new android.media.AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                 .setAudioAttributes(new android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA)
@@ -2321,7 +2337,7 @@ public class PlayerActivity extends Activity {
     }
     void showProcessingMenu(View anchor){
         java.util.List<MenuEntry> e=new java.util.ArrayList<>();
-        e.add(new MenuEntry(R.drawable.ic_movie,"Decoder",Core.normalizeProcessing(store.pref("processing_default","Prefer hardware")),true,()->pickDecoder()));
+        e.add(new MenuEntry(R.drawable.ic_movie,"Decoder",Core.normalizeProcessing(store.pref("processing_default","Auto")),true,()->pickDecoder()));
         e.add(new MenuEntry(R.drawable.ic_tune,"Quality",qualityLabel().split("  ")[0],true,()->pickQuality()));
         e.add(new MenuEntry(R.drawable.ic_aspect,"Aspect ratio",aspectLabel,true,()->pickAspect()));
         e.add(new MenuEntry(R.drawable.ic_audio,"Audio track",trackSummary(C.TRACK_TYPE_AUDIO),true,
@@ -2399,12 +2415,14 @@ public class PlayerActivity extends Activity {
                     if(indexes.get(w)<0){
                         player.setTrackSelectionParameters(player.getTrackSelectionParameters()
                             .buildUpon().setTrackTypeDisabled(type,true).build());
+                        if(type==C.TRACK_TYPE_TEXT) subsOn=false;
                         showOverlay("Subtitles off");
                     } else {
                         player.setTrackSelectionParameters(player.getTrackSelectionParameters()
                             .buildUpon().setTrackTypeDisabled(type,false)
                             .setOverrideForType(new TrackSelectionOverride(
                                 groups.get(w).getMediaTrackGroup(),indexes.get(w))).build());
+                        if(type==C.TRACK_TYPE_TEXT) subsOn=true;
                         showOverlay(labels.get(w));
                     }
                 }catch(Exception ex){ Toast.makeText(this,"The track could not be changed",Toast.LENGTH_SHORT).show(); }
