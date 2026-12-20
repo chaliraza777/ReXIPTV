@@ -67,6 +67,8 @@ public class MainActivity extends Activity {
     static int GOLD=0xFFF5B800, BG=0xFF0F1013, SURF=0xFF1A1C21, SURF2=0xFF23262D,
         LINE=0xFF2E3139, TXT=0xFFF4F4F5, MUT=0xFFA1A5AE;
     static boolean LIGHT=false; static volatile boolean HIDE_ADULT=false;
+    /** Low-end phone (little memory or few cores): smaller picture cache, fewer image threads, lighter pictures, no blur or screen animations. */
+    static final boolean LOW=Runtime.getRuntime().maxMemory()<=(256L<<20)||Runtime.getRuntime().availableProcessors()<=4;
     static void applyTheme(String t){
         LIGHT="White".equals(t);
         if(LIGHT){ GOLD=0xFFD39B00; BG=0xFFF4F5F7; SURF=0xFFFFFFFF; SURF2=0xFFECEEF1; LINE=0xFFDADCE0; TXT=0xFF1A1B1E; MUT=0xFF5F6368; }
@@ -206,6 +208,7 @@ public class MainActivity extends Activity {
     Screen lastShown; int shownDepth=0;
     /** dir 1 = deeper (slides from the right), -1 = back (from the left), 0 = another tab (fade). */
     void animateIn(View v,int dir){
+        if(LOW){ v.setAlpha(1f); v.setTranslationX(0); return; }
         v.animate().cancel(); v.setAlpha(0f); v.setTranslationX(dir==0?0:dir*dp(28));
         v.animate().alpha(1f).translationX(0).setDuration(200).setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
     }
@@ -328,7 +331,7 @@ public class MainActivity extends Activity {
                 Core.Item it=slides.get(pos);
                 // the poster is tall: show it whole on a soft, blurred copy of itself (no cut-off faces)
                 ImageView bg=new ImageView(MainActivity.this); bg.setScaleType(ImageView.ScaleType.CENTER_CROP); bg.setBackgroundColor(SURF); bg.setAlpha(0.55f);
-                if(Build.VERSION.SDK_INT>=31) bg.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(dp(24),dp(24),android.graphics.Shader.TileMode.CLAMP));
+                if(Build.VERSION.SDK_INT>=31&&!LOW) bg.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(dp(24),dp(24),android.graphics.Shader.TileMode.CLAMP));
                 f.addView(bg,new FrameLayout.LayoutParams(-1,-1));
                 poster(it,bg,360);
                 FrameLayout card=new FrameLayout(MainActivity.this); card.setBackground(round(SURF2,dp(16),0,0)); card.setClipToOutline(true);
@@ -2087,9 +2090,9 @@ public class MainActivity extends Activity {
     }
 
     // ================= PICTURES =================
-    final LruCache<String,Bitmap> mem=new LruCache<String,Bitmap>((int)Math.max(48L<<20,Runtime.getRuntime().maxMemory()/4)){
+    final LruCache<String,Bitmap> mem=new LruCache<String,Bitmap>((int)(LOW?Math.max(24L<<20,Runtime.getRuntime().maxMemory()/8):Math.max(48L<<20,Runtime.getRuntime().maxMemory()/4))){
         @Override protected int sizeOf(String k,Bitmap b){ return b.getByteCount(); } };
-    final java.util.concurrent.ThreadPoolExecutor imgIo=new java.util.concurrent.ThreadPoolExecutor(8,8,30,java.util.concurrent.TimeUnit.SECONDS,new java.util.concurrent.LinkedBlockingDeque<Runnable>(){
+    final java.util.concurrent.ThreadPoolExecutor imgIo=new java.util.concurrent.ThreadPoolExecutor(LOW?4:8,LOW?4:8,30,java.util.concurrent.TimeUnit.SECONDS,new java.util.concurrent.LinkedBlockingDeque<Runnable>(){
         @Override public boolean offer(Runnable r){ return offerFirst(r); } }); // what is on screen now loads first
     final Map<String,Integer> hostSlow=new ConcurrentHashMap<>(); final Map<String,Long> hostSlowAt=new ConcurrentHashMap<>();
     static String hostOf(String u){ try{ return new java.net.URL(u).getHost(); }catch(Exception e){ return ""; } }
@@ -2293,11 +2296,11 @@ public class MainActivity extends Activity {
             BitmapFactory.Options o=new BitmapFactory.Options(); o.inJustDecodeBounds=true;
             BitmapFactory.decodeByteArray(bytes,0,bytes.length,o);
             if(o.outWidth<=0||o.outHeight<=0) return null;
-            int want=Math.max(96,dp(w)/2); o.inSampleSize=1;
+            int want=Math.max(96,LOW?dp(w)/3:dp(w)/2); o.inSampleSize=1;
             while(o.outWidth/(o.inSampleSize*2)>=want) o.inSampleSize*=2;
             o.inJustDecodeBounds=false;
             boolean jpeg=bytes.length>2&&(bytes[0]&0xff)==0xFF&&(bytes[1]&0xff)==0xD8;
-            o.inPreferredConfig=jpeg?Bitmap.Config.RGB_565:Bitmap.Config.ARGB_8888;
+            o.inPreferredConfig=jpeg||LOW?Bitmap.Config.RGB_565:Bitmap.Config.ARGB_8888;
             return BitmapFactory.decodeByteArray(bytes,0,bytes.length,o);
         }catch(Throwable e){ return null; }
     }
