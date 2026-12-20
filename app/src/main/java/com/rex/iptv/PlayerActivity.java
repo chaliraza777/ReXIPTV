@@ -273,6 +273,7 @@ public class PlayerActivity extends Activity {
     void sideIfLandscape(android.app.Dialog d){
         if(!fullscreen||d==null||d.getWindow()==null) return;
         android.view.Window w=d.getWindow();
+        d.setCanceledOnTouchOutside(true); d.setOnDismissListener(x->scheduleHideControls());
         w.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
         w.setLayout(Math.min(dp(320),getResources().getDisplayMetrics().widthPixels/2),-2);
         w.setDimAmount(0.25f); w.setWindowAnimations(0);
@@ -428,7 +429,7 @@ public class PlayerActivity extends Activity {
         centerPlay=new ImageView(this); centerPlay.setImageResource(R.drawable.ic_pause); centerPlay.setColorFilter(Color.WHITE);
         centerPlay.setPadding(dp(14),dp(14),dp(14),dp(14)); centerPlay.setBackground(null);
         centerPlay.setElevation(dp(6)); centerPlay.setOutlineProvider(null);
-        centerPlay.setVisibility(View.GONE); centerPlay.setOnClickListener(v->{ togglePlay(); showCenter(); });
+        centerPlay.setVisibility(View.GONE); centerPlay.setOnClickListener(v->togglePlay());
         videoFrame.addView(centerPlay,new FrameLayout.LayoutParams(dp(76),dp(76),Gravity.CENTER));
         root.addView(videoFrame);
 
@@ -482,12 +483,12 @@ public class PlayerActivity extends Activity {
             speed=c[(k+1)%c.length]; saveBound("speed",String.valueOf(speed)); if(player!=null) player.setPlaybackSpeed(speed); speedPill.setText(speedText()); scheduleHideControls(); });
         quickRow.addView(speedPill);
         quickRow.addView(quickPill(R.drawable.ic_audio,"",v->pickTrack(C.TRACK_TYPE_AUDIO,"Audio language")));
-        quickRow.addView(quickPill(R.drawable.ic_subtitle,"CC",v->pickTrack(C.TRACK_TYPE_TEXT,"Subtitles")));
+        quickRow.addView(quickPill(R.drawable.ic_subtitle,"",v->pickTrack(C.TRACK_TYPE_TEXT,"Subtitles")));
         quickRow.addView(quickPill(R.drawable.ic_tune,"",v->pickQuality()));
         quickRow.addView(quickPill(R.drawable.ic_grid,"",v->showTools()));
         quickRow.setVisibility(View.GONE);
         controlsRow.addView(quickRow);
-        controlsRow.addView(iconBtn(R.drawable.ic_info,v->showInfo()));
+        infoBtn=iconBtn(R.drawable.ic_info,v->showInfo()); controlsRow.addView(infoBtn);
         // Download button ke neeche size (MB) bhi dikhta hai
         downloadWrap=new LinearLayout(this);
         downloadWrap.setOrientation(LinearLayout.VERTICAL);
@@ -507,7 +508,7 @@ public class PlayerActivity extends Activity {
         muteBtn.setContentDescription("Audio");
         muteBtn.setOnLongClickListener(v->{ toggleMute(); return true; });
         controlsRow.addView(muteBtn);
-        controlsRow.addView(iconBtn(R.drawable.ic_aspect,v->cycleAspect()));
+        aspectBtn=iconBtn(R.drawable.ic_aspect,v->cycleAspect()); controlsRow.addView(aspectBtn);
         controlsRow.addView(iconBtn(R.drawable.ic_fullscreen,v->toggleFullscreen()));
         // (added after the seek bar below: title + time, seek bar, then the buttons)
 
@@ -788,12 +789,14 @@ public class PlayerActivity extends Activity {
             belowCol.setBackgroundColor(0xB3121316);
             belowCol.setVisibility(controlsShown?View.VISIBLE:View.GONE);
             if(quickRow!=null){ quickRow.setVisibility(View.VISIBLE); if(speedPill!=null) speedPill.setText(speedText()); }
+            if(infoBtn!=null) infoBtn.setVisibility(View.GONE); if(aspectBtn!=null) aspectBtn.setVisibility(View.GONE);
             getWindow().getDecorView().setSystemUiVisibility(
                 View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                 |View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
             scheduleHideControls();
         } else {
             if(quickRow!=null) quickRow.setVisibility(View.GONE);
+            if(infoBtn!=null) infoBtn.setVisibility(View.VISIBLE); if(aspectBtn!=null) aspectBtn.setVisibility(View.VISIBLE);
             headerBar.setVisibility(View.VISIBLE);
             infoBar.setVisibility(View.VISIBLE);
             refreshBelow();
@@ -1232,14 +1235,14 @@ public class PlayerActivity extends Activity {
     }
 
     // ---------- Gestures ----------
-    float gDownX,gDownY,gAnchorY,gAnchorX; long gDownT,lastTapT; float lastTapX;
+    float gDownX,gDownY,gAnchorY,gAnchorX; long gDownT,lastTapT; float lastTapX; Runnable pendingTap;
     int gMode=0; // 0 undecided, 1 volume, 2 brightness, 3 channel, 4 horizontal
     int startVol; float startBright;
     // hold on the video = fast playback (Settings → Hold speed), release = normal
-    boolean holdFast=false; Runnable holdStart; TextView fastPill; LinearLayout quickRow; TextView speedPill;
+    boolean holdFast=false; Runnable holdStart; TextView fastPill; LinearLayout quickRow; TextView speedPill; View infoBtn, aspectBtn;
     String speedText(){ return (speed==Math.round(speed)?String.valueOf((int)speed):String.valueOf(speed))+"x"; }
     TextView quickPill(int icon,String label,View.OnClickListener on){
-        TextView t=tv(label,13,Color.WHITE,true); t.setGravity(Gravity.CENTER); t.setPadding(dp(8),dp(8),dp(8),dp(8));
+        TextView t=tv(label,14,Color.WHITE,true); t.setGravity(Gravity.CENTER); t.setPadding(dp(11),dp(10),dp(11),dp(10)); t.setMinWidth(dp(44));
         android.graphics.drawable.Drawable d=icon==0?null:getDrawable(icon); if(d!=null){ d=d.mutate(); d.setTint(Color.WHITE); d.setBounds(0,0,dp(22),dp(22)); t.setCompoundDrawables(d,null,null,null); t.setCompoundDrawablePadding(label.isEmpty()?0:dp(4)); }
         t.setShadowLayer(dp(3),0,dp(1),0xCC000000); t.setOnClickListener(on);
         t.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF),null,bg(Color.WHITE,20)));
@@ -1320,9 +1323,11 @@ public class PlayerActivity extends Activity {
                     showOverlay((seek>=0?"+":"")+(seek/1000)+"s");
                 } else if(gMode==0&&now-gDownT<300){
                     if(now-lastTapT<350&&Math.abs(x-lastTapX)<dp(80)){
-                        // double tap: live = channel, movie = seek
-                        boolean right=x>vw/2f;
-                        if(kind!=null&&isLiveNow()) step(right?1:-1);
+                        // double tap: left quarter back, right quarter forward (live: channel), middle half pause / play
+                        if(pendingTap!=null){ ui.removeCallbacks(pendingTap); pendingTap=null; }
+                        boolean left=x<vw*0.25f, right=x>vw*0.75f;
+                        if(!left&&!right) togglePlay();
+                        else if(kind!=null&&isLiveNow()) step(right?1:-1);
                         else if(player!=null){
                             int stepS=Core.rewindSeconds(store.pref("rewind_step","10 seconds"));
                             player.seekTo(Math.max(0,player.getCurrentPosition()+(right?stepS*1000L:-stepS*1000L)));
@@ -1331,14 +1336,10 @@ public class PlayerActivity extends Activity {
                         lastTapT=0;
                     } else {
                         lastTapT=now; lastTapX=x;
-                        // a tap in the middle of the video pauses / plays straight away
-                        if(Math.abs(x-vw/2f)<vw*0.22f&&Math.abs(y-vh/2f)<vh*0.28f){ togglePlay(); ui.post(this::showCenter); }
-                        else showCenter();
-                        if(fullscreen){
-                            controlsShown=!controlsShown;
-                            belowCol.setVisibility(controlsShown?View.VISIBLE:View.GONE);
-                            if(controlsShown) scheduleHideControls();
-                        }
+                        // one tap: show / hide the controls (waits a moment in case it becomes a double tap)
+                        pendingTap=()->{ pendingTap=null;
+                            if(fullscreen){ controlsShown=!controlsShown; belowCol.setVisibility(controlsShown?View.VISIBLE:View.GONE); if(controlsShown) scheduleHideControls(); } };
+                        ui.postDelayed(pendingTap,300);
                     }
                 }
                 gMode=0;
