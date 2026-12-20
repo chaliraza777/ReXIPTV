@@ -102,6 +102,15 @@ public class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle b){
         super.onCreate(b);
+        // start-up logo (Android 12+): it grows in on the splash, then zooms out softly as the app opens, like Netflix
+        if(Build.VERSION.SDK_INT>=31){ try{ getSplashScreen().setOnExitAnimationListener(sv->{
+            try{
+                View icon=sv.getIconView();
+                if(icon!=null) icon.animate().scaleX(1.6f).scaleY(1.6f).alpha(0f).setDuration(380)
+                    .setInterpolator(new android.view.animation.AccelerateInterpolator()).start();
+                sv.animate().alpha(0f).setStartDelay(120).setDuration(360).withEndAction(sv::remove).start();
+            }catch(Throwable t){ sv.remove(); }
+        }); }catch(Throwable ignored){} }
         Core.Store.installCrashHandler(this);
         store=new Core.Store(this);
         uiTextScale=Core.textScale(store.pref("text_size","Default"));

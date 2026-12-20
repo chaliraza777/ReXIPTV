@@ -8,9 +8,10 @@
         <item name="android:textColorPrimary">#FFFFFF</item>
         <item name="android:textColorSecondary">#B8BCC4</item>
         <!-- Splash (Android 12+): vector logo, sharp at splash size -->
-        <item name="android:windowSplashScreenBackground">#121316</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo</item>
-        <item name="android:windowSplashScreenIconBackgroundColor">#121316</item>
+        <item name="android:windowSplashScreenBackground">#000000</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_splash_anim</item>
+        <item name="android:windowSplashScreenAnimationDuration">800</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">#000000</item>
     </style>
     <!-- Dark gold dialog: default halka grey dialog app se match nahi karta tha -->
     <style name="Theme.ReX.Dialog" parent="android:Theme.Material.Dialog">

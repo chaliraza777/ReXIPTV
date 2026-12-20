@@ -6,29 +6,7 @@
          so no launcher mask can crop the mark. No ring/border line (Ali fix). -->
     <group android:pivotX="54" android:pivotY="54" android:scaleX="0.64" android:scaleY="0.64">
     <!-- Ali top design only: golden R + play mark, no name text in logo -->
-    <path android:fillColor="#0A0F18" android:pathData="M54,3m-51,0a51,51 0,1 0,102 0a51,51 0,1 0,-102 0"/>
-    <path android:fillColor="#00000000" android:strokeColor="#1B2F45" android:strokeWidth="0.45" android:pathData="M9,30.0L9,78.0"/>
-    <path android:fillColor="#00000000" android:strokeColor="#1B2F45" android:strokeWidth="0.45" android:pathData="M30.0,9L78.0,9"/>
-    <path android:fillColor="#00000000" android:strokeColor="#1B2F45" android:strokeWidth="0.45" android:pathData="M18,17.9L18,90.1"/>
-    <path android:fillColor="#00000000" android:strokeColor="#1B2F45" android:strokeWidth="0.45" android:pathData="M17.9,18L90.1,18"/>
-    <path android:fillColor="#00000000" android:strokeColor="#1B2F45" android:strokeWidth="0.45" android:pathData="M27,10.7L27,97.3"/>
-    <path android:fillColor="#00000000" android:strokeColor="#1B2F45" android:strokeWidth="0.45" android:pathData="M10.7,27L97.3,27"/>
-    <path android:fillColor="#00000000" android:strokeColor="#1B2F45" android:strokeWidth="0.45" android:pathData="M36,6.3L36,101.7"/>
-    <path android:fillColor="#00000000" android:strokeColor="#1B2F45" android:strokeWidth="0.45" android:pathData="M6.3,36L101.7,36"/>
-    <path android:fillColor="#00000000" android:strokeColor="#1B2F45" android:strokeWidth="0.45" android:pathData="M45,3.8L45,104.2"/>
-    <path android:fillColor="#00000000" android:strokeColor="#1B2F45" android:strokeWidth="0.45" android:pathData="M3.8,45L104.2,45"/>
-    <path android:fillColor="#00000000" android:strokeColor="#1B2F45" android:strokeWidth="0.45" android:pathData="M54,3.0L54,105.0"/>
-    <path android:fillColor="#00000000" android:strokeColor="#1B2F45" android:strokeWidth="0.45" android:pathData="M3.0,54L105.0,54"/>
-    <path android:fillColor="#00000000" android:strokeColor="#1B2F45" android:strokeWidth="0.45" android:pathData="M63,3.8L63,104.2"/>
-    <path android:fillColor="#00000000" android:strokeColor="#1B2F45" android:strokeWidth="0.45" android:pathData="M3.8,63L104.2,63"/>
-    <path android:fillColor="#00000000" android:strokeColor="#1B2F45" android:strokeWidth="0.45" android:pathData="M72,6.3L72,101.7"/>
-    <path android:fillColor="#00000000" android:strokeColor="#1B2F45" android:strokeWidth="0.45" android:pathData="M6.3,72L101.7,72"/>
-    <path android:fillColor="#00000000" android:strokeColor="#1B2F45" android:strokeWidth="0.45" android:pathData="M81,10.7L81,97.3"/>
-    <path android:fillColor="#00000000" android:strokeColor="#1B2F45" android:strokeWidth="0.45" android:pathData="M10.7,81L97.3,81"/>
-    <path android:fillColor="#00000000" android:strokeColor="#1B2F45" android:strokeWidth="0.45" android:pathData="M90,17.9L90,90.1"/>
-    <path android:fillColor="#00000000" android:strokeColor="#1B2F45" android:strokeWidth="0.45" android:pathData="M17.9,90L90.1,90"/>
-    <path android:fillColor="#00000000" android:strokeColor="#1B2F45" android:strokeWidth="0.45" android:pathData="M99,30.0L99,78.0"/>
-    <path android:fillColor="#00000000" android:strokeColor="#1B2F45" android:strokeWidth="0.45" android:pathData="M30.0,99L78.0,99"/>
+    <path android:fillColor="#000000" android:pathData="M54,3m-51,0a51,51 0,1 0,102 0a51,51 0,1 0,-102 0"/>
     <path android:fillColor="#6E5A3700" android:pathData="M34.75,45.93L34.75,35.06L34.78,34.13L34.87,33.26L35.03,32.45L35.24,31.72L35.51,31.05L35.84,30.44L36.24,29.91L36.69,29.44L37.21,29.03L37.78,28.70L38.42,28.43L39.12,28.22L39.88,28.09L40.69,28.02L41.57,28.02L42.51,28.08L85.97,49.03L79.77,51.75L44.07,34.68L43.60,34.55L43.16,34.46L42.75,34.42L42.37,34.41L42.02,34.44L41.70,34.51L41.41,34.62L41.16,34.77L40.93,34.96L40.73,35.19L40.56,35.46L40.43,35.77L40.32,36.11L40.25,36.50L40.20,36.93L40.19,37.39L40.19,45.93Z"/>
     <path android:fillColor="#6E5A3700" android:pathData="M82.09,47.09L85.97,49.03L86.52,49.33L86.99,49.62L87.39,49.92L87.72,50.22L87.98,50.53L88.16,50.83L88.27,51.14L88.30,51.46L88.27,51.78L88.16,52.09L87.98,52.42L87.72,52.74L87.39,53.07L86.99,53.40L86.52,53.74L85.97,54.08L68.90,66.88L63.47,62.23L79.77,51.75Z"/>
     <path android:fillColor="#6E5A3700" android:pathData="M19.23,47.87L54.93,47.87L56.06,47.95L57.10,48.08L58.07,48.27L58.96,48.52L59.77,48.83L60.50,49.20L61.15,49.62L61.72,50.10L62.22,50.64L62.63,51.23L62.97,51.89L63.23,52.60L63.40,53.37L63.50,54.19L63.53,55.08L63.47,56.02L63.34,56.87L63.17,57.66L62.93,58.41L62.64,59.10L62.30,59.74L61.90,60.33L61.45,60.87L60.95,61.35L60.39,61.79L59.77,62.17L59.10,62.50L58.38,62.78L57.60,63.01L56.76,63.19L55.87,63.32L54.93,63.39L41.74,63.39L41.74,57.57L54.16,57.57L54.63,57.54L55.06,57.48L55.47,57.40L55.85,57.29L56.20,57.16L56.52,57.01L56.81,56.83L57.07,56.62L57.29,56.39L57.49,56.13L57.66,55.85L57.79,55.55L57.90,55.22L57.98,54.86L58.02,54.48L58.04,54.08L58.03,54.01L58.00,53.95L57.95,53.89L57.89,53.84L57.81,53.79L57.71,53.75L57.59,53.71L57.45,53.67L57.30,53.64L57.13,53.61L56.94,53.59L56.73,53.57L56.50,53.55L56.25,53.54L55.99,53.54L55.71,53.53L25.44,53.53Z"/>
