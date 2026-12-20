@@ -250,7 +250,7 @@ public class MainActivity extends Activity {
             addRow(col,"Recently watched",recent,null);
             if(!loading&&expiryLine()!=null){ TextView ex=text(expiryLine(),12,MUT,false); ex.setPadding(dp(16),dp(4),dp(16),dp(20)); col.addView(ex); }
         }
-        setScreen(sv);
+        setScreen(sv); homeSig=homeSignature();
         onDataChanged=()->{ if("home".equals(tab)&&stack.size()==1) refreshHomeKeepPlace(); };
     }
     String expiryLine(){
@@ -285,8 +285,21 @@ public class MainActivity extends Activity {
         return w;
     }
     ViewPager2 heroPager;
+    final Runnable homeLater=()->{ if("home".equals(tab)&&stack.size()==1) refreshHomeKeepPlace(); };
     /** New movies arrived in the background: redraw Home but stay where you were (scroll and poster slide). */
+    String homeSig=""; long lastTouch=0;
+    String homeSignature(){
+        StringBuilder b=new StringBuilder().append(active==null?"":active.id).append(loading).append('|');
+        for(List<Core.Item> l:java.util.Arrays.asList(homeSlides,homeMovies,homeSeries,homeRecent)){ if(l==null) continue; int n=0; for(Core.Item i:l){ b.append(i.id).append(','); if(++n>=20) break; } b.append('|'); }
+        return b.toString();
+    }
+    @Override public boolean dispatchTouchEvent(android.view.MotionEvent ev){ lastTouch=System.currentTimeMillis(); return super.dispatchTouchEvent(ev); }
     void refreshHomeKeepPlace(){
+        String sig=homeSignature();
+        if(sig.equals(homeSig)) return; // nothing on Home changed: leave it alone (no jumping while you scroll or slide)
+        long idle=System.currentTimeMillis()-lastTouch;
+        if(idle<2500){ ui.removeCallbacks(homeLater); ui.postDelayed(homeLater,2600-idle); return; } // you are touching it: wait
+        homeSig=sig;
         int y=0, page=0;
         try{ if(content.getChildCount()>0&&content.getChildAt(0) instanceof ScrollView) y=content.getChildAt(0).getScrollY(); if(heroPager!=null) page=heroPager.getCurrentItem(); }catch(Throwable ignored){}
         showHome();

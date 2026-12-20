@@ -64,6 +64,7 @@ final class Browser {
         WebView web; String title="New tab", url="", group=""; Bitmap shot; boolean home=true;
         String playSrc=""; int playH=0; String sizeLabel=""; String sizeFor=""; String pending;
         float tx,ty; boolean fromHome, startJs; String pic=""; long freshAt;
+        Tab parent; // the tab this one was opened from: Back on its first page closes it and returns there (like Chrome/Brave)
         final LinkedHashMap<String,Found> videos=new LinkedHashMap<>();
         final Set<String> ads=Collections.synchronizedSet(new HashSet<>());
     }
@@ -144,7 +145,7 @@ final class Browser {
     // ---------- tabs ----------
     @SuppressLint("SetJavaScriptEnabled")
     Tab newTab(String open){
-        Tab t=make();
+        Tab prev=cur; Tab t=make(); if(open!=null) t.parent=prev;
         tabs.add(t); tabsOpen=false; select(t);
         if(open!=null) go(open); else showHome();
         saveTabs();
@@ -525,7 +526,7 @@ final class Browser {
     }
     void openInGroup(Tab t,String link,boolean background){
         if(t.group.isEmpty()){ String hh=Uri.parse(t.url).getHost(); t.group=hh==null?"Group":hh.replaceFirst("^(www|m)\\.",""); }
-        Tab n=make(); n.group=t.group; n.home=false; tabs.add(tabs.indexOf(t)+1,n); n.url=link; n.web.loadUrl(link);
+        Tab n=make(); n.group=t.group; n.home=false; n.parent=t; tabs.add(tabs.indexOf(t)+1,n); n.url=link; n.web.loadUrl(link);
         if(background){ updateStrip(); a.toast("Opened in group "+t.group); } else select(n);
         tabCount.setText(String.valueOf(tabs.size())); saveTabs();
     }
@@ -636,8 +637,12 @@ final class Browser {
         if(histOpen){ closeHistory(); return true; }
         if(cur==null) return false;
         if(!cur.home&&cur.web.canGoBack()){ cur.web.goBack(); return true; }
-        if(!cur.home&&!cur.fromHome){ showHome(); return true; }
-        if(!cur.home){ cur.fromHome=false; return false; } // came back from Home: Back now leaves the browser instead of looping
+        if(!cur.home){
+            // first page of the tab: like Chrome/Brave — a tab opened from another closes and that one comes back; otherwise leave the browser
+            Tab p=cur.parent;
+            if(p!=null&&tabs.contains(p)){ Tab c=cur; select(p); close(c); return true; }
+            return false;
+        }
         // on Home after leaving a site: Back returns to that same site (still loaded in this tab)
         String wu=cur.web.getUrl();
         if(wu!=null&&wu.startsWith("http")){ cur.home=false; cur.fromHome=true; cur.url=wu; String ti=cur.web.getTitle(); cur.title=ti==null||ti.isEmpty()?wu:ti;
@@ -695,7 +700,7 @@ final class Browser {
         @Override public boolean onCreateWindow(WebView v,boolean dialog,boolean userGesture,android.os.Message msg){
             if(!userGesture){ return false; } // pop-ups nobody tapped: blocked
             if(t.group.isEmpty()){ String h=Uri.parse(t.url).getHost(); t.group=h==null?"Group":h.replaceFirst("^(www|m)\\.",""); }
-            Tab n=make(); n.group=t.group; n.home=false;
+            Tab n=make(); n.group=t.group; n.home=false; n.parent=t;
             tabs.add(tabs.indexOf(t)+1,n);
             WebView.WebViewTransport tr=(WebView.WebViewTransport)msg.obj; tr.setWebView(n.web); msg.sendToTarget();
             select(n); saveTabs(); updateStrip();
