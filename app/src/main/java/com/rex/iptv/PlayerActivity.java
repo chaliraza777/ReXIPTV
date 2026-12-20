@@ -267,7 +267,17 @@ public class PlayerActivity extends Activity {
     }
     void showDialogSafe(AlertDialog.Builder b){
         if(!initialized||isFinishing()||isDestroyed()) return;
-        try{ b.show(); }catch(Throwable ignored){}
+        try{ android.app.Dialog d=b.show(); sideIfLandscape(d); }catch(Throwable ignored){}
+    }
+    /** In landscape, pickers come in from the right as a slim panel (not a big box in the middle). */
+    void sideIfLandscape(android.app.Dialog d){
+        if(!fullscreen||d==null||d.getWindow()==null) return;
+        android.view.Window w=d.getWindow();
+        w.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+        w.setLayout(Math.min(dp(320),getResources().getDisplayMetrics().widthPixels/2),-2);
+        w.setDimAmount(0.25f); w.setWindowAnimations(0);
+        View dv=w.getDecorView(); dv.setTranslationX(dp(340)); dv.setAlpha(0f);
+        dv.animate().translationX(0).alpha(1f).setDuration(220).setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
     }
     void initPlayer(){
         Core.Store.installCrashHandler(this);
@@ -342,8 +352,8 @@ public class PlayerActivity extends Activity {
         videoFrame.addView(overlay,new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER));
         // hold-for-speed pill near the top (not over the middle of the picture)
         fastPill=tv("",13,Color.WHITE,true); fastPill.setGravity(Gravity.CENTER); fastPill.setPadding(dp(12),dp(5),dp(12),dp(5));
-        fastPill.setBackground(bg(0x99000000,14)); fastPill.setVisibility(View.GONE);
-        FrameLayout.LayoutParams fpl=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL); fpl.topMargin=dp(28);
+        fastPill.setBackground(null); fastPill.setShadowLayer(dp(4),0,dp(1),0xE6000000); fastPill.setTextSize(15); fastPill.setVisibility(View.GONE);
+        FrameLayout.LayoutParams fpl=new FrameLayout.LayoutParams(-2,-2,Gravity.END|Gravity.CENTER_VERTICAL); fpl.rightMargin=dp(6); fpl.bottomMargin=dp(110);
         videoFrame.addView(fastPill,fpl);
         clockView=tv("",15,Color.WHITE,true);
         // Transparent: time text only, no background behind it.
@@ -466,6 +476,17 @@ public class PlayerActivity extends Activity {
         controlsRow.addView(playBtn);
         controlsRow.addView(iconBtn(R.drawable.ic_next,v->step(1)));
         View sp=new View(this); controlsRow.addView(sp,new LinearLayout.LayoutParams(0,1,1));
+        // landscape quick buttons beside (i): speed in one tap, audio language, CC, quality, tools
+        quickRow=new LinearLayout(this); quickRow.setGravity(Gravity.CENTER_VERTICAL);
+        speedPill=quickPill(0,speedText(),v->{ float[] c={1f,1.25f,1.5f,2f}; int k=0; for(int q=0;q<c.length;q++) if(c[q]==speed) k=q;
+            speed=c[(k+1)%c.length]; saveBound("speed",String.valueOf(speed)); if(player!=null) player.setPlaybackSpeed(speed); speedPill.setText(speedText()); scheduleHideControls(); });
+        quickRow.addView(speedPill);
+        quickRow.addView(quickPill(R.drawable.ic_audio,"",v->pickTrack(C.TRACK_TYPE_AUDIO,"Audio language")));
+        quickRow.addView(quickPill(R.drawable.ic_subtitle,"CC",v->pickTrack(C.TRACK_TYPE_TEXT,"Subtitles")));
+        quickRow.addView(quickPill(R.drawable.ic_tune,"",v->pickQuality()));
+        quickRow.addView(quickPill(R.drawable.ic_grid,"",v->showTools()));
+        quickRow.setVisibility(View.GONE);
+        controlsRow.addView(quickRow);
         controlsRow.addView(iconBtn(R.drawable.ic_info,v->showInfo()));
         // Download button ke neeche size (MB) bhi dikhta hai
         downloadWrap=new LinearLayout(this);
@@ -519,17 +540,6 @@ public class PlayerActivity extends Activity {
                 }
             }
         });
-        // landscape quick bar (like pro players): speed 1 tap, audio language, CC subtitles, quality, tools
-        quickRow=new LinearLayout(this); quickRow.setGravity(Gravity.CENTER_VERTICAL|Gravity.END); quickRow.setPadding(dp(12),dp(2),dp(12),dp(4));
-        speedPill=quickPill(R.drawable.ic_speed,speedText(),v->{ float[] c={1f,1.25f,1.5f,2f}; int k=0; for(int i=0;i<c.length;i++) if(c[i]==speed) k=i;
-            speed=c[(k+1)%c.length]; saveBound("speed",String.valueOf(speed)); if(player!=null) player.setPlaybackSpeed(speed); speedPill.setText(speedText()); scheduleHideControls(); });
-        quickRow.addView(speedPill);
-        quickRow.addView(quickPill(R.drawable.ic_audio,"Audio",v->pickTrack(C.TRACK_TYPE_AUDIO,"Audio language")));
-        quickRow.addView(quickPill(R.drawable.ic_subtitle,"CC",v->pickTrack(C.TRACK_TYPE_TEXT,"Subtitles")));
-        quickRow.addView(quickPill(R.drawable.ic_tune,"Quality",v->pickQuality()));
-        quickRow.addView(quickPill(R.drawable.ic_grid,"Tools",v->showTools()));
-        quickRow.setVisibility(View.GONE);
-        belowCol.addView(quickRow);
         belowCol.addView(seekRow);
         belowCol.addView(controlsRow);
 
@@ -1229,10 +1239,11 @@ public class PlayerActivity extends Activity {
     boolean holdFast=false; Runnable holdStart; TextView fastPill; LinearLayout quickRow; TextView speedPill;
     String speedText(){ return (speed==Math.round(speed)?String.valueOf((int)speed):String.valueOf(speed))+"x"; }
     TextView quickPill(int icon,String label,View.OnClickListener on){
-        TextView t=tv(label,12,Color.WHITE,true); t.setGravity(Gravity.CENTER_VERTICAL); t.setPadding(dp(10),dp(6),dp(12),dp(6));
-        android.graphics.drawable.Drawable d=getDrawable(icon); if(d!=null){ d=d.mutate(); d.setTint(GOLD); d.setBounds(0,0,dp(16),dp(16)); t.setCompoundDrawables(d,null,null,null); t.setCompoundDrawablePadding(dp(6)); }
-        t.setBackground(bg(0x66000000,16)); t.setOnClickListener(on);
-        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,-2); lp.leftMargin=dp(8); t.setLayoutParams(lp); return t;
+        TextView t=tv(label,13,Color.WHITE,true); t.setGravity(Gravity.CENTER); t.setPadding(dp(8),dp(8),dp(8),dp(8));
+        android.graphics.drawable.Drawable d=icon==0?null:getDrawable(icon); if(d!=null){ d=d.mutate(); d.setTint(Color.WHITE); d.setBounds(0,0,dp(22),dp(22)); t.setCompoundDrawables(d,null,null,null); t.setCompoundDrawablePadding(label.isEmpty()?0:dp(4)); }
+        t.setShadowLayer(dp(3),0,dp(1),0xCC000000); t.setOnClickListener(on);
+        t.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF),null,bg(Color.WHITE,20)));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,-2); lp.leftMargin=dp(2); t.setLayoutParams(lp); return t;
     }
     float holdSpeed(){
         try{ return Float.parseFloat(store.pref("hold_speed","2x").replace("x","")); }catch(Exception e){ return 2f; }
@@ -1698,7 +1709,7 @@ public class PlayerActivity extends Activity {
         String rem="";
         if(player!=null&&isVod()&&player.getDuration()>0)
             rem=Core.formatRemaining(player.getCurrentPosition(),player.getDuration())
-                +" remaining";
+                +"";
         fsTimeView.setText(rem);
         fsTimeView.setVisibility(rem.isEmpty()?View.GONE:View.VISIBLE);
     }
@@ -1930,7 +1941,7 @@ public class PlayerActivity extends Activity {
         android.view.Window w=d.getWindow();
         if(w!=null){ w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
             w.setLayout(Math.min(getResources().getDisplayMetrics().widthPixels-dp(28),dp(400)),-2); w.setDimAmount(0.5f); }
-        try{ d.show(); }catch(Throwable ignored){}
+        try{ d.show(); sideIfLandscape(d); }catch(Throwable ignored){}
     }
     void abRepeat(){
         if(player==null||!isVod()){ showOverlay("A-B repeat works on movies and episodes"); return; }
@@ -2204,7 +2215,7 @@ public class PlayerActivity extends Activity {
         android.view.Window w=d.getWindow();
         if(w!=null){ w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
             int wd=Math.min(getResources().getDisplayMetrics().widthPixels-dp(48),dp(340)); w.setLayout(wd,-2); w.setDimAmount(0.5f); }
-        try{ d.show(); }catch(Throwable ignored){}
+        try{ d.show(); sideIfLandscape(d); }catch(Throwable ignored){}
     }
     static String qName(int h){
         String tag=h>=2000?"4K":h>=1400?"2K":h>=1000?"Full HD":h>=700?"HD":h>=470?"SD":"";
