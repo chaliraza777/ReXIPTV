@@ -817,7 +817,7 @@ public class PlayerActivity extends Activity {
         if(hideControls!=null) ui.removeCallbacks(hideControls);
         hideControls=()->{ if(fullscreen){ controlsShown=false; belowCol.setVisibility(View.GONE); } };
         int secs=Core.infoPanelSeconds(store.pref("info_panel_duration","4 seconds"));
-        if(secs>0) ui.postDelayed(hideControls,secs*1000L);
+        if(secs>0) ui.postDelayed(hideControls,Math.min(3,secs)*1000L); // controls stay 3 seconds at most
     }
     void toggleFullscreen(){
         if(fullscreen){
