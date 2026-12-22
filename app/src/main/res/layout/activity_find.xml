@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:background="#000000">
+    <FrameLayout android:id="@+id/webHost" android:importantForAccessibility="noHideDescendants" android:layout_width="match_parent" android:layout_height="match_parent"/>
+    <FrameLayout android:id="@+id/root" android:layout_width="match_parent" android:layout_height="match_parent" android:background="#000000">
+        <ImageView android:id="@+id/poster" android:layout_width="match_parent" android:layout_height="match_parent" android:alpha="0.28" android:scaleType="centerCrop"/>
+        <ImageView android:id="@+id/back" style="@style/WebIconBtn" android:layout_margin="6dp" android:src="@drawable/ic_back" android:contentDescription="Back"/>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_gravity="center"
+            android:gravity="center" android:orientation="vertical" android:padding="32dp">
+            <ProgressBar android:id="@+id/spin" android:layout_width="46dp" android:layout_height="46dp" android:indeterminateTint="@color/web_gold"/>
+            <TextView android:id="@+id/title" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="18dp"
+                android:gravity="center" android:maxLines="2" android:ellipsize="end" android:textColor="#FFFFFF" android:textSize="17sp" android:textStyle="bold"/>
+            <TextView android:id="@+id/status" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="8dp"
+                android:gravity="center" android:text="Finding the full video…" android:textColor="#C8CBD2" android:textSize="14sp"/>
+            <TextView android:id="@+id/action" android:layout_width="wrap_content" android:layout_height="46dp" android:layout_marginTop="20dp" android:visibility="gone"
+                android:background="@drawable/web_gold_btn" android:gravity="center" android:paddingStart="24dp" android:paddingEnd="24dp"
+                android:text="Open page" android:textColor="#0F1013" android:textStyle="bold"/>
+        </LinearLayout>
+    </FrameLayout>
+</FrameLayout>

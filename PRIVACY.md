@@ -11,3 +11,9 @@ ReX IPTV has no account system, no analytics, and no bundled playlist.
   private, they can contain your login.
 - Chromecast sends the stream address of what you cast to your TV on your
   own Wi-Fi network.
+- Websites you add in Downloads → Websites, the favorites and the recently
+  watched list stay on your phone. The app opens those sites like a browser,
+  so each site sees your visit and can keep its own cookies on the phone
+  (Website settings → Sign out of all websites removes them).
+- Ad block lists and updates of the video finder are downloaded from their
+  own public addresses while you use that section.

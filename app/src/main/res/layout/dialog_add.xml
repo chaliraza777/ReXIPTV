@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="20dp">
+    <TextView android:id="@+id/dtitle" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Add website"
+        android:textColor="@color/web_text" android:textSize="19sp" android:textStyle="bold"/>
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp"
+        android:text="Type the address, or paste a link from the site." android:textColor="@color/web_dim" android:textSize="13sp"/>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="50dp" android:layout_marginTop="16dp" android:background="@drawable/web_field_bg"
+        android:gravity="center_vertical" android:orientation="horizontal">
+        <EditText android:id="@+id/url" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@null"
+            android:hint="example.com" android:imeOptions="actionNext" android:inputType="textUri" android:paddingStart="14dp" android:paddingEnd="8dp"
+            android:singleLine="true" android:textColor="@color/web_text" android:textColorHint="@color/web_dim" android:textSize="15sp"/>
+        <TextView android:id="@+id/paste" android:layout_width="wrap_content" android:layout_height="match_parent" android:gravity="center"
+            android:paddingStart="12dp" android:paddingEnd="14dp" android:text="Paste" android:textColor="@color/web_gold" android:textStyle="bold"/>
+    </LinearLayout>
+    <EditText android:id="@+id/name" android:layout_width="match_parent" android:layout_height="50dp" android:layout_marginTop="12dp" android:background="@drawable/web_field_bg"
+        android:hint="Name (optional)" android:imeOptions="actionDone" android:inputType="textCapWords" android:paddingStart="14dp" android:paddingEnd="14dp"
+        android:singleLine="true" android:textColor="@color/web_text" android:textColorHint="@color/web_dim" android:textSize="15sp"/>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="20dp" android:gravity="end">
+        <TextView android:id="@+id/cancel" android:layout_width="wrap_content" android:layout_height="44dp" android:gravity="center"
+            android:paddingStart="18dp" android:paddingEnd="18dp" android:text="Cancel" android:textColor="@color/web_dim" android:textStyle="bold"/>
+        <TextView android:id="@+id/save" android:layout_width="wrap_content" android:layout_height="44dp" android:layout_marginStart="8dp" android:background="@drawable/web_gold_btn"
+            android:gravity="center" android:paddingStart="26dp" android:paddingEnd="26dp" android:text="Save" android:textColor="#0F1013" android:textStyle="bold"/>
+    </LinearLayout>
+</LinearLayout>

@@ -48,4 +48,29 @@
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">#1A1C21</item>
     </style>
+    <!-- Websites section -->
+    <style name="Theme.Web" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">@color/web_bg</item>
+        <item name="android:statusBarColor">@color/web_bg</item>
+        <item name="android:navigationBarColor">@color/web_bg</item>
+        <item name="colorPrimary">@color/web_gold</item>
+        <item name="colorAccent">@color/web_gold</item>
+        <item name="android:textColorPrimary">@color/web_text</item>
+        <item name="android:textColorSecondary">@color/web_dim</item>
+        <item name="android:colorBackground">@color/web_bg</item>
+        <item name="alertDialogTheme">@style/Dialog.Web</item>
+    </style>
+    <style name="Dialog.Web" parent="Theme.AppCompat.Dialog.Alert">
+        <item name="colorAccent">@color/web_gold</item>
+        <item name="android:windowBackground">@drawable/dialog_bg</item>
+        <item name="android:textColorPrimary">@color/web_text</item>
+    </style>
+    <style name="WebIconBtn">
+        <item name="android:layout_width">44dp</item>
+        <item name="android:layout_height">44dp</item>
+        <item name="android:padding">10dp</item>
+        <item name="android:background">?attr/selectableItemBackgroundBorderless</item>
+        <item name="android:scaleType">fitCenter</item>
+        <item name="android:tint">@color/web_text</item>
+    </style>
 </resources>

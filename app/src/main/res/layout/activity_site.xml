@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:background="@color/web_bg">
+    <FrameLayout android:id="@+id/webHost" android:importantForAccessibility="noHideDescendants" android:layout_width="match_parent" android:layout_height="match_parent"/>
+    <LinearLayout android:id="@+id/root" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:background="@color/web_bg">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="60dp" android:gravity="center_vertical" android:paddingStart="4dp" android:paddingEnd="4dp">
+            <ImageView android:id="@+id/back" style="@style/WebIconBtn" android:src="@drawable/ic_back" android:contentDescription="Back"/>
+            <ImageView android:id="@+id/favicon" android:layout_width="26dp" android:layout_height="26dp" android:layout_marginStart="4dp" android:scaleType="fitCenter"/>
+            <TextView android:id="@+id/title" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="10dp"
+                android:maxLines="1" android:ellipsize="end" android:textColor="@color/web_text" android:textSize="18sp" android:textStyle="bold"/>
+            <EditText android:id="@+id/query" android:layout_width="0dp" android:layout_height="42dp" android:layout_weight="1" android:layout_marginStart="8dp" android:visibility="gone"
+                android:background="@drawable/web_pill_bg" android:hint="Search this site" android:imeOptions="actionSearch" android:inputType="text"
+                android:paddingStart="16dp" android:paddingEnd="16dp" android:singleLine="true" android:textColor="@color/web_text" android:textColorHint="@color/web_dim" android:textSize="15sp"/>
+            <ImageView android:id="@+id/search" style="@style/WebIconBtn" android:src="@drawable/ic_l_search" android:contentDescription="Search"/>
+            <ImageView android:id="@+id/browser" style="@style/WebIconBtn" android:src="@drawable/ic_l_globe" android:contentDescription="Open site"/>
+            <ImageView android:id="@+id/more" style="@style/WebIconBtn" android:src="@drawable/ic_more" android:contentDescription="More"/>
+        </LinearLayout>
+        <HorizontalScrollView android:id="@+id/chipScroll" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:scrollbars="none" android:visibility="gone" android:overScrollMode="never">
+            <LinearLayout android:id="@+id/chips" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:orientation="horizontal" android:paddingStart="10dp" android:paddingEnd="10dp" android:paddingBottom="6dp"/>
+        </HorizontalScrollView>
+        <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+            <androidx.swiperefreshlayout.widget.SwipeRefreshLayout android:id="@+id/refresh" android:layout_width="match_parent" android:layout_height="match_parent">
+                <androidx.recyclerview.widget.RecyclerView android:id="@+id/grid" android:layout_width="match_parent" android:layout_height="match_parent"
+                    android:clipToPadding="false" android:paddingStart="8dp" android:paddingEnd="8dp" android:paddingBottom="16dp"/>
+            </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
+            <LinearLayout android:id="@+id/statusBox" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_gravity="center"
+                android:gravity="center" android:orientation="vertical" android:padding="28dp">
+                <ProgressBar android:id="@+id/spin" android:layout_width="40dp" android:layout_height="40dp" android:indeterminateTint="@color/web_gold"/>
+                <TextView android:id="@+id/status" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="14dp"
+                    android:gravity="center" android:textColor="@color/web_dim" android:textSize="15sp"/>
+                <TextView android:id="@+id/action" android:layout_width="wrap_content" android:layout_height="46dp" android:layout_marginTop="18dp" android:visibility="gone"
+                    android:background="@drawable/web_gold_btn" android:gravity="center" android:paddingStart="24dp" android:paddingEnd="24dp"
+                    android:textColor="#0F1013" android:textStyle="bold"/>
+            </LinearLayout>
+            <LinearLayout android:id="@+id/finding" android:layout_width="wrap_content" android:layout_height="36dp" android:layout_gravity="bottom|center_horizontal"
+                android:layout_marginBottom="14dp" android:background="@drawable/web_chip_bg" android:gravity="center_vertical" android:orientation="horizontal"
+                android:paddingStart="12dp" android:paddingEnd="14dp" android:visibility="gone" android:elevation="4dp">
+                <ProgressBar android:layout_width="16dp" android:layout_height="16dp" android:indeterminateTint="@color/web_gold"/>
+                <TextView android:id="@+id/findingText" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="8dp"
+                    android:textColor="@color/web_text" android:textSize="12sp" android:textStyle="bold"/>
+            </LinearLayout>
+        </FrameLayout>
+    </LinearLayout>
+</FrameLayout>

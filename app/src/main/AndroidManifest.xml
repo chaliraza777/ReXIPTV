@@ -67,5 +67,11 @@
         <activity android:name=".PlayerActivity" android:exported="false"
             android:screenOrientation="portrait" android:supportsPictureInPicture="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"/>
+        <!-- Websites section (opened from Downloads) -->
+        <activity android:name=".web.SiteActivity" android:exported="false" android:theme="@style/Theme.Web"
+            android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"/>
+        <activity android:name=".web.FindActivity" android:exported="false" android:theme="@style/Theme.Web" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"/>
+        <activity android:name=".web.BrowserActivity" android:exported="false" android:theme="@style/Theme.Web"
+            android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"/>
     </application>
 </manifest>

@@ -1,5 +1,8 @@
 import java.util.Properties
-plugins { id("com.android.application") }
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
 android {
     namespace = "com.rex.iptv"
     compileSdk = 35
@@ -9,7 +12,7 @@ android {
         targetSdk = 35
         // CI build number + 100 (always above the old fixed codes); local builds 29
         versionCode = System.getenv("RX_VC")?.toIntOrNull()?.plus(100) ?: 200
-        versionName = "2.0.0"
+        versionName = "2.1.0"
     }
     signingConfigs {
         // The release key is never stored in the repo. CI rebuilds signing/release.jks
@@ -46,6 +49,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
         isCoreLibraryDesugaringEnabled = true
     }
+    kotlinOptions { jvmTarget = "17" }
 }
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
@@ -63,6 +67,14 @@ dependencies {
     implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
     implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1")
     implementation("com.google.android.gms:play-services-cast-framework:21.5.0")
+    // Websites section
+    implementation("androidx.appcompat:appcompat:1.7.0")
+    implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0")
+    implementation("androidx.webkit:webkit:1.12.1")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation("org.jsoup:jsoup:1.18.3")
+    implementation("io.coil-kt:coil:2.7.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }

@@ -49,7 +49,8 @@ public class Downloads {
     public static class Entry {
         public String id="", title="", kind="movie", url="", userAgent="",
             playlistId="", playlistName="", fileName="", path="", key="",
-            logo="", status=QUEUED, error="", uri="", partProgress="", referer="";
+            logo="", status=QUEUED, error="", uri="", partProgress="", referer="",
+            page=""; // website videos: the page the video is on
         /** Bytes saved from the start with no gap (video downloading in order), -1 = not known. */
         public volatile long contig=-1;
         public long total=0, downloaded=0, createdAt=0;
@@ -63,6 +64,8 @@ public class Downloads {
             java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
         public transient final java.util.concurrent.atomic.AtomicLong batchBytes=
             new java.util.concurrent.atomic.AtomicLong(0);
+        /** From the Websites part (not from a playlist). */
+        public boolean web(){ return key!=null&&key.startsWith("web:"); }
         public boolean active(){ return QUEUED.equals(status)||DOWNLOADING.equals(status); }
         public int percent(){
             if(DONE.equals(status)) return 100;
@@ -78,7 +81,7 @@ public class Downloads {
             o.put("status",status);o.put("error",error);o.put("total",total);
             o.put("downloaded",downloaded);o.put("created",createdAt);
             o.put("segDone",segmentsDone);o.put("segTotal",segmentsTotal);
-            o.put("uri",uri);o.put("parts",partProgress);
+            o.put("uri",uri);o.put("parts",partProgress);if(!page.isEmpty()) o.put("page",page);
             return o;
         }
         static Entry fromJson(JSONObject o){
@@ -92,7 +95,7 @@ public class Downloads {
             e.error=o.optString("error");e.total=o.optLong("total");e.downloaded=o.optLong("downloaded");
             e.createdAt=o.optLong("created");e.segmentsDone=o.optInt("segDone");
             e.segmentsTotal=o.optInt("segTotal");
-            e.uri=o.optString("uri");e.partProgress=o.optString("parts");
+            e.uri=o.optString("uri");e.partProgress=o.optString("parts");e.page=o.optString("page");
             // A download that was running when the app died resumes as paused.
             if(e.active()) e.status=PAUSED;
             return e;
@@ -589,6 +592,17 @@ public class Downloads {
                          long knownTotal){
         return enqueue(title,kind,url,ua,playlistId,playlistName,key,logo,knownTotal,null);
     }
+    /** A video from a website: page = the page it is on, for a fresh link when the old one expires. */
+    public Entry enqueueWeb(String title,String url,String ua,String key,String logo,long knownTotal,String referer,String page){
+        Entry old=byKey(key);
+        if(old!=null&&!old.active()&&!DONE.equals(old.status)&&url!=null&&!url.equals(old.url)){ // failed before: go on with the new link
+            if(!isHls(url)&&!plainUrl(url).split("\\?")[0].equals(String.valueOf(plainUrl(old.url)).split("\\?")[0])){
+                deleteFile(old); old.uri=""; old.downloaded=0; old.total=0; old.partProgress=""; }
+            old.url=url; old.referer=referer==null?"":referer; old.page=page==null?"":page; }
+        pendingPage=page==null?"":page;
+        try{ return enqueue(title,"movie",url,ua,null,null,key,logo,knownTotal,referer); } finally { pendingPage=""; }
+    }
+    private volatile String pendingPage="";
     /** referer: sent with the download request when the server wants one. */
     public Entry enqueue(String title,String kind,String url,String ua,
                          String playlistId,String playlistName,String key,String logo,
@@ -619,6 +633,7 @@ public class Downloads {
             }
             if(knownTotal>0&&e.total<=0) e.total=knownTotal;
             if(referer!=null) e.referer=referer;
+            if(!pendingPage.isEmpty()&&e.web()) e.page=pendingPage;
             if(DONE.equals(e.status)&&exists(e)){ persist(true); changed(); return e; }
             e.pauseFlag=false; e.cancelFlag=false; e.error="";
             e.status=QUEUED;
@@ -647,7 +662,7 @@ public class Downloads {
     /** Start a finished / missing / failed download again from zero. */
     public void redownload(String id){
         Entry e=byId(id); if(e==null||e.url.isEmpty()) return;
-        try{ deleteFile(e); }catch(Throwable ignored){}
+        try{ deleteFile(e); deleteTree(workDir(e)); }catch(Throwable ignored){}
         e.uri=""; e.downloaded=0; e.total=0; e.segmentsDone=0; e.partProgress=""; e.error=""; e.status=QUEUED;
         e.pauseFlag=false; e.cancelFlag=false;
         persist(true); changed(); startService();
@@ -748,13 +763,14 @@ public class Downloads {
         Entry e=byId(id); if(e==null) return;
         if(e.active()){ e.cancelFlag=true; disconnect(e); }
         synchronized(this){ entries.remove(e); }
+        deleteTree(workDir(e));
         persist(true); changed(); updateNotification();
     }
     public void delete(String id){
         Entry e=byId(id); if(e==null) return;
         e.cancelFlag=true; disconnect(e);
         synchronized(this){ entries.remove(e); }
-        deleteFile(e);
+        deleteFile(e); deleteTree(workDir(e));
         persist(true); changed(); updateNotification();
     }
     private void disconnect(Entry e){
@@ -777,7 +793,7 @@ public class Downloads {
         changed(); updateNotification();
         try{
             if("On".equals(new Core.Store(ctx).pref("dl_wifi","Off"))&&!onWifi()) throw new Exception("Download with Wi-Fi only is on: connect to Wi-Fi, then tap resume");
-            if(isDash(e.url)) downloadStream(e); else if(isHls(e.url)) downloadHls(e); else downloadFile(e);
+            if(isDash(e.url)) downloadStream(e); else if(isHls(e.url)) downloadHls(e); else if(e.web()) downloadWebFile(e); else downloadFile(e);
             synchronized(this){
                 if(e.cancelFlag) e.status=CANCELLED;
                 else if(e.pauseFlag) e.status=PAUSED;
@@ -797,7 +813,7 @@ public class Downloads {
                 else { e.status=FAILED;
                     e.error=t.getMessage()==null?"Download failed":t.getMessage(); }
             }
-            if(FAILED.equals(e.status)) scheduleAutoResume(e);
+            if(FAILED.equals(e.status)&&!(t instanceof com.rex.iptv.web.core.Hls.ProtectedException)) scheduleAutoResume(e);
         } finally {
             e.conn=null;
             persist(true); changed(); updateNotification();
@@ -1206,13 +1222,13 @@ public class Downloads {
         order into one .ts file that plays offline. Pause/resume continues
         from the next segment batch. */
     private void downloadHls(Entry e) throws Exception {
+        if(e.web()||e.url.contains("#rexhls=")){ downloadParts(e); return; }
         synchronized(e){ ensurePublicLocation(e); }
         String playlist=fetchText(e,e.url);
         String mediaUrl=e.url;
         if(playlist.contains("#EXT-X-STREAM-INF")){
-            // separate audio (EXT-X-MEDIA TYPE=AUDIO with its own list): the pieces have no sound,
-            // so the stream is put together into one MP4 by the player engine instead
-            if(java.util.regex.Pattern.compile("#EXT-X-MEDIA:[^\n]*TYPE=AUDIO[^\n]*URI=").matcher(playlist).find()){ downloadStream(e); return; }
+            // separate audio (EXT-X-MEDIA TYPE=AUDIO with its own list): picture and sound are saved and joined
+            if(java.util.regex.Pattern.compile("#EXT-X-MEDIA:[^\n]*TYPE=AUDIO[^\n]*URI=").matcher(playlist).find()){ downloadParts(e); return; }
             String variant=bestVariant(playlist);
             if(variant!=null){
                 mediaUrl=resolve(e.url,variant);
@@ -1344,6 +1360,193 @@ public class Downloads {
             try{ partDir.delete(); }catch(Throwable ignored){}
         }
     }
+    /** Where a stream's parts wait until they are joined (kept for resume, removed when done or deleted). */
+    File workDir(Entry e){ return new File(ctx.getFilesDir(),"hls/"+e.id); }
+
+    /** One HTTP read for the parts saver: same headers, cookies and referer as the page; stops at once on pause. */
+    com.rex.iptv.web.core.Hls.Fetcher fetcher(Entry e){
+        return (url,range,to)->{
+            HttpURLConnection c=open(e,url,range,true);
+            try{
+                int code=c.getResponseCode();
+                if(code<200||code>=300) return code;
+                try(InputStream in=new java.io.BufferedInputStream(c.getInputStream(),256*1024);
+                    FileOutputStream o=new FileOutputStream(to)){
+                    byte[] buf=new byte[256*1024]; int n;
+                    while((n=in.read(buf))!=-1){
+                        if(e.pauseFlag||e.cancelFlag) throw new java.io.InterruptedIOException("stopped");
+                        o.write(buf,0,n); e.batchBytes.addAndGet(n);
+                    }
+                }
+                return code;
+            } finally { closeConn(e,c); }
+        };
+    }
+
+    /** The address without the app's own marks (#rexhls, #rexhls=720,2500000, #rexdash). */
+    static String plainUrl(String u){ int i=u==null?-1:u.indexOf("#rex"); return i<0?u:u.substring(0,i); }
+    /** The chosen quality in the address: {height, bandwidth}, zeros = the best. */
+    static long[] wanted(String u){
+        java.util.regex.Matcher m=java.util.regex.Pattern.compile("#rexhls=(\\d+),(\\d+)").matcher(u==null?"":u);
+        return m.find()?new long[]{Long.parseLong(m.group(1)),Long.parseLong(m.group(2))}:new long[]{0,0};
+    }
+    static String mark(String u){ int i=u==null?-1:u.indexOf("#rexhls"); return i<0?"#rexhls":u.substring(i); }
+
+    /**
+     * HLS ("videos in parts"): the chosen quality and its separate sound, ordinary AES-128 keys (also when
+     * they change midway), byte ranges and fMP4. Six parts at a time, each tried again up to 5 times, parts
+     * kept for resume, then joined into one MP4 by ffmpeg. An expired link is read again from the video's
+     * page and the saved parts are kept. Protected (DRM) videos are refused.
+     */
+    private void downloadParts(Entry e) throws Exception {
+        synchronized(e){ ensurePublicLocation(e); }
+        int last=-1;
+        for(int k=0;;k++){
+            try{ saveHls(e); return; }
+            catch(com.rex.iptv.web.core.Hls.ExpiredException x){
+                if(e.pauseFlag||e.cancelFlag) return;
+                int have=e.segmentsDone;
+                if(k>=6||(k>0&&have<=last)||!refreshLink(e,true)) throw new Exception("The video link expired. Open the video again and download it from the player");
+                last=have;
+                if(isDash(e.url)){ downloadStream(e); return; }
+                if(!isHls(e.url)){ e.segmentsTotal=0; e.segmentsDone=0; downloadFile(e); return; }
+            }
+        }
+    }
+    /** One file from a website; when its link has expired, once more with a fresh one from the page. */
+    private void downloadWebFile(Entry e) throws Exception {
+        try{ downloadFile(e); }
+        catch(Exception x){
+            String m=String.valueOf(x.getMessage());
+            if(e.pauseFlag||e.cancelFlag||!m.matches("(?s).*HTTP (401|403|410)\\b.*")||!refreshLink(e,false)) throw x;
+            if(isDash(e.url)){ downloadStream(e); return; }
+            if(isHls(e.url)){ downloadParts(e); return; }
+            long now=-1; try{ now=probeFileSize(e.url,e.userAgent); }catch(Exception ignored){}
+            if(e.total<=0||now!=e.total){ deleteFile(e); e.uri=""; e.downloaded=0; e.total=0; e.partProgress=""; } // not the same file: from the start
+            downloadFile(e);
+        }
+    }
+
+    /** The site stopped serving the link (tokens): find a fresh one from the video's page. */
+    boolean refreshLink(Entry e,boolean hls){
+        String page=e.page.isEmpty()?e.referer:e.page;
+        if(!e.web()||!com.rex.iptv.web.FreshLink.isPage(page)) return false;
+        e.error="The link expired: getting a fresh one…"; changed();
+        String fresh=null;
+        try{ fresh=com.rex.iptv.web.FreshLink.find(ctx,page,hls); }catch(Throwable ignored){}
+        e.error="";
+        if(fresh==null||fresh.isEmpty()) return false;
+        boolean list=isHls(fresh)||fresh.toLowerCase(java.util.Locale.ROOT).contains("m3u8");
+        if(!hls||!list){ deleteTree(workDir(e)); e.segmentsDone=0; } // another kind of stream: its parts don't fit
+        e.url=isDash(fresh)?fresh:list?fresh+mark(e.url):fresh;
+        persist(true); changed();
+        return true;
+    }
+
+    private void saveHls(Entry e) throws Exception {
+        com.rex.iptv.web.core.Hls H=com.rex.iptv.web.core.Hls.INSTANCE;
+        File work=workDir(e); work.mkdirs();
+        String[] fin={plainUrl(e.url)}; long[] want=wanted(e.url); int height=0;
+        String top=fetchText(e,fin);
+        String vUrl=fin[0], aUrl=null, vText=top;
+        if(H.isMaster(top)){
+            com.rex.iptv.web.core.Hls.Master m=H.master(top,fin[0]);
+            if(m.getDrm()) throw new com.rex.iptv.web.core.Hls.ProtectedException();
+            kotlin.Pair<com.rex.iptv.web.core.Hls.Variant,String> pick=H.pick(m,(int)want[0],want[1]);
+            if(pick==null) throw new Exception("No video found in this stream");
+            height=pick.getFirst().getHeight(); vUrl=pick.getFirst().getUrl(); aUrl=pick.getSecond();
+            String[] vf={vUrl}; vText=fetchText(e,vf); vUrl=vf[0];
+        }
+        com.rex.iptv.web.core.Hls.Media v=H.media(vText,vUrl), a=null;
+        if(aUrl!=null){ String[] af={aUrl}; String at=fetchText(e,af); a=H.media(at,af[0]); }
+        if(v.getDrm()||(a!=null&&a.getDrm())) throw new com.rex.iptv.web.core.Hls.ProtectedException();
+        if(v.getSegs().isEmpty()) throw new Exception("No parts found in this stream");
+        // saved parts are kept only when this is still the same video in the same quality
+        String sig=H.signature(v,a,height); File sf=new File(work,"sig");
+        String had=null; try{ if(sf.exists()) had=new String(java.nio.file.Files.readAllBytes(sf.toPath()),java.nio.charset.StandardCharsets.UTF_8); }catch(Exception ignored){}
+        if(!sig.equals(had)){ deleteTree(work); work.mkdirs(); try(FileOutputStream o=new FileOutputStream(sf)){ o.write(sig.getBytes(java.nio.charset.StandardCharsets.UTF_8)); } }
+        e.segmentsTotal=v.getSegs().size()+(a==null?0:a.getSegs().size());
+        final java.util.concurrent.atomic.AtomicInteger done=new java.util.concurrent.atomic.AtomicInteger();
+        final long kept=treeSize(work);
+        final java.util.concurrent.atomic.AtomicLong got=new java.util.concurrent.atomic.AtomicLong();
+        com.rex.iptv.web.core.Hls.Saver saver=new com.rex.iptv.web.core.Hls.Saver(fetcher(e),6,5,
+            ()->e.pauseFlag||e.cancelFlag, b->{ got.addAndGet(b); return kotlin.Unit.INSTANCE; },700L);
+        // progress every half second: parts done, bytes, speed
+        final boolean[] running={true};
+        Thread tick=new Thread(()->{
+            long lastB=0, lastT=System.currentTimeMillis();
+            while(running[0]){
+                try{ Thread.sleep(500); }catch(InterruptedException ie){ break; }
+                long now=System.currentTimeMillis(), b=e.batchBytes.get();
+                e.speedBps=(b-lastB)*1000.0/Math.max(1,now-lastT); lastB=b; lastT=now;
+                e.segmentsDone=Math.min(e.segmentsTotal,done.get()); e.downloaded=kept+got.get();
+                progressTick(e,0,0);
+            }
+        },"rex-hls-progress");
+        e.batchBytes.set(0); tick.start();
+        try{
+            saver.save(v,new File(work,"v"),done);
+            if(a!=null&&!e.pauseFlag&&!e.cancelFlag) saver.save(a,new File(work,"a"),done);
+        } finally { running[0]=false; tick.interrupt(); e.speedBps=0; e.segmentsDone=Math.min(e.segmentsTotal,done.get()); }
+        if(e.pauseFlag||e.cancelFlag) return;
+        e.segmentsDone=e.segmentsTotal;
+        // join the parts into one MP4 (picture + sound), without re-encoding
+        e.error="Joining the parts into MP4…"; e.speedBps=0; changed();
+        File out=new File(work,"out.mp4"); out.delete();
+        File vIn=H.joinInput(new File(work,"v"),v,work,"v"), aIn=a==null?null:H.joinInput(new File(work,"a"),a,work,"a");
+        boolean ok=ffmpeg(ctx,H.joinArgs(vIn,aIn,out,false))&&out.length()>1000;
+        if(!ok){ out.delete(); ok=ffmpeg(ctx,H.joinArgs(vIn,aIn,out,true))&&out.length()>1000; } // sound MP4 can't hold: only the sound becomes AAC
+        String ext="mp4";
+        if(!ok){
+            if(a!=null) throw new Exception("The parts could not be joined");
+            out.delete(); H.concat(new File(work,"v"),v,out); ext=v.getMapUrl()!=null?"mp4":"ts"; // no ffmpeg: parts back to back
+        }
+        try(Output o=openOutput(e); InputStream in=new FileInputStream(out)){
+            o.channel.truncate(0);
+            e.downloaded=copyStream(in,o.channel,0);
+        }
+        e.total=e.downloaded; e.error="";
+        String fx=FileNames.ext(e.fileName);
+        if(!ext.equalsIgnoreCase(fx)) renameEntry(e,(fx.isEmpty()?e.fileName:e.fileName.substring(0,e.fileName.length()-fx.length()-1))+"."+ext);
+        deleteTree(work);
+    }
+
+    static long treeSize(File f){ if(f.isFile()) return f.length(); long t=0; File[] k=f.listFiles(); if(k!=null) for(File x:k) t+=treeSize(x); return t; }
+
+    /** ffmpeg (shipped with the downloader) with the given arguments; true when it finished well. */
+    static boolean ffmpeg(Context c,List<String> args){
+        try{
+            Ytdl.init(c);
+            File bin=new File(c.getApplicationInfo().nativeLibraryDir,"libffmpeg.so"); if(!bin.exists()) return false;
+            File pk=new File(c.getNoBackupFilesDir(),"youtubedl-android/packages");
+            List<String> cmd=new ArrayList<>(java.util.Arrays.asList(bin.getAbsolutePath(),"-hide_banner","-nostdin","-y")); cmd.addAll(args);
+            ProcessBuilder pb=new ProcessBuilder(cmd); pb.redirectErrorStream(true);
+            pb.environment().put("LD_LIBRARY_PATH",new File(pk,"python/usr/lib").getAbsolutePath()+":"+new File(pk,"ffmpeg/usr/lib").getAbsolutePath());
+            Process p=pb.start();
+            try(InputStream es=p.getInputStream()){ byte[] b=new byte[8192]; while(es.read(b)>0){} }
+            if(!p.waitFor(60,java.util.concurrent.TimeUnit.MINUTES)){ p.destroy(); return false; }
+            return p.exitValue()==0;
+        }catch(Throwable t){ return false; }
+    }
+
+    /** Playlist text; [url] gets the address it ended at (redirects), so relative parts resolve right. */
+    private String fetchText(Entry e,String[] url) throws Exception {
+        HttpURLConnection c=open(e,url[0],null,false);
+        try{
+            int code=c.getResponseCode();
+            if(code==401||code==403||code==410) throw new com.rex.iptv.web.core.Hls.ExpiredException(code);
+            if(code>=400) throw new Exception("HTTP "+code+" for the video list");
+            url[0]=c.getURL().toString();
+            try(InputStream in=Core.bodyStream(c)){
+                java.io.ByteArrayOutputStream bos=new java.io.ByteArrayOutputStream();
+                byte[] buf=new byte[32768]; int n;
+                while((n=in.read(buf))!=-1){ bos.write(buf,0,n); if(bos.size()>16*1024*1024) throw new Exception("Playlist is too large"); }
+                String t=new String(bos.toByteArray(),java.nio.charset.StandardCharsets.UTF_8);
+                if(!com.rex.iptv.web.core.Hls.INSTANCE.isList(t)) throw new com.rex.iptv.web.core.Hls.ExpiredException(0); // an error page in its place
+                return t;
+            }
+        } finally { closeConn(e,c); }
+    }
     private String fetchText(Entry e,String url) throws Exception {
         HttpURLConnection c=open(e,url,null,false);
         try(InputStream in=Core.bodyStream(c)){
@@ -1394,12 +1597,38 @@ public class Downloads {
         byte[] plain=ci.doFinal(data);
         try(FileOutputStream o=new FileOutputStream(f)){ o.write(plain); }
     }
-    /** DASH / HLS with separate audio / protected lists need a muxer: not offered (keeps the app light). */
+    /**
+     * DASH (separate picture and sound) and other kinds: yt-dlp saves the parts and ffmpeg joins them into
+     * one MP4. Protected (DRM) streams are refused.
+     */
     private void downloadStream(Entry e) throws Exception {
-        throw new Exception("This stream type (separate audio/video or protected) can't be downloaded. Watch it online.");
+        synchronized(e){ ensurePublicLocation(e); }
+        File work=workDir(e); work.mkdirs();
+        String src=plainUrl(e.url);
+        e.segmentsTotal=100;
+        File got;
+        try{
+            got=com.rex.iptv.web.YtDlp.save(ctx,src,e.referer,e.userAgent,work,()->e.pauseFlag||e.cancelFlag,
+                (p,eta)->{ e.segmentsDone=Math.max(0,Math.min(100,(int)p)); progressTick(e,0,0); });
+        }catch(com.rex.iptv.web.core.Hls.ExpiredException x){
+            if(e.pauseFlag||e.cancelFlag) return;
+            if(!refreshLink(e,false)) throw new Exception("The video link expired. Open the video again and download it from the player");
+            got=com.rex.iptv.web.YtDlp.save(ctx,plainUrl(e.url),e.referer,e.userAgent,work,()->e.pauseFlag||e.cancelFlag,
+                (p,eta)->{ e.segmentsDone=Math.max(0,Math.min(100,(int)p)); progressTick(e,0,0); });
+        }catch(Exception x){ if(e.pauseFlag||e.cancelFlag) return; throw x; }
+        if(e.pauseFlag||e.cancelFlag) return;
+        try(Output o=openOutput(e); InputStream in=new FileInputStream(got)){
+            o.channel.truncate(0);
+            e.downloaded=copyStream(in,o.channel,0);
+        }
+        e.total=e.downloaded; e.segmentsDone=100;
+        String ext=FileNames.ext(got.getName()), fx=FileNames.ext(e.fileName);
+        if(!ext.isEmpty()&&!ext.equalsIgnoreCase(fx)) renameEntry(e,(fx.isEmpty()?e.fileName:e.fileName.substring(0,e.fileName.length()-fx.length()-1))+"."+ext);
+        deleteTree(work);
     }
-    /** HLS master list: each quality (address, "1080p  •  4.5 Mbps", sort key), best first. Empty if not a master. */
-    static java.util.List<String[]> hlsVariants(String u,String ref,String ua){
+    /** HLS master list: each quality (address, "1080p  •  4.5 Mbps", sort key, address for the downloader,
+     *  "1" when its sound is a list of its own), best first. Empty if not a master. */
+    public static java.util.List<String[]> hlsVariants(String u,String ref,String ua){
         java.util.List<String[]> out=new java.util.ArrayList<>();
         try{
             java.net.HttpURLConnection c=Core.openFollowingRedirects(u,ua,x->{ if(ref!=null&&!ref.isEmpty()) x.setRequestProperty("Referer",ref); });
@@ -1411,7 +1640,11 @@ public class Downloads {
             }
             String base=c.getURL().toString();
             String[] lines=text.split("\r?\n");
-            java.util.regex.Pattern res=java.util.regex.Pattern.compile("RESOLUTION=(\\d+)x(\\d+)"), bw=java.util.regex.Pattern.compile("BANDWIDTH=(\\d+)");
+            java.util.regex.Pattern res=java.util.regex.Pattern.compile("RESOLUTION=(\\d+)x(\\d+)"), bw=java.util.regex.Pattern.compile("(?:^|[:,])BANDWIDTH=(\\d+)"),
+                au=java.util.regex.Pattern.compile("[:,]AUDIO=\"([^\"]*)\"");
+            java.util.Set<String> ownSound=new java.util.HashSet<>(); // sound groups with a list of their own
+            for(String x:lines) if(x.startsWith("#EXT-X-MEDIA")&&x.contains("TYPE=AUDIO")&&x.contains("URI=")){
+                java.util.regex.Matcher g=java.util.regex.Pattern.compile("GROUP-ID=\"([^\"]*)\"").matcher(x); ownSound.add(g.find()?g.group(1):""); }
             for(int i=0;i<lines.length;i++){
                 if(!lines[i].startsWith("#EXT-X-STREAM-INF")) continue;
                 String next=i+1<lines.length?lines[i+1].trim():"";
@@ -1421,7 +1654,8 @@ public class Downloads {
                 long bps=b.find()?Long.parseLong(b.group(1)):0;
                 String full=new java.net.URL(new java.net.URL(base),next).toString();
                 String label=(h>0?h+"p":"Stream")+(bps>0?String.format(java.util.Locale.US,"  •  %.1f Mbps",bps/1e6):"");
-                out.add(new String[]{full,label,String.valueOf(h*100000L+bps/1000)});
+                java.util.regex.Matcher am=au.matcher(lines[i]);
+                out.add(new String[]{full,label,String.valueOf(h*100000L+bps/1000),plainUrl(u)+"#rexhls="+h+","+bps,am.find()&&ownSound.contains(am.group(1))?"1":"0"});
             }
             out.sort((a,bb)->Long.compare(Long.parseLong(bb[2]),Long.parseLong(a[2])));
         }catch(Exception ignored){}
@@ -1430,7 +1664,7 @@ public class Downloads {
     static boolean isDash(String url){ return url!=null&&(url.contains("#rexdash")||url.toLowerCase(java.util.Locale.ROOT).split("[?#]")[0].endsWith(".mpd")); }
     static boolean isHls(String url){
         if(url==null) return false;
-        if(url.contains("#rexhls")) return true;
+        if(url.contains("#rexhls")||url.endsWith("#m3u8")) return true;
         String low=url.toLowerCase(java.util.Locale.ROOT);
         int q=low.indexOf('?'); if(q>=0) low=low.substring(0,q);
         return low.endsWith(".m3u8");

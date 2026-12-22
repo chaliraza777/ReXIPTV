@@ -85,6 +85,90 @@ public class PlayerActivity extends Activity {
     int reconnectTries=0; static final int MAX_RECONNECT=5;
     int boost=0; android.media.audiofx.LoudnessEnhancer loud; int loudSid=0;
     boolean leaveByApp=false;
+    /** The page of a website video ("" for playlist videos: they get none of the website parts). */
+    String webPage(){ String p=getIntent().getStringExtra("page"); return p!=null&&p.startsWith("http")?p:""; }
+    boolean isWeb(){ return !webPage().isEmpty(); }
+    LinearLayout relatedBox;
+    // "More from this site": a feed from the playing video's own site, more as you scroll, each video once
+    LinearLayout relatedRow; int relatedCount; TextView relatedFoot; boolean relatedLoading, relatedEnd;
+    void buildRelated(){
+        if(relatedBox==null||!isWeb()) return;
+        relatedBox.removeAllViews(); relatedRow=null; relatedCount=0; relatedEnd=false; relatedFoot=null;
+        if(epgView!=null) epgView.setVisibility(View.GONE); // no program guide for a website's video
+        if(url==null||url.startsWith("file:")||url.startsWith("content:")) return;
+        java.util.List<com.rex.iptv.web.core.Card> first=com.rex.iptv.web.Related.next(20);
+        if(first.isEmpty()&&com.rex.iptv.web.Related.waiting()==0){ moreRelated(); return; }
+        addRelated(first);
+        if(epgScroll!=null) epgScroll.setOnScrollChangeListener((v,x,y,ox,oy)->{
+            View c=epgScroll.getChildAt(0);
+            if(c!=null&&y+epgScroll.getHeight()>=c.getHeight()-dp(700)) moreRelated();
+        });
+    }
+    void relatedHead(){
+        if(epgView!=null&&!hasEpisodes()) epgView.setVisibility(View.GONE);
+        TextView head=tv("More from this site",15,Color.WHITE,true);
+        head.setPadding(dp(14),dp(14),dp(14),dp(6));
+        relatedBox.addView(head,0);
+    }
+    void addRelated(java.util.List<com.rex.iptv.web.core.Card> cards){
+        if(relatedBox==null||cards.isEmpty()) return;
+        if(relatedCount==0) relatedHead();
+        if(relatedFoot!=null){ relatedBox.removeView(relatedFoot); }
+        int screenW=getResources().getDisplayMetrics().widthPixels;
+        int cardW=(screenW-dp(12)*2-dp(10))/2;
+        for(final com.rex.iptv.web.core.Card c:cards){
+            if(relatedCount%2==0){ relatedRow=new LinearLayout(this); relatedRow.setOrientation(LinearLayout.HORIZONTAL); relatedRow.setPadding(dp(12),dp(6),dp(12),dp(2)); relatedBox.addView(relatedRow); }
+            LinearLayout cell=new LinearLayout(this); cell.setOrientation(LinearLayout.VERTICAL);
+            FrameLayout thumbBox=new FrameLayout(this); thumbBox.setBackground(bg(ROW,12)); thumbBox.setClipToOutline(true);
+            ImageView im=new ImageView(this); im.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            thumbBox.addView(im,new FrameLayout.LayoutParams(-1,-1));
+            if(c.getDurationSec()>0){
+                TextView d=tv(com.rex.iptv.web.core.Stream.Companion.clock(c.getDurationSec()),11,Color.WHITE,true);
+                d.setBackground(bg(0xD9000000,5)); d.setPadding(dp(5),dp(1),dp(5),dp(1));
+                FrameLayout.LayoutParams dl=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.END); dl.setMargins(0,0,dp(6),dp(6));
+                thumbBox.addView(d,dl);
+            }
+            cell.addView(thumbBox,new LinearLayout.LayoutParams(cardW,cardW*9/16));
+            TextView t=tv(c.getTitle(),12,0xFFE8E9EC,false); t.setMaxLines(2); t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            t.setPadding(dp(2),dp(5),dp(2),dp(6));
+            cell.addView(t,new LinearLayout.LayoutParams(cardW,-2));
+            if(!c.getThumb().isEmpty()){
+                try{ coil.Coil.imageLoader(this).enqueue(new coil.request.ImageRequest.Builder(this).data(c.getThumb())
+                    .addHeader("Referer",com.rex.iptv.web.Related.referer).target(im).build()); }catch(Throwable ignored){}
+            }
+            cell.setOnClickListener(v->{ try{ saveResumeNow(); }catch(Throwable ignored){} leaveByApp=true;
+                com.rex.iptv.web.Related.open(this,c); finish(); });
+            cell.setOnLongClickListener(v->{ boolean on=!com.rex.iptv.web.Library.isFav(this,c.getPage());
+                com.rex.iptv.web.Library.setFav(this,c.getPage(),c.getTitle(),c.getThumb(),on);
+                Toast.makeText(this,on?"Favorite added":"Favorite removed",Toast.LENGTH_SHORT).show(); return true; });
+            LinearLayout.LayoutParams cl=new LinearLayout.LayoutParams(cardW,-2);
+            if(relatedCount%2==1) cl.setMargins(dp(10),0,0,0);
+            relatedRow.addView(cell,cl);
+            relatedCount++;
+        }
+        relatedFoot=tv("",12,0xFFA1A5AE,false); relatedFoot.setGravity(Gravity.CENTER); relatedFoot.setPadding(0,dp(10),0,dp(18));
+        relatedBox.addView(relatedFoot,new LinearLayout.LayoutParams(-1,-2));
+    }
+    void moreRelated(){
+        if(relatedLoading||relatedEnd||relatedBox==null||isFinishing()) return;
+        java.util.List<com.rex.iptv.web.core.Card> ready=com.rex.iptv.web.Related.next(10);
+        if(!ready.isEmpty()){ addRelated(ready); return; }
+        relatedLoading=true;
+        if(relatedFoot!=null) relatedFoot.setText("Finding more videos…");
+        final android.content.Context app=getApplicationContext();
+        new Thread(()->{
+            int got=0;
+            try{ for(int i=0;i<3&&got==0;i++) got=com.rex.iptv.web.Related.loadMore(com.rex.iptv.web.App.net(app)); }catch(Throwable ignored){}
+            final boolean none=got==0;
+            ui.post(()->{
+                relatedLoading=false;
+                if(isFinishing()||isDestroyed()) return;
+                java.util.List<com.rex.iptv.web.core.Card> more=com.rex.iptv.web.Related.next(10);
+                if(more.isEmpty()){ if(none){ relatedEnd=true; if(relatedFoot!=null) relatedFoot.setText(relatedCount>0?"That's all for now":""); } return; }
+                addRelated(more);
+            });
+        },"rex-related").start();
+    }
     LinearLayout badgeRow; TextView liveBadge, qualityBadge;
     // rocket: keep loading far ahead so the video does not stop to buffer
     long rocketLabelUntil=0; boolean rocket=false; LinearLayout rocketBtn; ImageView rocketIcon; TextView rocketTime; String referer;
@@ -644,7 +728,13 @@ public class PlayerActivity extends Activity {
         playBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(44),dp(44)));
         controlsRow.addView(playBtn);
         View sp=new View(this); controlsRow.addView(sp,new LinearLayout.LayoutParams(0,1,1));
-        infoBtn=iconBtn(R.drawable.ic_info,v->showInfo()); controlsRow.addView(infoBtn);
+        infoBtn=iconBtn(R.drawable.ic_info,v->showInfo()); infoBtn.setContentDescription("Info"); controlsRow.addView(infoBtn);
+        // website videos only: open this video's page in the browser
+        if(isWeb()){
+            ImageView webBtn=iconBtn(R.drawable.ic_l_globe,v->openPage());
+            webBtn.setContentDescription("Open in browser");
+            controlsRow.addView(webBtn);
+        }
         // speed button: press to set the hold speed (.25x … 2x); at 1x the hold plays 2x
         holdBtn=tv("1x",13,Color.WHITE,true); holdBtn.setGravity(Gravity.CENTER); holdBtn.setMinWidth(dp(40));
         holdBtn.setPadding(dp(6),0,dp(6),0); holdBtn.setContentDescription("Hold speed");
@@ -700,8 +790,14 @@ public class PlayerActivity extends Activity {
         epgScroll=new ScrollView(this);
         epgView=tv("EPG not available",13,MUTED,false);
         epgView.setPadding(dp(14),dp(10),dp(14),dp(16)); epgView.setLineSpacing(dp(2),1f);
-        epgScroll.addView(epgView);
+        // website videos: under the info, more videos from the same website
+        LinearLayout belowList=new LinearLayout(this); belowList.setOrientation(LinearLayout.VERTICAL);
+        belowList.addView(epgView);
+        relatedBox=new LinearLayout(this); relatedBox.setOrientation(LinearLayout.VERTICAL);
+        belowList.addView(relatedBox);
+        epgScroll.addView(belowList);
         belowCol.addView(epgScroll,new LinearLayout.LayoutParams(-1,0,1));
+        buildRelated();
         root.addView(belowCol);
 
         setContentView(root);
@@ -1602,7 +1698,7 @@ public class PlayerActivity extends Activity {
         // decoder/memory kha kar TV chalte hue app gira deta tha.
         // OkHttp with the app DNS (Settings → DNS): streams work where the ISP's DNS blocks the server
         Net.setMode("System"); // no app DNS any more: the phone's own DNS
-        androidx.media3.datasource.okhttp.OkHttpDataSource.Factory http=new androidx.media3.datasource.okhttp.OkHttpDataSource.Factory((okhttp3.Call.Factory)Net.client())
+        androidx.media3.datasource.okhttp.OkHttpDataSource.Factory http=new androidx.media3.datasource.okhttp.OkHttpDataSource.Factory((okhttp3.Call.Factory)(isWeb()?Net.client().newBuilder().addInterceptor(PlayerActivity::pageCookies).build():Net.client()))
             .setUserAgent(userAgent==null||userAgent.trim().isEmpty()?"ReX IPTV/0.2":userAgent.trim());
         java.util.Map<String,String> hd=new java.util.HashMap<>();
         if(referer!=null&&!referer.isEmpty()){ // the server wants a referer with the stream
@@ -1713,6 +1809,24 @@ public class PlayerActivity extends Activity {
                     return;
                 }
                 int ec=e.errorCode;
+                // protected (DRM) video: not opened here, the site's own page plays it
+                if(ec>=6000&&ec<7000&&isWeb()){
+                    showError("This video is protected (DRM): watch it on the site.");
+                    return;
+                }
+                // the site stopped serving this link (tokens expire): find a fresh one from the video's page, once
+                int http=httpCode(e);
+                if((http==401||http==403||http==410)&&!getIntent().getBooleanExtra("fresh",false)){
+                    String page=getIntent().getStringExtra("page");
+                    if(page!=null&&page.startsWith("http")){
+                        try{
+                            startActivity(new Intent(PlayerActivity.this,com.rex.iptv.web.FindActivity.class)
+                                .putExtra("page",page).putExtra("title",title).putExtra("thumb",getIntent().getStringExtra("logo"))
+                                .putExtra("referer",getIntent().getStringExtra("referer")).putExtra("fresh",true));
+                            finish(); return;
+                        }catch(Throwable ignored){}
+                    }
+                }
                 boolean decoderErr=ec==PlaybackException.ERROR_CODE_DECODER_INIT_FAILED||ec==PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED
                     ||ec==PlaybackException.ERROR_CODE_DECODING_FAILED||ec==PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES
                     ||ec==PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED||ec==PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED;
@@ -1726,6 +1840,35 @@ public class PlayerActivity extends Activity {
                     +"\nThe channel may be offline or the server may be slow. Retry, switch TS/HLS, or play the next channel.");
             }
         });
+    }
+    /**
+     * Each request (playlist, parts, AES-128 key) also carries the cookies the site set in the app's browser
+     * for that host, so keys on another host of the site open too. Cookies already on the request win.
+     */
+    static okhttp3.Response pageCookies(okhttp3.Interceptor.Chain chain) throws java.io.IOException {
+        okhttp3.Request r=chain.request();
+        try{
+            String jar=android.webkit.CookieManager.getInstance().getCookie(r.url().toString());
+            if(jar!=null&&!jar.isEmpty()){
+                String have=r.header("Cookie");
+                if(have==null||have.isEmpty()) r=r.newBuilder().header("Cookie",jar).build();
+                else{
+                    java.util.Set<String> names=new java.util.HashSet<>();
+                    for(String p:have.split(";")){ int q=p.indexOf('='); names.add((q<0?p:p.substring(0,q)).trim()); }
+                    StringBuilder b=new StringBuilder(have);
+                    for(String p:jar.split(";")){ int q=p.indexOf('='); String n=(q<0?p:p.substring(0,q)).trim(); if(!n.isEmpty()&&names.add(n)) b.append("; ").append(p.trim()); }
+                    r=r.newBuilder().header("Cookie",b.toString()).build();
+                }
+            }
+        }catch(Throwable ignored){}
+        return chain.proceed(r);
+    }
+    /** The HTTP status behind a playback error (0 when it isn't one). */
+    static int httpCode(Throwable t){
+        for(int i=0;t!=null&&i<6;i++,t=t.getCause())
+            if(t instanceof androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)
+                return ((androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)t).responseCode;
+        return 0;
     }
     void start(String u,String t,String sid){
       try{
@@ -1858,7 +2001,7 @@ public class PlayerActivity extends Activity {
                     if(q.size()<=1){ confirmDownload(url,""); return; }   // qualities did not load: the default one
                     String[] names=new String[q.size()]; for(int i=0;i<q.size();i++) names[i]=q.get(i)[1];
                     showDialogSafe(new AlertDialog.Builder(this,R.style.Theme_ReX_Dialog).setTitle("Download quality")
-                        .setItems(names,(d,w)->confirmDownload(q.get(w)[0],q.get(w)[1])).setNegativeButton("Cancel",null));
+                        .setItems(names,(d,w)->confirmDownload(isWeb()||"1".equals(q.get(w)[4])?q.get(w)[3]:q.get(w)[0],q.get(w)[1])).setNegativeButton("Cancel",null));
                 });
             }).start();
             return;
@@ -1896,11 +2039,12 @@ public class PlayerActivity extends Activity {
                 requestDownloadPermissions();
                 // a list known by its content (no .m3u8 in the address) is marked so it downloads as a stream
                 String du=hls&&!Downloads.isHls(dlUrl)?dlUrl+"#rexhls":dlUrl;
-                Downloads.get(this).enqueue(dlTitle,kind,du,userAgent,
+                if(isWeb()) Downloads.get(this).enqueueWeb(dlTitle,du,userAgent,key,logo,downloadSizeEstimated?0:downloadSizeBytes,referer,webPage());
+                else Downloads.get(this).enqueue(dlTitle,kind,du,userAgent,
                     playlistId,playlistName,key,logo,
                     downloadSizeEstimated?0:downloadSizeBytes,referer);
                 updateDownloadBtn();
-                Toast.makeText(this,"Download started — open the download manager next to search",
+                Toast.makeText(this,isWeb()?"Download started — see it in Downloads":"Download started — open the download manager next to search",
                     Toast.LENGTH_LONG).show();
             })
             .setNegativeButton("Cancel",null));
@@ -2122,12 +2266,17 @@ public class PlayerActivity extends Activity {
         showOverlay(muted?"Mute":"Sound on");
     }
     void updateFavIcon(){
-        boolean fav=key!=null&&store.favs().contains(key);
+        boolean fav=isWeb()?com.rex.iptv.web.Library.isFav(this,webPage()):key!=null&&store.favs().contains(key);
         favBtn.setImageResource(fav?R.drawable.ic_heart:R.drawable.ic_heart_border);
         favBtn.setColorFilter(fav?GOLD:Color.WHITE);
     }
     void toggleFav(){
         if(key==null) return;
+        if(isWeb()){ // website favorites have their own list (Downloads → Favorites)
+            boolean on=!com.rex.iptv.web.Library.isFav(this,webPage());
+            com.rex.iptv.web.Library.setFav(this,webPage(),title,logo,on);
+            Toast.makeText(this,on?"Favorite added":"Favorite removed",Toast.LENGTH_SHORT).show(); updateFavIcon(); return;
+        }
         java.util.Set<String> f=store.favs();
         if(f.contains(key)){ f.remove(key); Toast.makeText(this,"Favorite removed",Toast.LENGTH_SHORT).show(); }
         else { f.add(key); Toast.makeText(this,"Favorite added",Toast.LENGTH_SHORT).show(); }
@@ -2625,11 +2774,36 @@ public class PlayerActivity extends Activity {
         TextView dh=tv("Description",15,Color.WHITE,true); dh.setPadding(0,dp(14),0,dp(4));
         col.addView(dh);
         col.addView(tv(desc.isEmpty()?"No description.":desc,14,0xFFE4E6EB,false));
+        if(isWeb()){ // website videos: the page's link, a tap opens it
+            TextView lh=tv("Link",15,Color.WHITE,true); lh.setPadding(0,dp(14),0,dp(4)); col.addView(lh);
+            TextView link=tv(webPage(),14,GOLD,false); link.setMaxLines(3); link.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            link.setPadding(0,dp(4),0,dp(4)); link.setOnClickListener(v->openPage()); col.addView(link);
+        }
         View div=new View(this); div.setBackgroundColor(GOLD);
         LinearLayout.LayoutParams dlp=new LinearLayout.LayoutParams(-1,dp(1));
         dlp.topMargin=dp(18); col.addView(div,dlp);
-        showDialogSafe(new AlertDialog.Builder(this,R.style.Theme_ReX_Dialog)
-            .setView(col).setPositiveButton("Close",null));
+        AlertDialog.Builder ib=new AlertDialog.Builder(this,R.style.Theme_ReX_Dialog).setView(col).setPositiveButton("Close",null);
+        if(isWeb()) ib.setNeutralButton("Copy link",(d,w)->copyLinks());
+        showDialogSafe(ib);
+    }
+    /** Website videos: the video's page in the browser (its own player, the videos caught there). */
+    void openPage(){
+        try{ if(player!=null) player.pause(); saveResumeNow(); }catch(Throwable ignored){}
+        leaveByApp=true;
+        startActivity(new Intent(this,com.rex.iptv.web.BrowserActivity.class).putExtra("url",webPage()).putExtra("watch",true));
+    }
+    /** Website videos: copy the video's stream link or its page link. */
+    void copyLinks(){
+        final String page=getIntent().getStringExtra("page");
+        java.util.List<String> labels=new java.util.ArrayList<>(); final java.util.List<String> values=new java.util.ArrayList<>();
+        if(url!=null&&url.startsWith("http")){ labels.add("Copy video link"); values.add(url); }
+        if(page!=null&&page.startsWith("http")){ labels.add("Copy page link"); values.add(page); }
+        if(values.isEmpty()) return;
+        showDialogSafe(new AlertDialog.Builder(this,R.style.Theme_ReX_Dialog).setTitle("Copy link")
+            .setItems(labels.toArray(new String[0]),(d,w)->{
+                android.content.ClipboardManager cm=(android.content.ClipboardManager)getSystemService(Context.CLIPBOARD_SERVICE);
+                if(cm!=null) cm.setPrimaryClip(android.content.ClipData.newPlainText("link",values.get(w)));
+                Toast.makeText(this,"Link copied",Toast.LENGTH_SHORT).show(); }));
     }
     void loadEpg(){
         if(server==null||streamId==null||streamId.isEmpty()) return;

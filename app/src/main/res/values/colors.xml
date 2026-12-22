@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="web_bg">#0F1013</color>
+    <color name="web_card">#1A1C21</color>
+    <color name="web_card2">#23262D</color>
+    <color name="web_line">#2E3139</color>
+    <color name="web_text">#F4F4F5</color>
+    <color name="web_dim">#A1A5AE</color>
+    <color name="web_gold">#F5B800</color>
+    <color name="web_gold_soft">#26F5B800</color>
+    <color name="web_badge">#D9000000</color>
+    <color name="web_red">#F87171</color>
+</resources>

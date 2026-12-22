@@ -160,7 +160,7 @@ public class MainActivity extends Activity {
     void handleIntent(Intent i){
         if(i==null) return;
 
-        if(i.getBooleanExtra("openDownloads",false)) go("downloads");
+        if(i.getBooleanExtra("openDownloads",false)){ dlTab=0; go("downloads"); }
         String pid=i.getStringExtra("playDownload");
         if(pid!=null){ Downloads.Entry e=Downloads.get(this).byId(pid); if(e!=null) playDownloaded(e); else go("downloads"); }
         String hl=i.getStringExtra("highlightSetting"); // player: hold PiP → this switch, blinking
@@ -169,6 +169,7 @@ public class MainActivity extends Activity {
     String pendingHighlight;
     @Override protected void onResume(){
         super.onResume();
+        if(webTab!=null) webTab.refresh(); // back from a website: new favorites and recent videos
         if(active!=null&&!loading&&!cacheLoading&&needsRefresh()) loadActive(false);
         ui.removeCallbacks(refreshCheck); ui.postDelayed(refreshCheck,10*60_000L);
         if(!loading&&!data.isEmpty()&&"home".equals(tab)) io.execute(()->{ List<Core.Item> r=recentItems(30);
@@ -183,6 +184,7 @@ public class MainActivity extends Activity {
     }};
     @Override public void onBackPressed(){
         if(stack.size()>1){ stack.remove(stack.size()-1); restore(stack.get(stack.size()-1)); return; }
+        if("downloads".equals(tab)&&dlTab>0){ dlTab=0; showDownloads(); return; } // Websites, Favorites, Recent → Downloads
         if(!"home".equals(tab)){ go("home"); return; }
         super.onBackPressed();
     }
@@ -206,7 +208,7 @@ public class MainActivity extends Activity {
         if(sc.view==null||!sc.keep){ sc.build.run(); return; }
         if(dlListener!=null){ Downloads.get(this).removeListener(dlListener); dlListener=null; }
         if(sc.view.getParent() instanceof ViewGroup) ((ViewGroup)sc.view.getParent()).removeView(sc.view);
-        content.removeAllViews(); content.addView(sc.view,new FrameLayout.LayoutParams(-1,-1));
+        webTab=null; content.removeAllViews(); content.addView(sc.view,new FrameLayout.LayoutParams(-1,-1));
         animateIn(sc.view,-1); lastShown=sc; shownDepth=stack.size();
         onDataChanged=sc.onData;
         if(sc.ver!=dataVer&&onDataChanged!=null) onDataChanged.run();
@@ -234,7 +236,7 @@ public class MainActivity extends Activity {
     }
     void setScreen(View v){
         if(dlListener!=null){ Downloads.get(this).removeListener(dlListener); dlListener=null; }
-        onDataChanged=null;
+        onDataChanged=null; webTab=null;
         content.removeAllViews(); content.addView(v,new FrameLayout.LayoutParams(-1,-1));
         Screen top0=stack.isEmpty()?null:stack.get(stack.size()-1);
         if(top0!=lastShown){ animateIn(v,stack.size()>shownDepth?1:0); lastShown=top0; shownDepth=stack.size(); }
@@ -969,9 +971,33 @@ public class MainActivity extends Activity {
         for(String k:ks){ if(!k.startsWith("d:")) continue; String id=k.substring(2); if(files) dm.delete(id); else dm.forget(id); }
         dlSig=""; dlRedraw.run(); toast(files?"Deleted":"Removed from the list");
     }
+    /** 0 = downloads, then the websites part: 1 websites, 2 favorites, 3 recent. */
+    int dlTab=0; WebTabs webTab;
+    View downloadTabs(){
+        LinearLayout bar=hbox(); bar.setPadding(dp(4),dp(4),dp(4),dp(4)); bar.setBackground(round(SURF,dp(16),0,0));
+        String[] names={"Downloads","Websites","Favorites","Recent"};
+        int[] icons={R.drawable.ic_l_download,R.drawable.ic_l_globe,R.drawable.ic_heart_border,R.drawable.ic_history};
+        for(int i=0;i<names.length;i++){ final int k=i; boolean on=i==dlTab;
+            LinearLayout b=vbox(); b.setGravity(Gravity.CENTER); b.setContentDescription(names[i]);
+            if(on) b.setBackground(round(GOLD,dp(13),0,0)); else b.setBackground(ripple());
+            ImageView iv=new ImageView(this); iv.setImageResource(icons[i]); iv.setColorFilter(on?0xFF111111:MUT); b.addView(iv,new LinearLayout.LayoutParams(dp(18),dp(18)));
+            TextView t=text(names[i],11,on?0xFF111111:MUT,true); t.setSingleLine(); t.setPadding(0,dp(4),0,0); b.addView(t,new LinearLayout.LayoutParams(-2,-2));
+            b.setOnClickListener(v->{ if(dlTab==k) return; dlTab=k; showDownloads(); });
+            bar.addView(b,new LinearLayout.LayoutParams(0,dp(50),1)); }
+        LinearLayout.LayoutParams l=new LinearLayout.LayoutParams(-1,-2); l.setMargins(dp(16),0,dp(16),dp(12)); bar.setLayoutParams(l);
+        return bar;
+    }
     void showDownloads(){
         LinearLayout col=vbox();
-        col.addView(topBar("Downloads",false,null));
+        if(dlTab>0){
+            WebTabs w=new WebTabs(this,dlTab);
+            col.addView(topBar(dlTab==1?"Websites":dlTab==2?"Favorites":"Recently watched",false,w.topButtons())); col.addView(downloadTabs());
+            col.addView(w.view(),new LinearLayout.LayoutParams(-1,0,1));
+            setScreen(col); webTab=w;
+            if(!stack.isEmpty()) stack.get(stack.size()-1).keep=false;
+            return;
+        }
+        col.addView(topBar("Downloads",false,null)); col.addView(downloadTabs());
         LinearLayout stats=hbox(); stats.setPadding(dp(16),0,dp(16),dp(12)); col.addView(stats);
         FrameLayout body=new FrameLayout(this); col.addView(body,new LinearLayout.LayoutParams(-1,0,1));
         Downloads dm=Downloads.get(this);
@@ -1013,7 +1039,7 @@ public class MainActivity extends Activity {
                     allow.setOnClickListener(v->{ try{ startActivity(new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,android.net.Uri.parse("package:"+getPackageName()))); }catch(Throwable t){ try{ startActivity(new Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); }catch(Throwable ignored){} } });
                     bt.addView(allow); bt.addView(iconBtn(R.drawable.ic_close,"Hide",v->{ store.setPref("dl_batt_hide","1"); bt.setVisibility(View.GONE); }));
                     LinearLayout.LayoutParams bl=new LinearLayout.LayoutParams(-1,-2); bl.bottomMargin=dp(10); l.addView(bt,bl); } }catch(Throwable ignored){}
-            if(list.isEmpty()){ TextView t=text("No downloads yet. Open a movie or an episode and tap download.",13,MUT,false); t.setPadding(0,dp(10),0,0); l.addView(t); }
+            if(list.isEmpty()){ TextView t=text("No downloads yet. Open a movie, an episode or a website video and tap download.",13,MUT,false); t.setPadding(0,dp(10),0,0); l.addView(t); }
             for(Downloads.Entry e:list) l.addView(downloadRow(e));
             TextView note=text("Saved in Download/ReXIPTV. Tap Watch to play while it is still downloading.",12,MUT,false); note.setPadding(0,dp(8),0,0); l.addView(note);
             body.addView(sv);
@@ -1032,8 +1058,9 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams rl=new LinearLayout.LayoutParams(-1,-2); rl.bottomMargin=dp(10); r.setLayoutParams(rl);
         FrameLayout th=new FrameLayout(this); th.setBackground(round(SURF2,dp(10),0,0)); th.setClipToOutline(true); th.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
         ImageView img=new ImageView(this); img.setScaleType(ImageView.ScaleType.CENTER_CROP); th.addView(img,new FrameLayout.LayoutParams(-1,-1));
-        loadImage(e.logo,img,200,R.drawable.ic_movie);
-        r.addView(th,new LinearLayout.LayoutParams(dp(52),dp(72)));
+        if(e.web()&&e.logo.startsWith("http")) IconSheet.picture(this,e.logo,e.page.isEmpty()?e.referer:e.page,img,0); // a website's picture wants its page as referer
+        else loadImage(e.logo,img,200,R.drawable.ic_movie);
+        r.addView(th,e.web()?new LinearLayout.LayoutParams(dp(96),dp(56)):new LinearLayout.LayoutParams(dp(52),dp(72)));
         LinearLayout tc=vbox(); tc.setPadding(dp(12),0,dp(6),0);
         TextView t=text(e.title,14,TXT,true); t.setSingleLine(); t.setEllipsize(TextUtils.TruncateAt.END); tc.addView(t);
         TextView s=text(Downloads.statusLabel(e),12,MUT,false); s.setPadding(0,dp(3),0,dp(6)); s.setMaxLines(2); tc.addView(s);
@@ -1063,15 +1090,18 @@ public class MainActivity extends Activity {
         }
         r.setOnLongClickListener(v->{
             if(!dlSel.isEmpty()){ toggleSel("d:"+e.id); return true; }
-            List<String> it=new ArrayList<>(); List<Runnable> run=new ArrayList<>();
-            it.add("Select"); run.add(()->toggleSel("d:"+e.id));
-            if(done){ it.add(media?"Play":app?"Install":"Open"); run.add(()->{ if(media) playDownloaded(e); else openDownloaded(e); });
-                it.add("Open with another app"); run.add(()->openDownloaded(e)); }
-            else if(!missing&&media){ it.add("Watch now"); run.add(()->watchWhileDownloading(e)); }
-            if(!e.url.isEmpty()){ it.add("Download again"); run.add(()->confirm(done?"Download "+e.title+" again? The saved file is replaced.":"Download "+e.title+" again from the start?","Download again",()->dm.redownload(e.id)));
-                it.add("Copy link"); run.add(()->{ android.content.ClipboardManager cm=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE); if(cm!=null) cm.setPrimaryClip(android.content.ClipData.newPlainText("link",e.url)); toast("Copied"); }); }
-            it.add("Delete"); run.add(()->confirm("Delete "+e.title+"?"+(done?" The file is removed from your phone too.":""),()->dm.delete(e.id)));
-            dialog().setTitle(e.title).setItems(it.toArray(new String[0]),(d,w)->run.get(w).run()).show(); return true; });
+            IconSheet sh=new IconSheet(this,false).head(e.title,Downloads.statusLabel(e),e.web()?e.logo:"",e.page.isEmpty()?e.referer:e.page);
+            if(done){ sh.add(media?R.drawable.ic_play:R.drawable.ic_folder,media?"Play":app?"Install":"Open","",()->{ if(media) playDownloaded(e); else openDownloaded(e); });
+                sh.add(R.drawable.ic_external,"Open with another app","",()->openDownloaded(e)); }
+            else if(!missing&&media) sh.add(R.drawable.ic_play,"Watch now","It keeps downloading",()->watchWhileDownloading(e));
+            if(e.active()) sh.add(R.drawable.ic_pause,"Pause","",()->dm.pause(e.id));
+            else if(!done&&!missing) sh.add(R.drawable.ic_l_download,"Resume","",()->dm.resume(e.id));
+            sh.add(R.drawable.ic_check,"Select","Choose several downloads",()->toggleSel("d:"+e.id));
+            if(e.web()&&e.page.startsWith("http")) sh.add(R.drawable.ic_l_globe,"Open page in browser","",()->startActivity(new Intent(this,com.rex.iptv.web.BrowserActivity.class).putExtra("url",e.page).putExtra("watch",true)));
+            if(!e.url.isEmpty()){ sh.add(R.drawable.ic_refresh,"Download again","",()->confirm(done?"Download "+e.title+" again? The saved file is replaced.":"Download "+e.title+" again from the start?","Download again",()->dm.redownload(e.id)));
+                sh.add(R.drawable.ic_l_link,"Copy link","",()->IconSheet.copy(this,Downloads.plainUrl(e.url))); }
+            sh.danger(R.drawable.ic_delete,"Delete",done?"The file is removed from your phone too":"",()->confirm("Delete "+e.title+"?"+(done?" The file is removed from your phone too.":""),()->dm.delete(e.id)));
+            sh.show(); return true; });
         r.setOnClickListener(v->{ if(!dlSel.isEmpty()){ toggleSel("d:"+e.id); return; } if(missing) dm.redownload(e.id); else if(done){ if(media) playDownloaded(e); else openDownloaded(e); } else if(media) watchWhileDownloading(e); });
         if(dlSel.contains("d:"+e.id)) r.setBackground(round(0x26F5B800,dp(16),GOLD,2));
         return r;
@@ -1083,8 +1113,11 @@ public class MainActivity extends Activity {
         long saved=windowed?(e.contig>=0?e.contig:GrowServer.parseW(e.partProgress)):dm.fileLength(e);
         boolean fromFile=(windowed||e.partProgress==null||e.partProgress.isEmpty())&&saved>256*1024;
         String u=fromFile?GrowServer.get(this).urlFor(e):null;
-        if(u==null){ u=e.url; fromFile=false; }
+        if(u==null&&e.web()&&e.page.startsWith("http")){ // a website's link may have expired: found again from its page
+            startActivity(new Intent(this,com.rex.iptv.web.FindActivity.class).putExtra("page",e.page).putExtra("title",e.title).putExtra("thumb",e.logo).putExtra("referer",e.referer)); return; }
+        if(u==null){ u=Downloads.plainUrl(e.url); fromFile=false; }
         Intent in=new Intent(this,PlayerActivity.class);
+        if(e.web()&&!e.page.isEmpty()) in.putExtra("page",e.page);
         in.putExtra("url",u); in.putExtra("title",e.title); in.putExtra("kind",e.kind);
         if(fromFile&&Downloads.isHls(e.url)) in.putExtra("mime","ts");
         in.putExtra("key",e.key); in.putExtra("streamId",""); in.putExtra("logo",e.logo==null?"":e.logo);
@@ -1113,6 +1146,7 @@ public class MainActivity extends Activity {
         String u=Downloads.get(this).playUri(e);
         if(u==null){ toast("The downloaded file is missing"); return; }
         Intent in=new Intent(this,PlayerActivity.class);
+        if(e.web()&&!e.page.isEmpty()) in.putExtra("page",e.page);
         in.putExtra("url",u); in.putExtra("title",e.title); in.putExtra("kind",e.kind); in.putExtra("key",e.key);
         in.putExtra("streamId",""); in.putExtra("logo",e.logo==null?"":e.logo);
         in.putExtra("playlistId",e.playlistId); in.putExtra("playlistName",e.playlistName); in.putExtra("noMini",true);
@@ -1145,7 +1179,7 @@ public class MainActivity extends Activity {
         l.addView(g);
         l.addView(section("HELP & UPDATES")); g=group();
         g.addView(setRow(R.drawable.ic_help,"Help","",v->dialog().setTitle("Help").setMessage(
-            "• Tap a movie to play it, hold it for Details, Download, Favorites.\n• Hold a category to hide it or lock it with a PIN.\n• The sort button orders categories and lists.\n• Downloads: Watch plays while it saves. Paste any video link at the top of Downloads.\n• The playlist capsule on Home switches playlists.").setPositiveButton("OK",null).show()));
+            "• Tap a movie to play it, hold it for Details, Download, Favorites.\n• Hold a category to hide it or lock it with a PIN.\n• Downloads → Websites: add a website, its videos show in a grid; hold one for Favorites and Download.\n• The sort button orders categories and lists.\n• Downloads: Watch plays while it saves.\n• The playlist capsule on Home switches playlists.").setPositiveButton("OK",null).show()));
         g.addView(setRow(R.drawable.ic_download,"Check for updates","ReX IPTV "+Updater.myName(this)+" · build "+Updater.myCode(this),v->Updater.check(this,true)));
         g.addView(setRow(R.drawable.ic_rocket,"Test updates",store.pref("test_updates","Off"),v->pick("Test updates (beta)",new String[]{"Off","On"},store.pref("test_updates","Off"),x->{ store.setPref("test_updates",x); showSettings(); })));
         l.addView(g);
