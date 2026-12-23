@@ -12,7 +12,6 @@ import java.util.Base64
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
-import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import javax.crypto.Cipher
@@ -161,10 +160,24 @@ object Hls {
     /** True for a plain MP4 piece (some sites lock the video pieces but leave the start piece open). */
     fun looksMp4(b: ByteArray): Boolean = b.size > 8 && String(b, 4, 4, Charsets.ISO_8859_1) in setOf("ftyp", "styp", "moov", "moof", "sidx", "free")
 
+    /** A web page or a short message sent in place of a video piece (the site no longer serves the link). */
+    fun looksPage(f: File): Boolean {
+        if (f.length() == 0L) return false
+        val b = ByteArray(16); val n = f.inputStream().use { it.read(b) }
+        val t = String(b, 0, maxOf(0, n), Charsets.ISO_8859_1).trimStart().lowercase(Locale.ROOT)
+        return t.startsWith("<!doctype") || t.startsWith("<html") || t.startsWith("<head") || t.startsWith("<?xml") || (t.startsWith("{\"") && f.length() < 65536)
+    }
+    /** The server answered, but not with the piece. */
+    class RefusedException(val code: Int) : Exception("HTTP $code on a piece")
+
+    /** Read again: the same list with more pieces at its end (the site is still making the video). */
+    fun grown(old: Media, now: Media): Boolean = now.segs.size > old.segs.size && sameStart(old, now)
+    fun sameStart(old: Media, now: Media): Boolean = old.segs.isNotEmpty() && now.segs.isNotEmpty() && old.segs[0].url.substringBefore('?') == now.segs[0].url.substringBefore('?') && old.segs[0].range == now.segs[0].range
+
     fun initName(i: Int) = if (i <= 0) "init" else "init$i"
 
     /** The same video again (a fresh link)? Then its saved pieces can be kept. */
-    fun signature(v: Media, a: Media?, height: Int): String =
+    fun signature(v: Media, a: Media?, height: Int): String = if (!v.ended) listOf("growing", height, v.inits.size, if (a == null) 0 else 1).joinToString(":") else
         listOf(height, v.segs.size, v.durationSec.toInt(), v.inits.size, a?.segs?.size ?: 0, a?.durationSec?.toInt() ?: 0).joinToString(":")
 
     /** One HTTP read: the answer code, and the body written to [to] (when 2xx). */
@@ -172,7 +185,9 @@ object Hls {
 
     /**
      * Saves the pieces of one list into [dir] ("init", "000000", "000001"…). Pieces already there are
-     * kept (resume). Each piece is tried up to [tries] times; a 401/403/410 means the link expired.
+     * kept (resume). Each piece is tried up to [tries] times. A server that refuses some of the connections
+     * gets fewer; only when the last one is refused too the link has expired. A few pieces the site itself
+     * does not have (404) are left out instead of stopping the whole video ([missing]).
      */
     class Saver(
         private val fetcher: Fetcher,
@@ -185,6 +200,8 @@ object Hls {
         private val keys = ConcurrentHashMap<String, ByteArray>()
 
         private val locks = ConcurrentHashMap<String, Any>()
+        val missing = AtomicInteger()
+        private val retried: MutableSet<Int> = ConcurrentHashMap.newKeySet()
 
         /** Each key is read once, even when many pieces ask for it at the same moment. */
         fun key(url: String, tmpDir: File): ByteArray = keys[url] ?: synchronized(locks.getOrPut(url) { Any() }) { keyLocked(url, tmpDir) }
@@ -205,7 +222,7 @@ object Hls {
             throw last ?: Exception("The video key could not be read")
         }
 
-        fun piece(url: String, range: String?, to: File, keyUrl: String?, iv: ByteArray?, maybePlain: Boolean = false) {
+        fun piece(url: String, range: String?, to: File, keyUrl: String?, iv: ByteArray?, maybePlain: Boolean = false, tries: Int = this.tries) {
             if (to.exists() && to.length() > 0) return
             val tmp = File(to.path + ".part")
             var last: Exception? = null
@@ -215,8 +232,9 @@ object Hls {
                     tmp.delete()
                     val code = fetcher.fetch(url, range, tmp)
                     if (code == 401 || code == 403 || code == 410) throw ExpiredException(code)
-                    if (code !in 200..299) throw Exception("HTTP $code on a piece")
+                    if (code !in 200..299) throw RefusedException(code)
                     if (tmp.length() == 0L) throw Exception("Empty piece")
+                    if (looksPage(tmp)) throw ExpiredException(0)
                     // the server sent the whole file instead of the asked part: keep only that part
                     if (range != null && code == 200) cut(tmp, range)
                     if (keyUrl != null && iv != null && !(maybePlain && looksMp4(tmp.readBytes()))) {
@@ -226,7 +244,11 @@ object Hls {
                     onPiece(tmp.length())
                     if (!tmp.renameTo(to)) throw Exception("Could not save a piece")
                     return
-                } catch (e: ExpiredException) { throw e } catch (e: Exception) { last = e; try { Thread.sleep(pauseMs * (t + 1)) } catch (_: InterruptedException) { return } }
+                } catch (e: ExpiredException) { throw e } catch (e: Exception) {
+                    last = e; tmp.delete()
+                    val busy = e is RefusedException && (e.code == 429 || e.code >= 500)
+                    try { Thread.sleep(pauseMs * (t + 1) * (if (busy) 3 else 1)) } catch (_: InterruptedException) { return }
+                }
             }
             throw last ?: Exception("A piece failed")
         }
@@ -246,22 +268,39 @@ object Hls {
 
         /** All pieces of [m] into [dir]; [done] counts finished pieces (including ones kept from before). */
         fun save(m: Media, dir: File, done: AtomicInteger) {
-            dir.mkdirs()
+            dir.mkdirs(); missing.set(0); retried.clear()
             for ((i, x) in m.inits.withIndex()) piece(x.url, x.range, File(dir, initName(i)), x.keyUrl, x.iv, maybePlain = true)
-            val pool = Executors.newFixedThreadPool(parallel)
+            val queue = java.util.ArrayDeque<Int>()
+            for (i in m.segs.indices) {
+                val f = File(dir, String.format(Locale.US, "%06d", i))
+                if (f.exists() && f.length() > 0) done.incrementAndGet() else queue.add(i)
+            }
             val failure = AtomicReference<Throwable?>(null)
-            try {
-                val fs = ArrayList<Future<*>>()
-                for ((i, s) in m.segs.withIndex()) {
-                    val f = File(dir, String.format(Locale.US, "%06d", i))
-                    if (f.exists() && f.length() > 0) { done.incrementAndGet(); continue }
-                    fs.add(pool.submit {
-                        if (cancelled() || failure.get() != null) return@submit
-                        try { piece(s.url, s.range, f, s.keyUrl, s.iv); if (f.exists()) done.incrementAndGet() }
-                        catch (t: Throwable) { failure.compareAndSet(null, t) }
-                    })
+            val lock = Any(); var alive = minOf(maxOf(1, parallel), maxOf(1, queue.size))
+            val allowed = maxOf(1, m.segs.size / 50) // pieces the site does not have
+            val pool = Executors.newFixedThreadPool(alive)
+            fun work() {
+                while (true) {
+                    val i = synchronized(lock) { if (cancelled() || failure.get() != null || queue.isEmpty()) { alive--; null } else queue.poll() } ?: return
+                    val x = m.segs[i]; val f = File(dir, String.format(Locale.US, "%06d", i))
+                    val last = synchronized(lock) { alive <= 1 }
+                    try { piece(x.url, x.range, f, x.keyUrl, x.iv, tries = if (last) tries else minOf(tries, 3)); if (f.exists()) done.incrementAndGet() }
+                    catch (t: Throwable) {
+                        if (t is RefusedException && t.code == 404) {
+                            if (missing.incrementAndGet() > allowed) failure.compareAndSet(null, ExpiredException(404))
+                            continue
+                        }
+                        // others still get their pieces: this connection was one too many
+                        val left = synchronized(lock) { if ((t is ExpiredException || t is RefusedException) && alive > 1) { alive--; queue.addFirst(i); true } else false }
+                        if (left) return
+                        if (!last && failure.get() == null && !cancelled()) { synchronized(lock) { queue.addFirst(i) }; if (retried.add(i)) continue }
+                        failure.compareAndSet(null, t)
+                    }
                 }
-                for (f in fs) { try { f.get() } catch (_: Throwable) { } }
+            }
+            try {
+                val fs = (0 until alive).map { pool.submit { work() } }
+                for (f in fs) { try { f.get() } catch (t: Throwable) { failure.compareAndSet(null, t.cause ?: t) } }
             } finally { pool.shutdownNow() }
             failure.get()?.let { throw it }
         }

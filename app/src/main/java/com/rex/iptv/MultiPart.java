@@ -106,7 +106,7 @@ class MultiPart {
         final long chunk=chunkFor(plan.total);
         final Throwable[] last={null};
         final int[] alive={threads};
-        final boolean[] gone={false};
+        final boolean[] gone={false}; final long[] good={0}; // when bytes last came in
         List<Thread> ts=new ArrayList<>();
         for(int i=0;i<threads;i++){
             Thread t=new Thread(()->{
@@ -134,7 +134,7 @@ class MultiPart {
                                     if(n==0) break;
                                     ByteBuffer bb=ByteBuffer.wrap(buf,0,n); long p=w.pos;
                                     while(bb.hasRemaining()) p+=out.write(bb,p);
-                                    plan.got(w,n); got+=n;
+                                    plan.got(w,n); got+=n; good[0]=System.nanoTime();
                                     if(limit!=null) limit.take(n);
                                 }
                                 clean=w.pos>=to&&in.read()<0; // read to its end: the connection can serve the next piece
@@ -147,7 +147,9 @@ class MultiPart {
                             if(got>256*1024) fails=0; // it did move: a drop, not a refusal
                             fails++;
                             // an expired link stops all; a server that wants fewer connections loses this one after 4 tries
-                            if(t2.getMessage()!=null&&t2.getMessage().matches("(?s)HTTP (401|403|404|410)\\b.*")&&fails>=2){ gone[0]=true; }
+                            if(t2.getMessage()!=null&&t2.getMessage().matches("(?s)HTTP (401|403|404|410)\\b.*")&&fails>=2){
+                                if(good[0]!=0&&System.nanoTime()-good[0]<4_000_000_000L&&plan.running()>1){ plan.give(w); break; } // the others still load: one connection too many
+                                gone[0]=true; }
                             if(t2 instanceof RefusedException){ gone[0]=true; }
                         }finally{
                             plan.give(w); if(c!=null) op.close(c,clean);

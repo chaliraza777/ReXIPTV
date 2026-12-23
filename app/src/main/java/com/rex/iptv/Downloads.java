@@ -66,6 +66,7 @@ public class Downloads {
         transient volatile java.util.function.LongSupplier live, raw;
         transient final MultiPart.Meter meter=new MultiPart.Meter();
         public transient int autoTries=0; // auto-resume after a network drop
+        transient long best=0; transient int missing=0; // most bytes so far; parts the site does not have
         public transient boolean allowData=false; // user said "use mobile data" for this one
         public transient volatile boolean pauseFlag=false, cancelFlag=false;
         public transient volatile HttpURLConnection conn;
@@ -141,6 +142,7 @@ public class Downloads {
             JSONArray a=new JSONArray(store.getSecret("downloads","[]"));
             for(int i=0;i<a.length();i++){
                 Entry e=Entry.fromJson(a.optJSONObject(i));
+                String was=a.optJSONObject(i).optString("status");
                 if(e.id.isEmpty()||(e.url.isEmpty()&&!e.key.startsWith("local:"))) continue;
                 long len=fileLength(e);
                 if((DONE.equals(e.status)||FAILED.equals(e.status)&&e.downloaded>0&&e.downloaded>=e.total&&e.total>0)&&len<0) e.status=MISSING;
@@ -148,6 +150,9 @@ public class Downloads {
                 if(!DONE.equals(e.status)&&e.partProgress.isEmpty()&&e.segmentsTotal<=0)
                     e.downloaded=Math.max(0,len);
                 entries.add(e);
+                // the phone closed the app in the middle of it: it goes on by itself
+                if((DOWNLOADING.equals(was)||QUEUED.equals(was))&&PAUSED.equals(e.status)){ final String id=e.id;
+                    main.postDelayed(()->{ Entry x=byId(id); if(x!=null&&PAUSED.equals(x.status)&&!x.running) autoResume(id); },2500); }
             }
         }catch(Throwable ignored){}
         // Migrate older app-storage downloads into Download/ReXIPTV.
@@ -864,7 +869,7 @@ public class Downloads {
             }
             e.status=DOWNLOADING; e.running=true; e.finished=false; e.noRetry=false;
         }
-        e.meter.reset(); e.etaSec=-1; e.live=null; e.raw=null; e.batchBytes.set(0);
+        e.meter.reset(); e.etaSec=-1; e.live=null; e.raw=null; e.batchBytes.set(0); e.missing=0; if(e.best<e.downloaded) e.best=e.downloaded;
         startTicker(); changed(); updateNotification();
         try{
             if(isDash(e.url)) downloadStream(e); else if(isHls(e.url)) downloadHls(e); else if(e.web()) downloadWebFile(e); else downloadFile(e);
@@ -872,7 +877,7 @@ public class Downloads {
             synchronized(this){
                 if(e.cancelFlag) e.status=CANCELLED;
                 else if(e.pauseFlag&&!e.finished) e.status=PAUSED;
-                else { fixName(e); publish(e); e.again=false; e.pauseFlag=false; e.status=DONE; e.error=""; e.autoTries=0; long len=fileLength(e);
+                else { fixName(e); publish(e); e.again=false; e.pauseFlag=false; e.status=DONE; e.error=e.missing>0?e.missing+(e.missing==1?" short part was":" short parts were")+" not on the site":""; e.autoTries=0; long len=fileLength(e);
                     if(len>=0) e.downloaded=len;
                     if(e.total<=0||e.segmentsTotal>0) e.total=e.downloaded; }
             }
@@ -884,6 +889,7 @@ public class Downloads {
         }catch(Throwable t){
             settle(e);
             String m=t.getMessage()==null?"Download failed":t.getMessage();
+            if(e.downloaded>e.best+1024*1024){ e.best=e.downloaded; e.autoTries=0; } // it did move on: keep trying
             boolean full=m.contains("ENOSPC")||m.contains("No space left");
             synchronized(this){
                 if(e.cancelFlag) e.status=CANCELLED;
@@ -1009,8 +1015,17 @@ public class Downloads {
                     String ck=android.webkit.CookieManager.getInstance().getCookie(url); if(ck!=null&&!ck.isEmpty()) conn.setRequestProperty("Cookie",ck); }catch(Throwable ignored){} }
             if(range!=null) conn.setRequestProperty("Range",range);
         });
+        if(e.web()) keepCookies(c);
         e.conn=c; e.conns.add(c);
         return c;
+    }
+    /** Sites that hand out a new session cookie with every answer: the next request carries the new one. */
+    static void keepCookies(HttpURLConnection c){
+        try{
+            java.util.Map<String,List<String>> h=c.getHeaderFields(); if(h==null) return;
+            for(java.util.Map.Entry<String,List<String>> x:h.entrySet()) if("Set-Cookie".equalsIgnoreCase(x.getKey()))
+                for(String v:x.getValue()) android.webkit.CookieManager.getInstance().setCookie(c.getURL().toString(),v);
+        }catch(Throwable ignored){}
     }
     private void closeConn(Entry e,HttpURLConnection c){
         if(c==null) return;
@@ -1358,30 +1373,35 @@ public class Downloads {
      */
     private void downloadParts(Entry e) throws Exception {
         synchronized(e){ ensurePublicLocation(e); }
-        int last=-1;
-        for(int k=0;;k++){
+        int last=-1, stale=0; // a link may run out many times in a long video: only tries that bring nothing count
+        for(;;){
             try{ saveHls(e); return; }
             catch(com.rex.iptv.web.core.Hls.ExpiredException x){
                 if(e.pauseFlag||e.cancelFlag) return;
                 int have=e.segmentsDone;
-                if(k>=6||(k>0&&have<=last)||!refreshLink(e,true)) throw new Exception("The video link expired. Open the video again and download it from the player");
+                stale=have>last?0:stale+1;
+                if(stale>0) Thread.sleep(1500L*stale);
+                if(e.pauseFlag||e.cancelFlag) return;
+                if(stale>=3||!refreshLink(e,true)) throw new Exception("The video link expired. Open the video again and download it from the player");
                 last=have;
                 if(isDash(e.url)){ downloadStream(e); return; }
                 if(!isHls(e.url)){ e.segmentsTotal=0; e.segmentsDone=0; downloadFile(e); return; }
             }
         }
     }
-    /** One file from a website; when its link has expired, once more with a fresh one from the page. */
+    /** One file from a website; when its link has expired, on with a fresh one from the page, as long as it moves. */
     private void downloadWebFile(Entry e) throws Exception {
-        try{ downloadFile(e); }
+        long last=-1; int stale=0;
+        for(;;) try{ downloadFile(e); return; }
         catch(Exception x){
             String m=String.valueOf(x.getMessage());
-            if(e.pauseFlag||e.cancelFlag||!m.matches("(?s).*HTTP (401|403|410)\\b.*")||!refreshLink(e,false)) throw x;
+            if(e.pauseFlag||e.cancelFlag||!m.matches("(?s).*HTTP (401|403|404|410)\\b.*")) throw x;
+            stale=e.downloaded>last?0:stale+1; last=e.downloaded;
+            if(stale>=2||!refreshLink(e,false)) throw x;
             if(isDash(e.url)){ downloadStream(e); return; }
             if(isHls(e.url)){ downloadParts(e); return; }
             long now=-1; try{ now=probeFileSize(e.url,e.userAgent); }catch(Exception ignored){}
             if(e.total<=0||now!=e.total){ deleteFile(e); e.uri=""; e.downloaded=0; e.total=0; e.partProgress=""; e.contig=-1; } // not the same file: from the start
-            downloadFile(e);
         }
     }
 
@@ -1423,8 +1443,8 @@ public class Downloads {
         String sig=H.signature(v,a,height); File sf=new File(work,"sig");
         String had=null; try{ if(sf.exists()) had=new String(java.nio.file.Files.readAllBytes(sf.toPath()),java.nio.charset.StandardCharsets.UTF_8); }catch(Exception ignored){}
         if(!sig.equals(had)){ deleteTree(work); work.mkdirs(); try(FileOutputStream o=new FileOutputStream(sf)){ o.write(sig.getBytes(java.nio.charset.StandardCharsets.UTF_8)); } }
-        final int vn=v.getSegs().size(), an=a==null?0:a.getSegs().size();
-        e.segmentsTotal=vn+an;
+        final int[] cnt={v.getSegs().size(),a==null?0:a.getSegs().size()};
+        e.segmentsTotal=cnt[0]+cnt[1];
         final File vd=new File(work,"v"), ad=new File(work,"a");
         final java.util.concurrent.atomic.AtomicInteger vDone=new java.util.concurrent.atomic.AtomicInteger(), aDone=new java.util.concurrent.atomic.AtomicInteger();
         final java.util.concurrent.atomic.AtomicLong vGot=new java.util.concurrent.atomic.AtomicLong(partsSize(vd)), aGot=new java.util.concurrent.atomic.AtomicLong(partsSize(ad));
@@ -1432,7 +1452,7 @@ public class Downloads {
         e.batchBytes.set(0); e.raw=e.batchBytes::get;
         // bytes, parts and the size worked out from the parts saved so far
         e.live=()->{
-            int vk=vDone.get(), ak=aDone.get(); long vb=vGot.get(), ab=aGot.get();
+            int vn=cnt[0], an=cnt[1], vk=vDone.get(), ak=aDone.get(); long vb=vGot.get(), ab=aGot.get();
             e.segmentsDone=Math.min(vn+an,vk+ak);
             if(vk>0) e.estTotal=vb*vn/vk+(an==0?0:ak>0?ab*an/ak:soundGuess);
             return vb+ab;
@@ -1440,11 +1460,27 @@ public class Downloads {
         e.total=0;
         try{
             final int par=Math.max(1,threads());
-            new com.rex.iptv.web.core.Hls.Saver(fetcher(e),par,5,()->e.pauseFlag||e.cancelFlag,b->{ vGot.addAndGet(b); return kotlin.Unit.INSTANCE; },700L).save(v,vd,vDone);
-            if(a!=null&&!e.pauseFlag&&!e.cancelFlag)
-                new com.rex.iptv.web.core.Hls.Saver(fetcher(e),par,5,()->e.pauseFlag||e.cancelFlag,b->{ aGot.addAndGet(b); return kotlin.Unit.INSTANCE; },700L).save(a,ad,aDone);
+            com.rex.iptv.web.core.Hls.Saver vs=new com.rex.iptv.web.core.Hls.Saver(fetcher(e),par,5,()->e.pauseFlag||e.cancelFlag,b->{ vGot.addAndGet(b); return kotlin.Unit.INSTANCE; },700L);
+            com.rex.iptv.web.core.Hls.Saver as=a==null?null:new com.rex.iptv.web.core.Hls.Saver(fetcher(e),par,5,()->e.pauseFlag||e.cancelFlag,b->{ aGot.addAndGet(b); return kotlin.Unit.INSTANCE; },700L);
+            vs.save(v,vd,vDone);
+            if(as!=null&&!e.pauseFlag&&!e.cancelFlag) as.save(a,ad,aDone);
+            // no end mark: the site may still be adding parts while the video is watched
+            for(int idle=0;!v.getEnded()&&idle<3&&!e.pauseFlag&&!e.cancelFlag;){
+                double sd=v.getSegs().get(v.getSegs().size()-1).getDur();
+                for(long w=(long)(Math.max(2,Math.min(6,sd))*1000);w>0&&!e.pauseFlag&&!e.cancelFlag;w-=250) Thread.sleep(250);
+                if(e.pauseFlag||e.cancelFlag) break;
+                String[] vf={vUrl}; com.rex.iptv.web.core.Hls.Media nv=H.media(fetchText(e,vf),vf[0]);
+                if(!H.sameStart(v,nv)) break; // a real live channel: what was there is saved
+                boolean more=H.grown(v,nv);
+                if(!more&&!nv.getEnded()){ idle++; continue; }
+                v=nv; idle=0; cnt[0]=v.getSegs().size();
+                if(a!=null){ String[] af={aUrl}; com.rex.iptv.web.core.Hls.Media na=H.media(fetchText(e,af),af[0]); if(H.grown(a,na)){ a=na; cnt[1]=a.getSegs().size(); } }
+                e.segmentsTotal=cnt[0]+cnt[1];
+                if(more){ vDone.set(0); vs.save(v,vd,vDone); if(as!=null&&!e.pauseFlag&&!e.cancelFlag){ aDone.set(0); as.save(a,ad,aDone); } }
+            }
+            e.missing=vs.getMissing().get()+(as==null?0:as.getMissing().get());
         } finally { java.util.function.LongSupplier l=e.live; if(l!=null) e.downloaded=l.getAsLong(); e.live=null; e.raw=null; }
-        if((e.pauseFlag||e.cancelFlag)&&vDone.get()+aDone.get()<vn+an) return;
+        if((e.pauseFlag||e.cancelFlag)&&vDone.get()+aDone.get()+e.missing<cnt[0]+cnt[1]) return;
         if(e.cancelFlag) return;
         e.segmentsDone=e.segmentsTotal;
         // join the parts into one MP4 (picture + sound), without re-encoding

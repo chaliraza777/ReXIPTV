@@ -171,7 +171,7 @@ public class PlayerActivity extends Activity {
     }
     LinearLayout badgeRow; TextView liveBadge, qualityBadge;
     // rocket: keep loading far ahead so the video does not stop to buffer
-    long rocketLabelUntil=0; boolean rocket=false; LinearLayout rocketBtn; ImageView rocketIcon; TextView rocketTime; String referer;
+    long rocketLabelUntil=0; boolean rocket=false, rocketBuilt=false; LinearLayout rocketBtn; ImageView rocketIcon; TextView rocketTime; String referer;
     /** No box: a clean line icon with a soft shadow, like the clock. Gold when on. */
     void styleRocket(){
         if(rocketBtn==null) return;
@@ -260,13 +260,16 @@ public class PlayerActivity extends Activity {
         speakerText.setVisibility(View.GONE); // no 200% label: the gold speaker means the boost is on
     }
     void cycleSpeed(){
-        float[] c={1f,1.25f,1.5f,2f}; int k=0; for(int q=0;q<c.length;q++) if(c[q]==speed) k=q;
+        float[] c={1f,1.25f,1.5f,2f,0.25f,0.5f,0.75f}; int k=0; for(int q=0;q<c.length;q++) if(c[q]==speed) k=q;
         setSpeed(c[(k+1)%c.length]);
+        if(fullscreen) scheduleHideControls();
     }
     void setSpeed(float v){
-        speed=v; saveBound("speed",String.valueOf(speed)); if(player!=null) player.setPlaybackSpeed(speed);
+        speed=v; saveBound("speed",String.valueOf(speed)); applySpeed();
         if(speedView!=null) speedView.setText(speedText()); showOverlay("Speed "+speedText());
     }
+    /** Videos play at the chosen speed; a live channel always at 1x (it cannot run ahead of itself). */
+    void applySpeed(){ if(player!=null) player.setPlaybackSpeed(isVod()?speed:1f); styleHoldBtn(); }
     /** 5% in from the edges, so a phone case or screen glass does not cover the time, LIVE, speed, speaker and rocket. */
     void placeEdgeItems(int frameW,int frameH){
         if(hud==null) return;
@@ -514,6 +517,7 @@ public class PlayerActivity extends Activity {
         view=new PlayerView(this); view.setUseController(false);
         view.setKeepContentOnPlayerReset(true);
         videoFrame.addView(view,new FrameLayout.LayoutParams(-1,-1));
+        videoFrame.addOnLayoutChangeListener((v,l,t,rr,b,ol,ot,or,ob)->{ if(rr-l!=or-ol||b-t!=ob-ot) v.post(this::zoomPicture); });
         // Gesture layer video ke upar
         View gesture=new View(this);
         gesture.setOnTouchListener(this::onGesture);
@@ -526,7 +530,7 @@ public class PlayerActivity extends Activity {
         errorBox=new LinearLayout(this); errorBox.setOrientation(LinearLayout.VERTICAL);
         errorBox.setGravity(Gravity.CENTER_HORIZONTAL); errorBox.setPadding(dp(16),dp(12),dp(16),dp(12));
         errorBox.setBackground(bg(0xF01C1D23,14)); errorBox.setVisibility(View.GONE);
-        TextView errTitle=tv("Channel is not playing",14,GOLD,true); errTitle.setGravity(Gravity.CENTER);
+        TextView errTitle=tv(isVod()?"Video is not playing":"Channel is not playing",14,GOLD,true); errTitle.setGravity(Gravity.CENTER);
         errorBox.addView(errTitle);
         errView=tv("",12,MUTED,false); errView.setGravity(Gravity.CENTER); errView.setMaxLines(2);
         errView.setMaxWidth(dp(300)); errView.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -688,8 +692,7 @@ public class PlayerActivity extends Activity {
         seekRow.setPadding(dp(14),dp(6),dp(14),0);
         posView=tv("",12,GOLD,false); seekRow.addView(posView);
         seekBar=new SeekBar(this); seekBar.setMax(1000);
-        if(seekBar.getProgressDrawable()!=null)
-            seekBar.getProgressDrawable().setColorFilter(GOLD,android.graphics.PorterDuff.Mode.SRC_IN);
+        seekBar.setProgressDrawable(seekLine()); // gold = watched, light = loaded, dark = still to load
         if(seekBar.getThumb()!=null)
             seekBar.getThumb().setColorFilter(GOLD,android.graphics.PorterDuff.Mode.SRC_IN);
         LinearLayout.LayoutParams sblp=new LinearLayout.LayoutParams(0,-2,1);
@@ -735,11 +738,11 @@ public class PlayerActivity extends Activity {
             webBtn.setContentDescription("Open in browser");
             controlsRow.addView(webBtn);
         }
-        // speed button: press to set the hold speed (.25x … 2x); at 1x the hold plays 2x
+        // speed button: each press changes the speed of the video, a long press opens the list
         holdBtn=tv("1x",13,Color.WHITE,true); holdBtn.setGravity(Gravity.CENTER); holdBtn.setMinWidth(dp(40));
-        holdBtn.setPadding(dp(6),0,dp(6),0); holdBtn.setContentDescription("Hold speed");
+        holdBtn.setPadding(dp(6),0,dp(6),0); holdBtn.setContentDescription("Playback speed");
         holdBtn.setBackground(new RippleDrawable(ColorStateList.valueOf(0x40F5B800),null,bg(Color.WHITE,19)));
-        holdBtn.setOnClickListener(v->cycleHoldValue());
+        holdBtn.setOnClickListener(v->cycleSpeed()); holdBtn.setOnLongClickListener(v->{ pickSpeed(); return true; });
         controlsRow.addView(holdBtn,new LinearLayout.LayoutParams(-2,dp(37)));
         styleHoldBtn();
         // Download button (movies / episodes) with the size under it
@@ -889,7 +892,21 @@ public class PlayerActivity extends Activity {
         view.setResizeMode("Fill".equals(label)?AspectRatioFrameLayout.RESIZE_MODE_FILL
             :"Zoom".equals(label)?AspectRatioFrameLayout.RESIZE_MODE_ZOOM
             :AspectRatioFrameLayout.RESIZE_MODE_FIT);
+        zoomPicture();
         if(announce){ showOverlay("Aspect: "+label); saveBound(fullscreen?"aspect_full":"aspect",label); }
+    }
+    /** Zoom on a video that has the shape of its frame already would change nothing: it is enlarged a little then. */
+    void zoomPicture(){
+        View box=view==null?null:view.findViewById(androidx.media3.ui.R.id.exo_content_frame); if(box==null) return;
+        float z=1f;
+        if("Zoom".equals(aspectLabel)&&player!=null&&videoFrame.getHeight()>0){
+            androidx.media3.common.VideoSize vs=player.getVideoSize();
+            if(vs.width>0&&vs.height>0){
+                float a=vs.width*vs.pixelWidthHeightRatio/vs.height, b=videoFrame.getWidth()/(float)videoFrame.getHeight(), gain=Math.max(a/b,b/a);
+                if(gain<1.2f) z=1.25f/gain;
+            }
+        }
+        box.setScaleX(z); box.setScaleY(z);
     }
     /** Rotate/fullscreen par bhi aspect yahin se set ho jata hai. */
     void cycleAspect(){
@@ -1497,13 +1514,61 @@ public class PlayerActivity extends Activity {
         long span=Math.max(1,liveEndMs-liveStartMs);
         epgProgress.setProgress((int)Math.max(0,Math.min(1000,(now-liveStartMs)*1000/span)));
     }
+    android.graphics.drawable.Drawable seekLine(){
+        android.graphics.drawable.LayerDrawable l=new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[]{
+            bg(0x40FFFFFF,2),new android.graphics.drawable.ClipDrawable(bg(0xB3FFFFFF,2),Gravity.LEFT,android.graphics.drawable.ClipDrawable.HORIZONTAL),
+            new android.graphics.drawable.ClipDrawable(bg(GOLD,2),Gravity.LEFT,android.graphics.drawable.ClipDrawable.HORIZONTAL)});
+        l.setId(0,android.R.id.background); l.setId(1,android.R.id.secondaryProgress); l.setId(2,android.R.id.progress);
+        for(int i=0;i<3;i++){ l.setLayerHeight(i,dp(3)); l.setLayerGravity(i,Gravity.CENTER_VERTICAL|Gravity.FILL_HORIZONTAL); }
+        return l;
+    }
+    // a video that waits and gets no data at all: the connection is opened again
+    long stuckBuf=-1; int stuckTicks=0;
+    void watchStall(){
+        if(player.getPlaybackState()!=Player.STATE_BUFFERING||!player.getPlayWhenReady()||!ready||isLocalFile()){ stuckTicks=0; stuckBuf=-1; return; }
+        long b=player.getBufferedPosition();
+        if(b>stuckBuf+200||b<stuckBuf){ stuckBuf=b; stuckTicks=0; return; }
+        if(++stuckTicks<25) return;
+        stuckTicks=0;
+        if(goOn(0,true)) return;
+        showError("The server stopped sending this video");
+    }
+    // where the last break was, and how often at that same place
+    long failAt=-1; int failCount=0, skips=0;
+    /**
+     * A video that broke while playing goes on by itself: again at the same place, then with a new link from
+     * its page, then past the broken part. A phone without internet only waits. false = nothing helped.
+     */
+    boolean goOn(int http,boolean net){
+        if(player==null||!isVod()) return false;
+        long at=Math.max(0,player.getCurrentPosition()), dur=player.getDuration();
+        failCount=failAt>=0&&Math.abs(at-failAt)<3000?failCount+1:1; failAt=at;
+        boolean gone=isWeb()&&http>=400&&http<500&&http!=408&&http!=429;
+        if((gone||(isWeb()&&!net&&failCount==2)||(isWeb()&&failCount==4))&&freshLink()) return true;
+        if(net&&http==0?failCount>12:skips>=12) return false;
+        final long to;
+        if(!(net&&http==0)&&failCount>3){ // this part does not exist or is broken: the video goes on after it
+            if(dur>0&&at+12_000>=dur) return false;
+            skips++; to=at+10_000; failAt=to; failCount=2;
+            showOverlay("A broken part was skipped");
+        } else { to=at; if(failCount>1) showOverlay("Reconnecting…"); }
+        spinner.setVisibility(View.VISIBLE);
+        final int gen=playGen;
+        ui.postDelayed(()->{
+            if(gen!=playGen||player==null||isFinishing()||isDestroyed()) return;
+            try{ player.stop(); player.seekTo(to); player.prepare(); }catch(Throwable t){ showError("Stream error: could not reconnect"); }
+        },failCount<=1?300:Math.min(5000,1200L*failCount));
+        return true;
+    }
     void startProgressTick(){
         if(progressTick!=null) ui.removeCallbacks(progressTick);
         progressTick=new Runnable(){ public void run(){
             if(isFinishing()||isDestroyed()) return;
             if(player!=null&&isVod()){
                 long pos=player.getCurrentPosition(), dur=player.getDuration();
+                watchStall();
                 if(dur>0){
+                    seekBar.setSecondaryProgress((int)Math.min(1000,player.getBufferedPosition()*1000/dur));
                     if(abB>0&&pos>=abB&&abA>=0){ player.seekTo(abA); pos=abA; }
                     if(stopAt>0&&System.currentTimeMillis()>=stopAt){ stopAt=0; player.pause(); showOverlay("Stop timer: paused"); }
                     if(!seekDragging) seekBar.setProgress((int)(pos*1000/dur));
@@ -1517,7 +1582,7 @@ public class PlayerActivity extends Activity {
                 if(rocket&&rocketBtn!=null&&player!=null&&dur>0
                         &&player.getBufferedPosition()>=dur-1500){
                     // the whole video is loaded: rocket turns itself off (the loaded part stays)
-                    rocket=false; store.setPref("rocket","Off"); styleRocket();
+                    rocket=false; styleRocket(); // for this video: the next one uses it again
                     showOverlay("🚀 Fully loaded — rocket off");
                 }
                 if(rocket&&rocketBtn!=null&&player!=null){
@@ -1549,26 +1614,21 @@ public class PlayerActivity extends Activity {
         t.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF),null,bg(Color.WHITE,20)));
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,-2); lp.leftMargin=dp(2); t.setLayoutParams(lp); return t;
     }
-    static final float[] HOLD_VALUES={0.25f,0.5f,0.75f,1f,1.25f,1.5f,2f};
-    /** The value set on the speed button (and Settings → Hold speed). */
+    /** Settings → Hold speed. */
     float holdValue(){
         try{ float v=Float.parseFloat(store.pref("hold_value","1x").replace("x","")); return v>0&&v<=3?v:1f; }catch(Exception e){ return 1f; }
     }
     /** Hold on the video plays at the set value; at 1x the hold plays 2x. */
     float holdSpeed(){ float v=holdValue(); return v==1f?2f:v; }
     static String speedLabel(float v){ return (v==Math.round(v)?String.valueOf((int)v):String.valueOf(v)).replace("0.",".")+"x"; }
-    void cycleHoldValue(){
-        float v=holdValue(); int k=3; for(int i=0;i<HOLD_VALUES.length;i++) if(HOLD_VALUES[i]==v) k=i;
-        float nv=HOLD_VALUES[(k+1)%HOLD_VALUES.length];
-        store.setPref("hold_value",(nv==Math.round(nv)?String.valueOf((int)nv):String.valueOf(nv))+"x"); // like 0.25x, 1x, 1.5x
-        styleHoldBtn();
-        showOverlay("Hold speed: "+speedLabel(holdSpeed())+(nv==1f?" (set 1x)":""));
-        if(fullscreen) scheduleHideControls();
+    void styleHoldBtn(){
+        if(holdBtn==null) return;
+        holdBtn.setText(speedLabel(speed)); holdBtn.setTextColor(speed==1f?Color.WHITE:GOLD);
+        holdBtn.setVisibility(isVod()?View.VISIBLE:View.GONE);
     }
-    void styleHoldBtn(){ if(holdBtn!=null){ float v=holdValue(); holdBtn.setText(speedLabel(v)); holdBtn.setTextColor(v==1f?Color.WHITE:GOLD); } }
     void endHold(){
         if(holdStart!=null){ ui.removeCallbacks(holdStart); holdStart=null; }
-        if(holdFast){ holdFast=false; if(player!=null) player.setPlaybackSpeed(speed); fastPill.setVisibility(View.GONE); }
+        if(holdFast){ holdFast=false; if(player!=null) player.setPlaybackSpeed(isVod()?speed:1f); fastPill.setVisibility(View.GONE); }
     }
     boolean onGesture(View v,MotionEvent ev){
         lastActivityAt=System.currentTimeMillis();
@@ -1734,6 +1794,15 @@ public class PlayerActivity extends Activity {
             .setRenderersFactory(renderers)
             .setBandwidthMeter(new androidx.media3.exoplayer.upstream.DefaultBandwidthMeter.Builder(this).setInitialBitrateEstimate(onMobileData(this)?6_000_000L:12_000_000L).build())
             .setMediaSourceFactory(new DefaultMediaSourceFactory(this)
+                .setLoadErrorHandlingPolicy(new androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(){
+                    @Override public long getRetryDelayMsFor(LoadErrorInfo i){
+                        int code=i.exception instanceof androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException?((androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)i.exception).responseCode:0;
+                        if((code==401||code==403||code==404||code==410)&&i.errorCount>=2) return C.TIME_UNSET; // no use asking again
+                        if(code==429||code>=500) return Math.min(8000,2000L*i.errorCount); // the server is busy: give it a moment
+                        return super.getRetryDelayMsFor(i);
+                    }
+                    @Override public int getMinimumLoadableRetryCount(int type){ return isVod()?6:super.getMinimumLoadableRetryCount(type); } // while the loaded part still plays
+                })
                 .setDataSourceFactory(new androidx.media3.datasource.DefaultDataSource.Factory(this,http)))
             .setLoadControl(rocket
                 ? new DefaultLoadControl.Builder() // load up to 20 min ahead (capped at 150 MB of memory)
@@ -1748,14 +1817,16 @@ public class PlayerActivity extends Activity {
                     // start fast: videos begin after about 1 s of data (live channels 1.5 s)
                     "live".equals(kind)?1500:1000,"live".equals(kind)?3000:2500).build())
             .build();
+        rocketBuilt=rocket;
         view.setPlayer(player);
         // pause for calls / other apps, and when headphones are unplugged
         // audio focus is ours: a phone call only mutes the video (it keeps playing), other apps pause it
+        if(isVod()) player.setSeekParameters(androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC); // quick jumps
         try{ player.setAudioAttributes(new androidx.media3.common.AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),false);
             requestFocus();
             player.setHandleAudioBecomingNoisy(true); }catch(Throwable ignored){}
-        player.setPlaybackSpeed(speed);
+        applySpeed();
         try{ player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT,!subsOn).build()); }catch(Throwable ignored){} // subtitles off until you pick one
         player.addListener(new Player.Listener(){
@@ -1786,10 +1857,10 @@ public class PlayerActivity extends Activity {
             public void onIsPlayingChanged(boolean playing){
                 if(!isFinishing()&&!isDestroyed()){ playBtn.setImageResource(playing?R.drawable.ic_pause:R.drawable.ic_play);
                     if(centerPlay!=null){ centerPlay.setImageResource(playing?R.drawable.ic_pause:R.drawable.ic_play);
-                        if(!playing&&ready&&!locked&&errorBox.getVisibility()!=View.VISIBLE){ centerPlay.setAlpha(1f); centerPlay.setVisibility(View.VISIBLE); } else if(playing&&centerPlay.getVisibility()==View.VISIBLE) showCenter(); } }
+                        if(!playing&&ready&&!locked&&(player==null||!player.getPlayWhenReady()||player.getPlaybackState()==Player.STATE_ENDED)&&errorBox.getVisibility()!=View.VISIBLE){ centerPlay.setAlpha(1f); centerPlay.setVisibility(View.VISIBLE); } else if(playing&&centerPlay.getVisibility()==View.VISIBLE) showCenter(); } }
             }
             public void onAudioSessionIdChanged(int sid){ applyBoost(); }
-            public void onVideoSizeChanged(androidx.media3.common.VideoSize vs){ updateBadges(); }
+            public void onVideoSizeChanged(androidx.media3.common.VideoSize vs){ updateBadges(); zoomPicture(); }
             public void onTracksChanged(Tracks t){ if(pickedHeight>0&&!qualityForced) applyQuality(); }
             public void onPlayerError(PlaybackException e){
                 if(isFinishing()||isDestroyed()) return;
@@ -1800,8 +1871,13 @@ public class PlayerActivity extends Activity {
                 // it was playing and the net blinked: reconnect by itself
                 int http0=httpCode(e);
                 boolean expired=isWeb()&&(http0==401||http0==403||http0==410);
-                if(expired&&freshLink()) return; // a website's link ran out: a new one, at the same place
-                if(!expired&&ready&&reconnectTries<MAX_RECONNECT&&isNetError(e)){
+                if(isVod()&&ready&&!isLocalFile()&&(expired||isNetError(e)||e.errorCode==PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED)){
+                    if(ended(e)){ player.pause(); spinner.setVisibility(View.GONE); return; }
+                    boolean parse=e.errorCode==PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED||e.errorCode==PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED;
+                    if(goOn(http0,!parse)) return;
+                }
+                else if(expired&&freshLink()) return; // a website's link ran out: a new one, at the same place
+                if(!isVod()&&!expired&&ready&&reconnectTries<MAX_RECONNECT&&isNetError(e)){
                     reconnectTries++;
                     final int gen=playGen; final int n=reconnectTries;
                     spinner.setVisibility(View.VISIBLE);
@@ -1823,7 +1899,7 @@ public class PlayerActivity extends Activity {
                 }
                 // the site stopped serving this link (tokens expire): find a fresh one from the video's page, once
                 int http=httpCode(e);
-                if((http==401||http==403||http==410)&&!getIntent().getBooleanExtra("fresh",false)){
+                if(!ready&&(http==401||http==403||http==410)&&!getIntent().getBooleanExtra("fresh",false)){
                     String page=getIntent().getStringExtra("page");
                     if(page!=null&&page.startsWith("http")){
                         try{
@@ -1842,18 +1918,24 @@ public class PlayerActivity extends Activity {
                     ui.post(()->{ if(!isFinishing()&&!isDestroyed()) rebuildPlayer(); });
                     return;
                 }
-                if(!triedAlternate&&Core.alternateUrl(url)!=null){ tryAlternate(false); return; }
+                if(!isWeb()&&!(isVod()&&ready)&&!triedAlternate&&Core.alternateUrl(url)!=null){ tryAlternate(false); return; }
                 showError("Stream error: "+e.getErrorCodeName()
                     +"\nThe channel may be offline or the server may be slow. Retry, switch TS/HLS, or play the next channel.");
             }
         });
     }
-    long freshAt=-60_000;
+    /** A list without an end mark that gets no new parts any more: the video is over. */
+    boolean ended(PlaybackException e){
+        for(Throwable t=e.getCause();t!=null;t=t.getCause()) if(t instanceof androidx.media3.exoplayer.hls.playlist.HlsPlaylistTracker.PlaylistStuckException)
+            return player.getDuration()>0&&player.getCurrentPosition()>=player.getDuration()-3000;
+        return false;
+    }
+    long freshAt=-60_000, freshPos=-1;
     /** Reads a new link from the video's own page and goes on where it stopped. false = tried just now, it did not help. */
     boolean freshLink(){
         final String page=webPage(); long now=android.os.SystemClock.elapsedRealtime();
-        if(page.isEmpty()||player==null||now-freshAt<45_000||url==null||url.startsWith("content:")||isLocalFile()) return false;
-        freshAt=now;
+        if(page.isEmpty()||player==null||(now-freshAt<45_000&&Math.abs(player.getCurrentPosition()-freshPos)<5000)||url==null||url.startsWith("content:")||isLocalFile()) return false;
+        freshAt=now; freshPos=player.getCurrentPosition();
         final long at=Math.max(0,player.getCurrentPosition()); final int gen=playGen; final boolean hls=url.contains("m3u8")||"hls".equals(getIntent().getStringExtra("mime"));
         spinner.setVisibility(View.VISIBLE); showOverlay("The link ran out: getting a new one…");
         final android.content.Context app=getApplicationContext();
@@ -1865,7 +1947,7 @@ public class PlayerActivity extends Activity {
                 if(nu==null||nu.isEmpty()){ showError("The video's link ran out. Go back and open it again"); return; }
                 String kd=com.rex.iptv.web.core.Stream.Companion.kindOf(nu);
                 getIntent().putExtra("mime",kd.equals("hls")||kd.equals("dash")?kd:null); getIntent().putExtra("url",nu); url=nu;
-                try{ if(at>3000) player.setMediaItem(mediaItem(nu),at); else player.setMediaItem(mediaItem(nu)); applyQuality(); player.prepare(); } // paused or in the background meanwhile: it stays paused
+                try{ player.setMediaItem(mediaItem(nu),at); applyQuality(); player.prepare(); } // paused or in the background meanwhile: it stays paused
                 catch(Throwable t){ showError("The video's link ran out. Go back and open it again"); }
             });
         },"rex-fresh").start();
@@ -1873,25 +1955,25 @@ public class PlayerActivity extends Activity {
     }
     /**
      * Each request (playlist, parts, AES-128 key) also carries the cookies the site set in the app's browser
-     * for that host, so keys on another host of the site open too. Cookies already on the request win.
+     * for that host, so keys on another host of the site open too, and keeps the new ones the answers bring.
      */
     static okhttp3.Response pageCookies(okhttp3.Interceptor.Chain chain) throws java.io.IOException {
         okhttp3.Request r=chain.request();
         try{
             String jar=android.webkit.CookieManager.getInstance().getCookie(r.url().toString());
             if(jar!=null&&!jar.isEmpty()){
-                String have=r.header("Cookie");
-                if(have==null||have.isEmpty()) r=r.newBuilder().header("Cookie",jar).build();
-                else{
-                    java.util.Set<String> names=new java.util.HashSet<>();
-                    for(String p:have.split(";")){ int q=p.indexOf('='); names.add((q<0?p:p.substring(0,q)).trim()); }
-                    StringBuilder b=new StringBuilder(have);
-                    for(String p:jar.split(";")){ int q=p.indexOf('='); String n=(q<0?p:p.substring(0,q)).trim(); if(!n.isEmpty()&&names.add(n)) b.append("; ").append(p.trim()); }
-                    r=r.newBuilder().header("Cookie",b.toString()).build();
-                }
+                // the site's newest cookies win: many change with every answer
+                java.util.Set<String> names=new java.util.HashSet<>();
+                for(String p:jar.split(";")){ int q=p.indexOf('='); names.add((q<0?p:p.substring(0,q)).trim()); }
+                StringBuilder b=new StringBuilder(jar.trim()); String have=r.header("Cookie");
+                if(have!=null) for(String p:have.split(";")){ int q=p.indexOf('='); String n=(q<0?p:p.substring(0,q)).trim(); if(!n.isEmpty()&&names.add(n)) b.append("; ").append(p.trim()); }
+                r=r.newBuilder().header("Cookie",b.toString()).build();
             }
         }catch(Throwable ignored){}
-        return chain.proceed(r);
+        okhttp3.Response got=chain.proceed(r);
+        try{ for(okhttp3.Response x=got;x!=null;x=x.priorResponse()) for(String v:x.headers("Set-Cookie"))
+            android.webkit.CookieManager.getInstance().setCookie(x.request().url().toString(),v); }catch(Throwable ignored){}
+        return got;
     }
     /** The HTTP status behind a playback error (0 when it isn't one). */
     static int httpCode(Throwable t){
@@ -1906,7 +1988,7 @@ public class PlayerActivity extends Activity {
             showError("This stream link is empty. Reload the playlist and try again.");
             return;
         }
-        playGen++; reconnectTries=0;
+        playGen++; reconnectTries=0; failAt=-1; failCount=0; skips=0; stuckTicks=0; stuckBuf=-1;
         if(badgeRow!=null) badgeRow.setVisibility(View.GONE);
         url=u; title=t; streamId=sid; ready=false;
         titleView.setText(seriesTitle!=null&&hasEpisodes()
@@ -1916,7 +1998,7 @@ public class PlayerActivity extends Activity {
         styleInfoTitle();
         if(landLogo!=null){ landLogo.setImageDrawable(null); if(logo!=null&&!logo.isEmpty()) loadThumb(logo,landLogo); }
         infoTime.setText(""); epgProgress.setProgress(0);
-        if(!isVod()) setDefaultLiveSlot(); else { posView.setText(""); durView.setText(""); seekBar.setProgress(0); }
+        if(!isVod()) setDefaultLiveSlot(); else { posView.setText(""); durView.setText(""); seekBar.setProgress(0); seekBar.setSecondaryProgress(0); }
         if(!hasEpisodes()){ epgView.setText("EPG not available"); epgView.setTextColor(MUTED); epgView.setOnClickListener(null); }
         refreshBelow();
         updateDownloadBtn();
@@ -1924,6 +2006,7 @@ public class PlayerActivity extends Activity {
         spinner.setVisibility(View.VISIBLE);
         updateFavIcon();
         ensurePlayer();
+        if(player!=null&&rocketBuilt&&!rocket){ rocket=true; styleRocket(); }
         if(muted) player.setVolume(0f);
         player.stop(); player.clearMediaItems();
         long resume=isVod()&&key!=null?store.resume(key):0;
@@ -1933,8 +2016,9 @@ public class PlayerActivity extends Activity {
         }
         try{
             if(resume>5000) player.setMediaItem(mediaItem(u),resume);
+            else if(isVod()) player.setMediaItem(mediaItem(u),0L); // from its start, also when the list has no end mark
             else player.setMediaItem(mediaItem(u));
-            applyQuality();
+            applyQuality(); applySpeed();
             player.prepare();
         }catch(Throwable badType){ // a video type the player cannot open: say so instead of closing the app
             android.widget.Toast.makeText(this,"This video type cannot be played here",android.widget.Toast.LENGTH_LONG).show();
@@ -2553,8 +2637,8 @@ public class PlayerActivity extends Activity {
             }).setNegativeButton("Cancel",null));
     }
     void pickSpeed(){
-        float[] vals={0.5f,0.75f,1f,1.25f,1.5f,2f};
-        String[] opts=new String[vals.length]; int cur=2;
+        float[] vals={0.25f,0.5f,0.75f,1f,1.25f,1.5f,2f};
+        String[] opts=new String[vals.length]; int cur=3;
         for(int i=0;i<vals.length;i++){ opts[i]=vals[i]+"x"; if(vals[i]==speed) cur=i; }
         showDialogSafe(new AlertDialog.Builder(this,R.style.Theme_ReX_Dialog).setTitle("Playback speed")
             .setSingleChoiceItems(opts,cur,(d,w)->{

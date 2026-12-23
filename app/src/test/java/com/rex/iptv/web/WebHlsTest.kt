@@ -207,4 +207,40 @@ v720/index.m3u8"""
         assertEquals("https://h/hi.m3u8", Hls.pick(m, 720, 1)!!.first.url) // the rate changed on a fresh link: the best of that height
         assertTrue(Hls.isList(t)); assertFalse(Hls.isList("<html><body>Link expired</body></html>"))
     }
+
+    private fun many(n: Int) = Hls.media("#EXTM3U\n" + (0 until n).joinToString("\n") { "#EXTINF:4,\n$it.ts" } + "\n#EXT-X-ENDLIST\n", "https://c.test/v/x.m3u8")
+    private fun tmp() = java.nio.file.Files.createTempDirectory("parts").toFile()
+
+    /** The server takes 2 connections and answers 403 to the others: all pieces still come. */
+    @Test fun fewerConnectionsWhenTheServerRefusesSome() {
+        val now = AtomicInteger(); val done = AtomicInteger(); val d = tmp()
+        Hls.Saver({ _, _, to -> try { if (now.incrementAndGet() > 2) 403 else { Thread.sleep(3); to.writeBytes(ByteArray(300)); 200 } } finally { now.decrementAndGet() } }, 8, 5, pauseMs = 1).save(many(120), d, done)
+        assertEquals(120, done.get()); d.deleteRecursively()
+    }
+
+    /** One piece the site does not have is left out; many of them mean the link is gone. */
+    @Test fun missingPieces() {
+        val done = AtomicInteger(); val d = tmp()
+        val one = Hls.Saver({ u, _, to -> if (u.endsWith("/7.ts")) 404 else { to.writeBytes(ByteArray(300)); 200 } }, 8, 5, pauseMs = 1)
+        one.save(many(60), d, done); assertEquals(59, done.get()); assertEquals(1, one.missing.get()); d.deleteRecursively()
+        val e = tmp()
+        try { Hls.Saver({ _, _, _ -> 404 }, 8, 5, pauseMs = 1).save(many(60), e, AtomicInteger()); fail("expected expiry") } catch (x: Hls.ExpiredException) { assertEquals(404, x.code) }
+        e.deleteRecursively()
+    }
+
+    /** The link runs out midway (an error page comes in place of the pieces); the saved pieces stay for the next link. */
+    @Test fun runsOutAndGoesOn() {
+        val d = tmp(); var left = 25; val lock = Any()
+        val f = Hls.Fetcher { _, _, to -> synchronized(lock) { if (left-- > 0) to.writeBytes(ByteArray(300)) else to.writeText("<html>expired</html>"); 200 } }
+        var links = 0; val done = AtomicInteger()
+        while (true) { done.set(0); try { Hls.Saver(f, 8, 5, pauseMs = 1).save(many(100), d, done); break } catch (x: Hls.ExpiredException) { links++; left = 25; assertTrue(links < 9) } }
+        assertEquals(100, done.get()); assertTrue(links in 3..5); d.deleteRecursively()
+    }
+
+    @Test fun listStillGrowing() {
+        val a = Hls.media("#EXTM3U\n#EXTINF:4,\n0.ts?t=1\n#EXTINF:4,\n1.ts?t=1\n", "https://c.test/v/x.m3u8"); val b = Hls.media("#EXTM3U\n#EXTINF:4,\n0.ts?t=2\n#EXTINF:4,\n1.ts?t=2\n#EXTINF:4,\n2.ts?t=2\n", "https://c.test/v/x.m3u8")
+        assertTrue(Hls.grown(a, b)); assertEquals(Hls.signature(a, null, 0), Hls.signature(b, null, 0))
+        val live = Hls.media("#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:5\n#EXTINF:4,\n5.ts\n#EXTINF:4,\n6.ts\n#EXTINF:4,\n7.ts\n", "https://c.test/v/x.m3u8")
+        assertTrue(!Hls.grown(a, live) && !Hls.sameStart(a, live))
+    }
 }
