@@ -16,7 +16,7 @@ object SiteMemory {
     private fun sp(c: Context) = c.getSharedPreferences("site_memory", Context.MODE_PRIVATE)
     private fun key(u: String) = Scraper.host(u)
 
-    private fun get(c: Context, u: String): JSONObject = try { JSONObject(sp(c).getString(key(u), "{}") ?: "{}") } catch (_: Exception) { JSONObject() }
+    private fun get(c: Context, u: String): JSONObject = try { JSONObject(sp(c).getString(key(u), "{}") ?: "{}") } catch (_: Throwable) { JSONObject() }
     private fun put(c: Context, u: String, f: (JSONObject) -> Unit) {
         val k = key(u); if (k.isEmpty()) return
         val o = get(c, u); f(o); o.put("at", System.currentTimeMillis())
@@ -51,5 +51,5 @@ object SiteMemory {
 
     @JvmStatic fun clear(c: Context) = sp(c).edit().clear().apply()
 
-    private fun pathOf(u: String) = try { java.net.URI(u).path.trimEnd('/').ifEmpty { "/" } } catch (_: Exception) { "/" }
+    private fun pathOf(u: String) = try { java.net.URI(u).path.trimEnd('/').ifEmpty { "/" } } catch (_: Throwable) { "/" }
 }

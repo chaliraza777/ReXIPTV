@@ -80,6 +80,12 @@ object Web {
           }catch(e){}});}catch(e){}return s.apply(this,arguments);};}catch(e){}
         })()"""
 
+    private val PIC = Regex("""(?i)\.(jpe?g|png|webp|avif|gif)(\?|$)""")
+    private val DOT = android.util.Base64.decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", android.util.Base64.DEFAULT)
+    /** Hidden list pages are only read: a dot stands in for their pictures (less memory and data, and the grid scrolls freely). */
+    private fun noPicture(u: String): WebResourceResponse? =
+        if (PIC.containsMatchIn(u) && !u.contains("icon", true) && !u.contains("captcha", true) && !u.contains("challenge", true)) WebResourceResponse("image/gif", null, ByteArrayInputStream(DOT)) else null
+
     fun blank(): WebResourceResponse = WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
 
     /** Loads [url] in a hidden WebView and returns the page as the browser built it (after scripts and lazy images). */
@@ -91,7 +97,7 @@ object Web {
                 fun finish(p: Page?) {
                     if (done) return
                     done = true
-                    try { host.removeView(w); w.stopLoading(); w.destroy() } catch (_: Exception) { }
+                    try { host.removeView(w); w.stopLoading(); w.destroy() } catch (_: Throwable) { }
                     if (cont.isActive) cont.resume(p)
                 }
                 fun grab(tries: Int) {
@@ -101,7 +107,7 @@ object Web {
                     w.evaluateJavascript("(function(){var y=0;var t=setInterval(function(){y+=900;window.scrollTo(0,y);},150);setTimeout(function(){clearInterval(t)},1200);})()", null)
                     main.postDelayed({
                         w.evaluateJavascript("document.documentElement.outerHTML") { raw ->
-                            val html = try { JSONTokener(raw).nextValue() as? String } catch (_: Exception) { null }
+                            val html = try { JSONTokener(raw).nextValue() as? String } catch (_: Throwable) { null }
                             CookieManager.getInstance().flush()
                             finish(if (html.isNullOrEmpty()) null else Page(w.url ?: url, 200, html, "text/html"))
                         }
@@ -112,7 +118,7 @@ object Web {
                     // the page's process was stopped (little memory): only this page is given up, the app goes on
                     override fun onRenderProcessGone(view: WebView, d: android.webkit.RenderProcessGoneDetail): Boolean { finish(null); return true }
                     override fun shouldInterceptRequest(view: WebView, req: WebResourceRequest): WebResourceResponse? =
-                        if (StreamFinder.isAd(req.url.toString())) blank() else null
+                        if (StreamFinder.isAd(req.url.toString())) blank() else noPicture(req.url.toString())
                     override fun onPageFinished(view: WebView, u: String) {
                         if (started) return
                         started = true
@@ -141,7 +147,7 @@ object Web {
             v.evaluateJavascript(playJs, null)
             // the link the <video> really plays (currentSrc), when it is a real address and not a blob
             v.evaluateJavascript("(function(){var o=[];document.querySelectorAll('video').forEach(function(x){var s=x.currentSrc||x.src;if(s&&s.indexOf('http')===0)o.push(s);});return o.join('\\n');})()") { r ->
-                val t = try { JSONTokener(r).nextValue() as? String } catch (_: Exception) { null }
+                val t = try { JSONTokener(r).nextValue() as? String } catch (_: Throwable) { null }
                 t?.split('\n')?.filter { it.startsWith("http") && !StreamFinder.isAd(it) }?.forEach { onMedia(it, v.url ?: url) }
             }
             main.postDelayed({ tick() }, 2500)
@@ -152,7 +158,7 @@ object Web {
             w = v
             hook(v) { u -> if (!stopped && !StreamFinder.isAd(u)) main.post { onMedia(u, v.url ?: url) } }
             v.webViewClient = object : WebViewClient() {
-                override fun onRenderProcessGone(view: WebView, d: android.webkit.RenderProcessGoneDetail): Boolean { stopped = true; w = null; try { host.removeView(view); view.destroy() } catch (_: Exception) { }; return true }
+                override fun onRenderProcessGone(view: WebView, d: android.webkit.RenderProcessGoneDetail): Boolean { stopped = true; w = null; try { host.removeView(view); view.destroy() } catch (_: Throwable) { }; return true }
                 override fun shouldInterceptRequest(view: WebView, req: WebResourceRequest): WebResourceResponse? {
                     val u = req.url.toString()
                     if (StreamFinder.isAd(u)) return blank()
@@ -172,7 +178,7 @@ object Web {
         }
         return {
             stopped = true
-            main.post { w?.let { try { host.removeView(it); it.stopLoading(); it.destroy() } catch (_: Exception) { } }; w = null }
+            main.post { w?.let { try { host.removeView(it); it.stopLoading(); it.destroy() } catch (_: Throwable) { } }; w = null }
         }
     }
 
@@ -227,7 +233,7 @@ object Web {
         fun finish() {
             if (stopped) return
             stopped = true
-            w?.let { try { host.removeView(it); it.stopLoading(); it.destroy() } catch (_: Exception) { } }
+            w?.let { try { host.removeView(it); it.stopLoading(); it.destroy() } catch (_: Throwable) { } }
             w = null
             onEnd()
         }
@@ -245,11 +251,11 @@ object Web {
                 waited += 300
                 if (!(fresh && waited >= 600) && waited < 1700) { main.postDelayed(wait, 300); return@Runnable }
                 val v2 = w ?: return@Runnable
-                v2.evaluateJavascript("document.documentElement.outerHTML") { raw ->
+                v2.evaluateJavascript(TAKE_JS) { raw ->
                     if (stopped) return@evaluateJavascript
-                    val html = try { JSONTokener(raw).nextValue() as? String } catch (_: Exception) { null }
+                    val html = try { JSONTokener(raw).nextValue() as? String } catch (_: Throwable) { null }
                     Thread {
-                        val n = if (html.isNullOrEmpty()) 0 else try { onHtml(html, v2.url ?: url) } catch (_: Exception) { 0 }
+                        val n = if (html.isNullOrEmpty()) 0 else try { onHtml(html, v2.url ?: url) } catch (_: Throwable) { 0 }
                         main.post {
                             rounds++
                             empty = if (n > 0) 0 else empty + 1
@@ -274,8 +280,8 @@ object Web {
                     val u = req.url.toString()
                     if (StreamFinder.isAd(u)) return blank()
                     // the page's own "load more" requests: the finder can then ask for the next pages itself
-                    if (onRequest != null && !req.isForMainFrame && (com.rex.iptv.web.core.Deep.looksApi(u, url) || com.rex.iptv.web.core.Deep.looksOtherApi(u, url))) try { onRequest(u) } catch (_: Exception) { }
-                    return null
+                    if (onRequest != null && !req.isForMainFrame && (com.rex.iptv.web.core.Deep.looksApi(u, url) || com.rex.iptv.web.core.Deep.looksOtherApi(u, url))) try { onRequest(u) } catch (_: Throwable) { }
+                    return noPicture(u)
                 }
                 override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean =
                     !com.rex.iptv.web.core.Scraper.sameSite(req.url.toString(), url)
@@ -287,13 +293,19 @@ object Web {
             }
             v.loadUrl(url)
         }
-        return { main.post { if (!stopped) { stopped = true; w?.let { try { host.removeView(it); it.stopLoading(); it.destroy() } catch (_: Exception) { } }; w = null } } }
+        return { main.post { if (!stopped) { stopped = true; w?.let { try { host.removeView(it); it.stopLoading(); it.destroy() } catch (_: Throwable) { } }; w = null } } }
     }
 
     /** Tells the hidden scroller the moment the page adds links (new video cards). */
-    private const val OBSERVE_JS = """(function(){if(window.__rexO)return;window.__rexO=1;try{new MutationObserver(function(ms){var n=0;
+    private const val OBSERVE_JS = """(function(){if(window.__rexO)return;window.__rexO=1;window.__rexN=[];try{new MutationObserver(function(ms){var n=0;
         ms.forEach(function(m){m.addedNodes.forEach(function(x){if(x.nodeType===1){if(x.tagName==='A')n++;else if(x.querySelectorAll)n+=x.querySelectorAll('a[href]').length;}});});
+        ms.forEach(function(m){m.addedNodes.forEach(function(x){if(x.nodeType===1&&(x.tagName==='A'||(x.querySelector&&x.querySelector('a[href]')))&&window.__rexN.length<3000)window.__rexN.push(x);});});
         if(n>=3)try{RexScan.changed();}catch(e){}}).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}})()"""
+
+    /** The first time the whole page, then only what the page added since (a long page is not read again and again). */
+    private const val TAKE_JS = """(function(){try{var a=window.__rexN;if(!window.__rexT||!a){window.__rexT=1;window.__rexN=[];var h=document.documentElement.outerHTML;return h.length>6000000?h.substring(0,6000000):h;}
+        window.__rexN=[];var o='',s=new Set(a);for(var i=0;i<a.length&&o.length<3000000;i++){var x=a[i],p=x.parentNode,in_=false;while(p){if(s.has(p)){in_=true;break;}p=p.parentNode;}
+        if(!in_&&x.isConnected)o+=x.outerHTML;}return '<html><body>'+o+'</body></html>';}catch(e){return document.documentElement.outerHTML;}})()"""
 
     fun isChallenge(p: Page): Boolean {
         if (p.code == 403 || p.code == 503 || p.code == 429) return true

@@ -104,7 +104,7 @@ object FrameworkData {
     private fun parseJson(t: String): Any? = try {
         val s = t.trim()
         if (s.isEmpty()) null else JSONTokener(s).nextValue()
-    } catch (_: Exception) { null }
+    } catch (_: Throwable) { null }
 
     /** The first balanced {…} or […] starting at or after [from], honouring strings. */
     private fun balancedJson(t: String, from: Int): String? {
@@ -218,7 +218,7 @@ object FrameworkData {
         val page = Scraper.abs(base, pageRaw)
         if (page.isEmpty() || !page.startsWith("http") || !Scraper.sameSite(page, base)) return null
         if (page.trimEnd('/') == base.trimEnd('/')) return null
-        val path = try { URI(page).rawPath ?: "" } catch (_: Exception) { "" }
+        val path = try { URI(page).rawPath ?: "" } catch (_: Throwable) { "" }
         if (path.isEmpty() || path == "/") return null
         if (path.lowercase().split('/', '-', '_').any { it in NON_VIDEO }) return null
         val thumb = Scraper.abs(base, str(o, THUMB_KEYS))

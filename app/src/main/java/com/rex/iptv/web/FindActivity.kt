@@ -80,10 +80,10 @@ class FindActivity : AppCompatActivity() {
 
     private fun find() {
         val net = App.net(this)
-        lifecycleScope.launch {
+        lifecycleScope.launch(App.safe) {
             say("Finding the full video…")
             val loader: (String, String?) -> Page? = { u, r ->
-                val p = try { net.get(u, r) } catch (_: Exception) { null }
+                val p = try { net.get(u, r) } catch (_: Throwable) { null }
                 if (p == null || Web.isChallenge(p)) runBlocking(Dispatchers.Main) { Web.render(webHost, u) } ?: p else p
             }
             Related.referer = referer.ifEmpty { pageUrl }
@@ -93,7 +93,7 @@ class FindActivity : AppCompatActivity() {
             if (provider != null) {
                 // a link saved earlier (favourites, recent) may have expired: check it now, else find a fresh one
                 val s = withContext(Dispatchers.IO) {
-                    try { provider.stream(net, card)?.takeIf { direct.isEmpty() || net.head(it.url, it.referer, 2048).third != -2L } } catch (_: Exception) { null }
+                    try { provider.stream(net, card)?.takeIf { direct.isEmpty() || net.head(it.url, it.referer, 2048).third != -2L } } catch (_: Throwable) { null }
                 }
                 if (s != null) { Related.cards = Related.build(pageUrl, title, null); done(listOf(s)); return@launch }
             }
@@ -121,7 +121,7 @@ class FindActivity : AppCompatActivity() {
             }
             // 3. our own finder: the page, its players, known player hosts, measured
             val resolver = Resolver(net, loader)
-            val found = withContext(Dispatchers.IO) { try { resolver.resolve(pageUrl) } catch (_: Exception) { emptyList() } }
+            val found = withContext(Dispatchers.IO) { try { resolver.resolve(pageUrl) } catch (_: Throwable) { emptyList() } }
             val html = resolver.mainPage?.body
             Related.cards = withContext(Dispatchers.Default) { Related.build(resolver.mainPage?.url ?: pageUrl, title, html) }
             if (found.isNotEmpty() && (found[0].durationSec >= 60 || found[0].live)) { done(found); return@launch }
@@ -156,7 +156,7 @@ class FindActivity : AppCompatActivity() {
         val probing = Collections.synchronizedSet(HashSet<String>())
         stopSniff = Web.sniff(webHost, pageUrl, referer) { u, ref ->
             if (StreamFinder.looksPreview(u) || StreamFinder.isAd(u) || !probing.add(u)) return@sniff
-            lifecycleScope.launch(Dispatchers.IO) { got[u] = Probe.check(net, Stream(u, ref, "Player")) }
+            lifecycleScope.launch(Dispatchers.IO + App.safe) { got[u] = Probe.check(net, Stream(u, ref, "Player")) }
         }
         var waited = 0
         while (waited < 22_000) {
@@ -182,7 +182,7 @@ class FindActivity : AppCompatActivity() {
 
     private fun play(s: Stream) {
         Library.addRecent(this, com.rex.iptv.web.core.Card(pageUrl, title, thumb, s.durationSec, direct))
-        val cookie = try { CookieManager.getInstance().getCookie(s.url) } catch (_: Exception) { null }
+        val cookie = try { CookieManager.getInstance().getCookie(s.url) } catch (_: Throwable) { null }
         startActivity(Intent(this, PlayerActivity::class.java)
             .putExtra("url", s.url)
             .putExtra("title", title)

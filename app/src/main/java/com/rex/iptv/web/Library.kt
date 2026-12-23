@@ -12,7 +12,7 @@ import org.json.JSONObject
 /** Favorites (the heart in the player) and recently watched videos. */
 object Library {
     private fun load(c: Context, k: String): MutableList<Card> {
-        val a = try { JSONArray(c.getSharedPreferences("rex_web", Context.MODE_PRIVATE).getString(k, "[]")) } catch (_: Exception) { JSONArray() }
+        val a = try { JSONArray(c.getSharedPreferences("rex_web", Context.MODE_PRIVATE).getString(k, "[]")) } catch (_: Throwable) { JSONArray() }
         return (0 until a.length()).mapNotNull { a.optJSONObject(it) }
             .map { Card(it.optString("p"), it.optString("t"), it.optString("i"), it.optInt("d"), it.optString("s")) }.toMutableList()
     }

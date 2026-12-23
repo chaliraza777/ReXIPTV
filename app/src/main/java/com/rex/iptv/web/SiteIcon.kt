@@ -63,7 +63,7 @@ object SiteIcon {
 
     private fun save(c: Context, host: String, b: Bitmap): Bitmap {
         val s = if (b.width > 192 || b.height > 192) { val k = 192f / maxOf(b.width, b.height); Bitmap.createScaledBitmap(b, maxOf(1, (b.width * k).toInt()), maxOf(1, (b.height * k).toInt()), true) } else b
-        try { file(c, host).outputStream().use { s.compress(Bitmap.CompressFormat.PNG, 100, it) } } catch (_: Exception) { }
+        try { file(c, host).outputStream().use { s.compress(Bitmap.CompressFormat.PNG, 100, it) } } catch (_: Throwable) { }
         mem[host] = s; none.remove(host)
         return s
     }
@@ -83,7 +83,7 @@ object SiteIcon {
             net.client.newCall(Request.Builder().url(url).header("User-Agent", net.userAgent).header("Referer", referer).header("Accept", "image/avif,image/webp,image/png,image/*;q=0.8").build()).execute().use { r ->
                 if (r.code >= 400) null else r.body?.source()?.let { s -> s.request(1_500_000); s.buffer.readByteArray(minOf(s.buffer.size, 1_500_000)) } }
         }
-    } catch (_: Exception) { null }
+    } catch (_: Throwable) { null }
 
     private fun decode(b: ByteArray?): Bitmap? {
         if (b == null || b.size < 60) return null
@@ -117,7 +117,7 @@ object SiteIcon {
 
     private fun fetch(c: Context, url: String): Bitmap? {
         val origin = Probe.origin(url); val net = App.net(c); val host = Scraper.host(url)
-        val page = try { net.get("$origin/", null, emptyMap(), 600_000) } catch (_: Exception) { null }
+        val page = try { net.get("$origin/", null, emptyMap(), 600_000) } catch (_: Throwable) { null }
         val base = page?.url ?: "$origin/"
         val list = LinkedHashSet<String>()
         if (page != null) try {
@@ -127,7 +127,7 @@ object SiteIcon {
                 val a = JSONObject(net.get(mu, base, emptyMap(), 200_000).body).optJSONArray("icons")
                 if (a != null) for (i in 0 until a.length()) { val s = a.optJSONObject(i)?.optString("src").orEmpty(); val u = Scraper.abs(mu, s); if (u.isNotEmpty() && !u.endsWith(".svg")) list.add(u) }
             }
-        } catch (_: Exception) { }
+        } catch (_: Throwable) { }
         val o2 = Probe.origin(base)
         list.add("$o2/apple-touch-icon.png"); list.add("$o2/favicon.ico"); list.add("$o2/favicon.png"); list.add("$origin/favicon.ico")
         var small: Bitmap? = null

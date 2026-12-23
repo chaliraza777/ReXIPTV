@@ -19,7 +19,7 @@ object FreshLink {
         if (!isPage(page)) return null
         val net = App.net(c)
         if (SiteMemory.byPlayer(c, page)) try { Web.sniffQuiet(c, page, 20_000)?.let { return it.url } } catch (_: Throwable) { }
-        val found = try { Resolver(net).resolve(page) } catch (_: Exception) { emptyList() }
+        val found = try { Resolver(net).resolve(page) } catch (_: Throwable) { emptyList() }
         (found.firstOrNull { (it.kind == "hls") == wantHls } ?: found.firstOrNull())?.let { return it.url }
         val y = try { YtDlp.streams(c, page, page) } catch (_: Throwable) { emptyList() }
         (y.firstOrNull { (it.kind == "hls") == wantHls } ?: y.firstOrNull())?.let { return it.url }

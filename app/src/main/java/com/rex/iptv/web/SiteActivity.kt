@@ -66,7 +66,10 @@ class SiteActivity : AppCompatActivity() {
     private var job: Job? = null
     private val all = ArrayList<Card>()
     private val shown = ArrayList<Card>()
-    private val seen = HashSet<String>()
+    /** Every video once: its key and its place in [all]. */
+    private val seen = HashMap<String, Int>()
+    private val keys = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private fun keyOf(u: String) = keys.getOrPut(u) { Related.key(u) }
     private val favs = HashSet<String>()
     private var cats: List<Scraper.Category> = emptyList()
     private var finder: Job? = null
@@ -112,6 +115,9 @@ class SiteActivity : AppCompatActivity() {
         val lm = GridLayoutManager(this, cols)
         grid.layoutManager = lm
         grid.adapter = Adapter()
+        grid.setHasFixedSize(true)
+        (grid.itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)?.supportsChangeAnimations = false
+        com.rex.iptv.Smooth.on(grid)
         val swipe = android.view.GestureDetector(this, object : android.view.GestureDetector.SimpleOnGestureListener() {
             override fun onFling(e1: android.view.MotionEvent?, e2: android.view.MotionEvent, vx: Float, vy: Float): Boolean {
                 val dx = e2.x - (e1?.x ?: e2.x); val dy = e2.y - (e1?.y ?: e2.y)
@@ -131,7 +137,7 @@ class SiteActivity : AppCompatActivity() {
         })
         refresh.setColorSchemeColors(getColor(R.color.web_gold))
         refresh.setProgressBackgroundColorSchemeColor(getColor(R.color.web_card))
-        refresh.setOnRefreshListener { start(listUrl.ifEmpty { siteUrl }) }
+        refresh.setOnRefreshListener { start(if (chosen.startsWith(SiteCats.WORD)) chosen else listUrl.ifEmpty { siteUrl }) }
 
         findViewById<View>(R.id.back).setOnClickListener { onBackPressedDispatcher.onBackPressed() }
         findViewById<View>(R.id.search).setOnClickListener { toggleSearch() }
@@ -140,6 +146,7 @@ class SiteActivity : AppCompatActivity() {
         query.setOnEditorActionListener { _, id, ev ->
             if (id == EditorInfo.IME_ACTION_SEARCH || ev?.keyCode == KeyEvent.KEYCODE_ENTER) { search(query.text.toString()); true } else false
         }
+        mine = SiteCats.all(this, siteUrl)
         showCached()
         start(siteUrl)
     }
@@ -158,29 +165,34 @@ class SiteActivity : AppCompatActivity() {
             if (c != null && u == siteUrl && cats.isEmpty()) cats = (0 until c.length()).mapNotNull { c.optJSONObject(it) }.map { Scraper.Category(it.optString("n"), it.optString("u")) }
             if (list.isNotEmpty()) { add(list); showStatus(null, false) }
             showChips(u)
-        } catch (_: Exception) { }
+        } catch (_: Throwable) { }
     }
 
     private fun saveCache(u: String = listUrl.ifEmpty { siteUrl }) {
         if (searchQuery != null) return
+        val now = all.take(300); val catsNow = cats; val open = listUrl
+        cacheIo.execute { writeCache(u, now, catsNow, open) }
+    }
+    private val cacheIo = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private fun writeCache(u: String, now: List<Card>, cats: List<Scraper.Category>, listUrl: String) {
         try {
             val a = org.json.JSONArray()
-            val keep = if (u.trimEnd('/') == listUrl.trimEnd('/') || listUrl.isEmpty()) all.take(300) else try {
+            val keep = if (u.trimEnd('/') == listUrl.trimEnd('/') || listUrl.isEmpty()) now else try {
                 val o = org.json.JSONObject(cacheFile(u).readText()); val x = o.optJSONArray("cards") ?: org.json.JSONArray()
                 (0 until x.length()).mapNotNull { x.optJSONObject(it) }.map { Card(it.optString("p"), it.optString("t"), it.optString("i"), it.optInt("d"), it.optString("s")) }
-            } catch (_: Exception) { emptyList() }
+            } catch (_: Throwable) { emptyList() }
             keep.forEach { a.put(org.json.JSONObject().put("p", it.page).put("t", it.title).put("i", it.thumb).put("d", it.durationSec).put("s", it.stream)) }
             val c = org.json.JSONArray()
             if (u.trimEnd('/') == siteUrl.trimEnd('/')) cats.forEach { c.put(org.json.JSONObject().put("n", it.name).put("u", it.url)) }
             cacheFile(u).writeText(org.json.JSONObject().put("cards", a).put("cats", c).toString())
-        } catch (_: Exception) { }
+        } catch (_: Throwable) { }
     }
 
     // ---- the site's categories as chips above the grid ----
     private fun showChips(current: String) {
         val box = findViewById<android.widget.LinearLayout>(R.id.chips)
+        chosen = current
         box.removeAllViews()
-        if (cats.isEmpty()) { findViewById<View>(R.id.chipScroll).visibility = View.GONE; return }
         findViewById<View>(R.id.chipScroll).visibility = View.VISIBLE
         val items = chipItems()
         var selected: View? = null
@@ -196,23 +208,84 @@ class SiteActivity : AppCompatActivity() {
             val lp = android.widget.LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT)
             lp.marginEnd = Ui.dp(this, 8)
             t.setOnClickListener { start(c.url) }
+            if (c.url.trimEnd('/') != siteUrl.trimEnd('/')) t.setOnLongClickListener { categoryMenu(c); true }
             Ui.font(t)
             box.addView(t, lp)
             if (on) selected = t
         }
+        val plus = ImageView(this)
+        plus.setImageResource(R.drawable.ic_add); plus.setColorFilter(getColor(R.color.web_gold)); plus.contentDescription = "Add category"
+        plus.setBackgroundResource(R.drawable.web_chip_bg); val pp = Ui.dp(this, 7); plus.setPadding(pp, pp, pp, pp)
+        plus.setOnClickListener { editCategory(null, if (listUrl.isNotEmpty() && searchQuery == null && chipItems().none { it.url.trimEnd('/') == listUrl.trimEnd('/') }) listUrl else "") }
+        // right after your own, so it is found without sliding to the end
+        box.addView(plus, 1 + mine.size, android.widget.LinearLayout.LayoutParams(Ui.dp(this, 34), Ui.dp(this, 34)).apply { marginEnd = Ui.dp(this@SiteActivity, 8) })
         // keep the chosen chip in view
         val sv = findViewById<android.widget.HorizontalScrollView>(R.id.chipScroll)
         selected?.let { v -> sv.post { sv.smoothScrollTo(maxOf(0, v.left - Ui.dp(this, 40)), 0) } }
     }
 
-    private fun chipItems(): List<Scraper.Category> =
-        if (cats.any { it.url.trimEnd('/') == siteUrl.trimEnd('/') }) cats else listOf(Scraper.Category("Home", siteUrl)) + cats
+    /** Home, then the categories you added, then the site's own. */
+    private fun chipItems(): List<Scraper.Category> {
+        val home = cats.firstOrNull { it.url.trimEnd('/') == siteUrl.trimEnd('/') } ?: Scraper.Category("Home", siteUrl)
+        val have = (mine.map { it.url.trimEnd('/') } + home.url.trimEnd('/')).toSet()
+        return listOf(home) + mine + cats.filter { it.url.trimEnd('/') !in have }
+    }
+
+    // ---- your own categories: a page of the site, or a word to look for ----
+    private var mine: List<Scraper.Category> = emptyList()
+    private fun isMine(c: Scraper.Category) = mine.any { it.url == c.url }
+    private fun saveMine(l: List<Scraper.Category>) { mine = l; SiteCats.save(this, siteUrl, l); showChips(chosen) }
+    /** The address or word of the list that is open. */
+    private var chosen = ""
+
+    private fun editCategory(old: Scraper.Category?, address: String = "") {
+        val v = layoutInflater.inflate(R.layout.dialog_add, null)
+        Ui.font(v); v.setBackgroundResource(R.drawable.dialog_bg)
+        val url = v.findViewById<EditText>(R.id.url); val name = v.findViewById<EditText>(R.id.name)
+        v.findViewById<TextView>(R.id.dtitle).text = if (old == null) "Add category" else "Edit category"
+        v.findViewById<TextView>(R.id.dhint).text = "Paste a list page of this site, or type a word (like cricket). Its videos open here."
+        url.hint = "Page address or a word"
+        url.setText(old?.url?.removePrefix(SiteCats.WORD) ?: address); name.setText(old?.name.orEmpty())
+        val d = android.app.Dialog(this); d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE); d.setContentView(v)
+        d.window?.let { w ->
+            w.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0)); w.setLayout((resources.displayMetrics.widthPixels * 0.92).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+            w.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE or android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE) }
+        v.findViewById<View>(R.id.paste).setOnClickListener {
+            val t = getSystemService(android.content.ClipboardManager::class.java)?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
+            val u = Regex("https?://\\S+").find(t)?.value ?: t
+            if (u.isNotEmpty()) { url.setText(u); url.setSelection(url.text.length) }
+        }
+        val save = {
+            val c = SiteCats.make(url.text.toString(), name.text.toString(), siteUrl)
+            if (c == null) url.error = "Type an address or a word"
+            else {
+                saveMine(if (old != null) mine.map { if (it.url == old.url) c else it }.distinctBy { it.url } else mine.filter { it.url != c.url } + c)
+                d.dismiss(); start(c.url)
+            }
+        }
+        v.findViewById<View>(R.id.save).setOnClickListener { save() }
+        v.findViewById<View>(R.id.cancel).setOnClickListener { d.dismiss() }
+        name.setOnEditorActionListener { _, id, _ -> if (id == EditorInfo.IME_ACTION_DONE) { save(); true } else false }
+        d.show(); url.requestFocus()
+    }
+
+    /** Hold a category: yours can be changed, the site's can be kept at the front. */
+    private fun categoryMenu(c: Scraper.Category) {
+        val word = c.url.startsWith(SiteCats.WORD)
+        val s = IconSheet(this, true).head(c.name, if (word) "Search on this site" else c.url, "", "")
+        if (isMine(c)) {
+            s.add(R.drawable.ic_edit, "Edit", "") { editCategory(c) }
+            if (mine.firstOrNull()?.url != c.url) s.add(R.drawable.ic_sort, "Move to the front", "") { saveMine(listOf(c) + mine.filter { it.url != c.url }) }
+            s.danger(R.drawable.ic_delete, "Remove", "") { saveMine(mine.filter { it.url != c.url }) }
+        } else s.add(R.drawable.ic_sort, "Keep at the front", "Right after Home") { saveMine(mine + c) }
+        s.show()
+    }
 
     /** Swipe the grid sideways: the next or previous category opens, like tabs. */
     private fun swipeCategory(dir: Int) {
         val items = chipItems()
-        if (items.size < 2 || searchQuery != null) return
-        val cur = items.indexOfFirst { it.url.trimEnd('/') == listUrl.trimEnd('/') }.coerceAtLeast(0)
+        if (items.size < 2 || searchQuery != null && !chosen.startsWith(SiteCats.WORD)) return
+        val cur = items.indexOfFirst { it.url.trimEnd('/') == chosen.trimEnd('/') }.coerceAtLeast(0)
         val next = cur + dir
         if (next !in items.indices) return
         val w = grid.width.toFloat().coerceAtLeast(1f)
@@ -235,6 +308,7 @@ class SiteActivity : AppCompatActivity() {
         IconSheet(this, true).head(titleView.text.toString(), Scraper.host(siteUrl), com.rex.iptv.web.core.Probe.origin(siteUrl) + "/favicon.ico", siteUrl)
             .add(R.drawable.ic_home, "Home page", "") { start(siteUrl) }
             .add(R.drawable.ic_l_globe, "Open in browser", "") { openBrowser(listUrl.ifEmpty { siteUrl }) }
+            .add(R.drawable.ic_add, "Add category", "A page of this site, or a word to look for") { editCategory(null) }
             .add(R.drawable.ic_movie, "Hide clips under 1 min", if (Prefs.hideShort(this)) "On" else "Off") { Prefs.setHideShort(this, !Prefs.hideShort(this)); refilter() }
             .add(R.drawable.ic_list, "Ask which source", if (Prefs.askSource(this)) "On" else "Off") { Prefs.setAskSource(this, !Prefs.askSource(this)) }
             .add(R.drawable.ic_shield, "Ad block", if (com.rex.iptv.AdFilter.enabled) "On" else "Off") { com.rex.iptv.AdFilter.showSettings(this) { } }
@@ -304,7 +378,7 @@ class SiteActivity : AppCompatActivity() {
                 rendered = r to rc
             }
         }
-        page = withContext(Dispatchers.IO) { try { net.get(url) } catch (_: Exception) { null } }
+        page = withContext(Dispatchers.IO) { try { net.get(url) } catch (_: Throwable) { null } }
         var cards = page?.let { p -> withContext(Dispatchers.Default) { Scraper.parseListing(p.body, p.url) } } ?: emptyList()
         // what the plain page already gave is shown at once; the hidden browser adds the rest
         if (cards.size < enough && cards.isNotEmpty() && page != null && !Web.isChallenge(page)) early?.invoke(cards)
@@ -319,6 +393,7 @@ class SiteActivity : AppCompatActivity() {
     }
 
     private fun start(url: String) {
+        if (url.startsWith(SiteCats.WORD)) { showChips(url); search(url.removePrefix(SiteCats.WORD)); return }
         job?.cancel()
         stopFinder()
         finderDone = false
@@ -342,16 +417,16 @@ class SiteActivity : AppCompatActivity() {
         val prov = provider
         if (prov != null) {
             if (cats.isEmpty()) { cats = prov.categories(siteUrl); showChips(url) }
-            job = lifecycleScope.launch {
+            job = lifecycleScope.launch(App.safe) {
                 val net = App.net(this@SiteActivity)
-                val p = withContext(Dispatchers.IO) { try { prov.page(net, url, "") } catch (_: Exception) { null } }
+                val p = withContext(Dispatchers.IO) { try { prov.page(net, url, "") } catch (_: Throwable) { null } }
                 loading = false
                 refresh.isRefreshing = false
                 if (p == null) {
                     if (!(keepShown && all.isNotEmpty())) showStatus("The site didn't answer. Check your connection.", false, "Open site") { openBrowser(url) }
                     return@launch
                 }
-                if (keepShown) { val cached = ArrayList(all); all.clear(); shown.clear(); seen.clear(); add(p.cards); add(cached) } else add(p.cards)
+                if (keepShown) { val cached = ArrayList(all); all.clear(); seen.clear(); add(p.cards); add(cached) } else add(p.cards)
                 cursor = p.next
                 saveCache(url)
                 if (shown.isEmpty()) showStatus("No videos here.", false) else showStatus(null, false)
@@ -359,7 +434,7 @@ class SiteActivity : AppCompatActivity() {
             }
             return
         }
-        job = lifecycleScope.launch {
+        job = lifecycleScope.launch(App.safe) {
             val (page, cards) = fetch(url, thorough = true, early = { if (!keepShown) add(it) })
             loading = false
             refresh.isRefreshing = false
@@ -374,12 +449,13 @@ class SiteActivity : AppCompatActivity() {
             if (url == siteUrl) loadCategories(page)
             showChips(url)
             val cachedCards = if (keepShown) ArrayList(all) else emptyList()
-            if (keepShown && cards.isNotEmpty()) { all.clear(); shown.clear(); seen.clear() }
-            collections = withContext(Dispatchers.Default) { try { Scraper.analyze(page.body, page.url).second } catch (_: Exception) { emptyList() } }
+            collections = withContext(Dispatchers.Default) { try { Scraper.analyze(page.body, page.url).second } catch (_: Throwable) { emptyList() } }
             // Four-letter number sites: the same website, only the number after '-' changes.
             // Pull every number off this first page and show those videos at the front at once.
             val numberCards = withContext(Dispatchers.Default) {
-                try { if (NumberTool.looksNumbered(page.body, page.url)) NumberTool.cards(page.body, page.url) else emptyList() } catch (_: Exception) { emptyList() } }
+                try { if (NumberTool.looksNumbered(page.body, page.url)) NumberTool.cards(page.body, page.url) else emptyList() } catch (_: Throwable) { emptyList() } }
+            // the old list goes and the new one comes in one step: the grid is never empty in between
+            if (keepShown && cards.isNotEmpty()) { all.clear(); seen.clear() }
             add(mergeCards(cards, numberCards)); if (cachedCards.isNotEmpty()) add(cachedCards)
             saveCache(url)
             nextUrl = withContext(Dispatchers.Default) { Scraper.nextPage(page.body, page.url, 1) }
@@ -398,9 +474,9 @@ class SiteActivity : AppCompatActivity() {
         loading = true
         val prov = provider
         if (prov != null) {
-            job = lifecycleScope.launch {
+            job = lifecycleScope.launch(App.safe) {
                 val net = App.net(this@SiteActivity)
-                val p = withContext(Dispatchers.IO) { try { prov.search(net, siteUrl, q, "") } catch (_: Exception) { null } }
+                val p = withContext(Dispatchers.IO) { try { prov.search(net, siteUrl, q, "") } catch (_: Throwable) { null } }
                 loading = false
                 if (p == null || p.cards.isEmpty()) { showStatus("No results.", false); return@launch }
                 searchQuery = q
@@ -410,12 +486,12 @@ class SiteActivity : AppCompatActivity() {
             }
             return
         }
-        job = lifecycleScope.launch {
+        job = lifecycleScope.launch(App.safe) {
             val net = App.net(this@SiteActivity)
-            val home = withContext(Dispatchers.IO) { try { net.get(siteUrl).body } catch (_: Exception) { null } }
+            val home = withContext(Dispatchers.IO) { try { net.get(siteUrl).body } catch (_: Throwable) { null } }
             val tries = Scraper.searchUrls(siteUrl, q, home)
             for (u in tries.take(6)) {
-                val p = withContext(Dispatchers.IO) { try { net.get(u) } catch (_: Exception) { null } } ?: continue
+                val p = withContext(Dispatchers.IO) { try { net.get(u) } catch (_: Throwable) { null } } ?: continue
                 if (p.code >= 400 && !Web.isChallenge(p)) continue
                 var cards = withContext(Dispatchers.Default) { Scraper.parseListing(p.body, p.url) }
                 var page: Page = p
@@ -473,7 +549,7 @@ class SiteActivity : AppCompatActivity() {
         if (finder?.isActive == true) return
         val target = listUrl
         val net = App.net(this)
-        finder = lifecycleScope.launch {
+        finder = lifecycleScope.launch(App.safe) {
             showFinding(true)
             val prov = provider
             if (prov != null) {
@@ -482,7 +558,7 @@ class SiteActivity : AppCompatActivity() {
                 while (isActive && cursor.isNotEmpty() && n < 80 && all.size < 4000) {
                     val c = cursor
                     val q = searchQuery
-                    val p = withContext(Dispatchers.IO) { try { if (q != null) prov.search(net, siteUrl, q, c) else prov.page(net, target, c) } catch (_: Exception) { null } }
+                    val p = withContext(Dispatchers.IO) { try { if (q != null) prov.search(net, siteUrl, q, c) else prov.page(net, target, c) } catch (_: Throwable) { null } }
                     if (p == null) break
                     val added = add(p.cards); showFinding(true)
                     cursor = if (p.next == c) "" else p.next
@@ -557,7 +633,7 @@ class SiteActivity : AppCompatActivity() {
             //    then the same category sorted other ways (newest, most viewed…)
             val cat = if (target != siteUrl) cats.firstOrNull { Related.key(it.url) == Related.key(target) } else null
             if (isActive && cat != null && all.size < 150) {
-                val tries = withContext(Dispatchers.Default) { try { Scraper.searchUrls(siteUrl, cat.name, null) } catch (_: Exception) { emptyList() } }
+                val tries = withContext(Dispatchers.Default) { try { Scraper.searchUrls(siteUrl, cat.name, null) } catch (_: Throwable) { emptyList() } }
                 for (u in tries.take(4)) {
                     if (!isActive || all.size >= 2000) break
                     if (!visited.add(u)) continue
@@ -601,11 +677,11 @@ class SiteActivity : AppCompatActivity() {
                 seeds.forEach { visited.add(it.page) }; opened += seeds.size
                 val results = seeds.map { seed ->
                     async(Dispatchers.IO) {
-                        val p = try { net.get(seed.page, target) } catch (_: Exception) { null }
+                        val p = try { net.get(seed.page, target) } catch (_: Throwable) { null }
                         if (p == null || p.code >= 400 || Web.isChallenge(p)) null
                         else {
-                            val rel = try { Scraper.related(p.body, p.url) } catch (_: Exception) { emptyList() }
-                            val cs = if (opened <= 40) try { Scraper.categories(p.body, p.url) } catch (_: Exception) { emptyList() } else emptyList()
+                            val rel = try { Scraper.related(p.body, p.url) } catch (_: Throwable) { emptyList() }
+                            val cs = if (opened <= 40) try { Scraper.categories(p.body, p.url) } catch (_: Throwable) { emptyList() } else emptyList()
                             rel to cs
                         }
                     }
@@ -650,11 +726,11 @@ class SiteActivity : AppCompatActivity() {
             opened += batch.size
             val results = coroutineScope { batch.map { seed ->
                 async(Dispatchers.IO) {
-                    val p = try { net.get(seed, target) } catch (_: Exception) { null }
+                    val p = try { net.get(seed, target) } catch (_: Throwable) { null }
                     if (p == null || p.code >= 400 || Web.isChallenge(p)) emptyList()
                     else {
-                        val nums = try { NumberTool.cards(p.body, p.url) } catch (_: Exception) { emptyList() }
-                        val rel = try { Scraper.related(p.body, p.url) } catch (_: Exception) { emptyList() }
+                        val nums = try { NumberTool.cards(p.body, p.url) } catch (_: Throwable) { emptyList() }
+                        val rel = try { Scraper.related(p.body, p.url) } catch (_: Throwable) { emptyList() }
                             .filter { NumberTool.seedId(it.page).isNotEmpty() }
                         // Normal cards keep their real title/picture; bare numbers fill the rest.
                         val byPage = LinkedHashMap<String, Card>()
@@ -695,17 +771,17 @@ class SiteActivity : AppCompatActivity() {
         while (url != null && n < 120 && all.size < 6000 && kotlin.coroutines.coroutineContext.isActive) {
             val u: String = url
             if (!visited.add("api:$u")) break
-            val p = withContext(Dispatchers.IO) { try { net.get(u, list, hdr) } catch (_: Exception) { null } } ?: break
+            val p = withContext(Dispatchers.IO) { try { net.get(u, list, hdr) } catch (_: Throwable) { null } } ?: break
             if (p.code >= 400) break
             val known = ArrayList(all)
             val cards = withContext(Dispatchers.Default) {
-                var l = try { com.rex.iptv.web.core.Deep.cardsFromAnswer(p.body, list) } catch (_: Exception) { emptyList() }
+                var l = try { com.rex.iptv.web.core.Deep.cardsFromAnswer(p.body, list) } catch (_: Throwable) { emptyList() }
                 // answers that only carry each video's number: its page is made the way the site's own links are
                 if (l.isEmpty() && !p.body.trimStart().startsWith("<")) try {
                     val j = org.json.JSONTokener(p.body).nextValue()
                     val s = numSpec ?: NumberTool.learn(j, known)
                     if (s != null) { l = NumberTool.cardsFromJson(j, s); if (l.isNotEmpty()) numSpec = s }
-                } catch (_: Exception) { }
+                } catch (_: Throwable) { }
                 l
             }
             if (cards.isEmpty()) break
@@ -722,7 +798,7 @@ class SiteActivity : AppCompatActivity() {
         val net = App.net(this)
         val D = com.rex.iptv.web.core.Deep
         var added = 0
-        val robots = withContext(Dispatchers.IO) { try { net.get(D.root(siteUrl) + "/robots.txt").takeIf { it.code < 400 }?.body } catch (_: Exception) { null } }
+        val robots = withContext(Dispatchers.IO) { try { net.get(D.root(siteUrl) + "/robots.txt").takeIf { it.code < 400 }?.body } catch (_: Throwable) { null } }
         val queue = ArrayDeque((robots?.let { D.sitemapsFromRobots(it, siteUrl) }.orEmpty()).ifEmpty { D.sitemapGuesses(siteUrl) })
         val pages = ArrayList<String>()
         var files = 0
@@ -730,7 +806,7 @@ class SiteActivity : AppCompatActivity() {
             val u = queue.removeFirst()
             if (!visited.add("map:$u")) continue
             files++
-            val p = withContext(Dispatchers.IO) { try { net.get(u, siteUrl, maxBytes = 12_000_000) } catch (_: Exception) { null } } ?: continue
+            val p = withContext(Dispatchers.IO) { try { net.get(u, siteUrl, maxBytes = 12_000_000) } catch (_: Throwable) { null } } ?: continue
             if (p.code >= 400 || !p.body.trimStart().startsWith("<")) continue
             val r = withContext(Dispatchers.Default) { D.sitemap(p.body, siteUrl) }
             r.children.take(6).forEach { queue.addLast(it) }
@@ -740,21 +816,21 @@ class SiteActivity : AppCompatActivity() {
         // plain sitemap pages that look like the site's video pages: read their picture and title, four at a time
         if (pages.isNotEmpty() && all.isNotEmpty()) {
             val shapes = all.groupingBy { Scraper.shapeOf(it.page) }.eachCount().entries.sortedByDescending { it.value }.take(2).map { it.key }.toSet()
-            val want = pages.filter { (Scraper.shapeOf(it) in shapes || Scraper.numericIdOf(it).isNotEmpty()) && Related.key(it) !in seen }.take(80)
+            val want = pages.filter { (Scraper.shapeOf(it) in shapes || Scraper.numericIdOf(it).isNotEmpty()) && keyOf(it) !in seen }.take(80)
             for (batch in want.chunked(4)) {
                 if (!kotlin.coroutines.coroutineContext.isActive) break
                 val cs = coroutineScope { batch.map { u -> async(Dispatchers.IO) {
-                    try { net.get(u, siteUrl).takeIf { it.code < 400 }?.let { D.pageCard(it.body, it.url) } } catch (_: Exception) { null }
+                    try { net.get(u, siteUrl).takeIf { it.code < 400 }?.let { D.pageCard(it.body, it.url) } } catch (_: Throwable) { null }
                 } }.awaitAll() }.filterNotNull()
                 added += add(cs); showFinding(true)
             }
         }
         // RSS / Atom feeds
-        val home = withContext(Dispatchers.IO) { try { net.get(siteUrl).body } catch (_: Exception) { null } }
+        val home = withContext(Dispatchers.IO) { try { net.get(siteUrl).body } catch (_: Throwable) { null } }
         for (f in D.feeds(home, siteUrl)) {
             if (!kotlin.coroutines.coroutineContext.isActive) break
             if (!visited.add("feed:$f")) continue
-            val p = withContext(Dispatchers.IO) { try { net.get(f, siteUrl) } catch (_: Exception) { null } } ?: continue
+            val p = withContext(Dispatchers.IO) { try { net.get(f, siteUrl) } catch (_: Throwable) { null } } ?: continue
             if (p.code >= 400 || !p.body.trimStart().startsWith("<")) continue
             added += add(withContext(Dispatchers.Default) { D.feed(p.body, siteUrl) }); showFinding(true)
         }
@@ -769,20 +845,20 @@ class SiteActivity : AppCompatActivity() {
         val add = more.filter { it.name.length >= 2 && names.add(it.name.lowercase()) && urls.add(Related.key(it.url)) && Related.key(it.url) != Related.key(siteUrl) }
         if (add.isEmpty() || cats.size >= 300) return
         cats = (cats + add).take(300)
-        showChips(listUrl)
+        showChips(if (chosen.startsWith(SiteCats.WORD)) chosen else listUrl)
     }
 
     /** Categories: from the home page, the site's own Categories page and the albums the list shows. */
     private fun loadCategories(home: Page) {
         catsJob?.cancel()
-        catsJob = lifecycleScope.launch {
+        catsJob = lifecycleScope.launch(App.safe) {
             val found = LinkedHashMap<String, Scraper.Category>()
             fun put(list: List<Scraper.Category>) { for (c in list) if (found.values.none { it.url == c.url }) found.putIfAbsent(c.name.lowercase(), c) }
-            put(withContext(Dispatchers.Default) { try { Scraper.categories(home.body, home.url) } catch (_: Exception) { emptyList() } })
-            cats = found.values.toList(); showChips(listUrl)
+            put(withContext(Dispatchers.Default) { try { Scraper.categories(home.body, home.url) } catch (_: Throwable) { emptyList() } })
+            cats = found.values.toList(); showChips(if (chosen.startsWith(SiteCats.WORD)) chosen else listUrl)
             val found0 = withContext(Dispatchers.Default) { Scraper.categoriesPage(home.body, home.url) }
             // sites that hide their Categories link: try the usual addresses too
-            val root = try { java.net.URI(home.url).let { "${it.scheme}://${it.host}" } } catch (_: Exception) { "" }
+            val root = try { java.net.URI(home.url).let { "${it.scheme}://${it.host}" } } catch (_: Throwable) { "" }
             val guesses = if (root.isEmpty() || found0.size >= 2) emptyList() else
                 listOf("/categories", "/categories/", "/tags", "/channels", "/genres", "/category").map { root + it }
             val pages = (found0 + guesses).distinctBy { it.trimEnd('/') }.take(6)
@@ -792,11 +868,11 @@ class SiteActivity : AppCompatActivity() {
                 val (vids, cols) = withContext(Dispatchers.Default) { Scraper.analyze(p.body, p.url) }
                 put(cols.map { Scraper.Category(it.title.replace(Regex("""\s*(\(\s*[\d,.]+\s*[kKmM]?\s*\)|\s\d[\d,.]*\s*[kKmM]?\s*(videos?|clips))\s*$""", RegexOption.IGNORE_CASE), "").trim().take(40), it.page) }
                     .filter { it.name.length >= 2 })
-                put(withContext(Dispatchers.Default) { try { Scraper.categories(p.body, p.url) } catch (_: Exception) { emptyList() } }
+                put(withContext(Dispatchers.Default) { try { Scraper.categories(p.body, p.url) } catch (_: Throwable) { emptyList() } }
                     .filter { c -> vids.none { it.page == c.url } })
             }
             cats = (found.values.toList() + cats.filter { c -> found.values.none { it.url == c.url || it.name.equals(c.name, true) } }).take(300)
-            showChips(listUrl)
+            showChips(if (chosen.startsWith(SiteCats.WORD)) chosen else listUrl)
             saveCache(siteUrl)
         }
     }
@@ -804,13 +880,14 @@ class SiteActivity : AppCompatActivity() {
     private fun add(cards: List<Card>): Int {
         var n = 0
         var better = false
-        for (c in cards) if (seen.add(Related.key(c.page))) { all.add(c); n++ }
+        for (c in cards) { val k = keyOf(c.page); val i = seen[k]
+            if (i == null) { seen[k] = all.size; all.add(c); n++ }
             else if (!NumberTool.isBare(c.title)) { // known only by its number or without a picture: now it has a name
-                val k = Related.key(c.page)
-                val i = all.indexOfFirst { (NumberTool.isBare(it.title) || it.thumb.isEmpty() && c.thumb.isNotEmpty()) && Related.key(it.page) == k }
-                if (i >= 0) { val o = all[i]; val m = o.copy(title = if (NumberTool.isBare(o.title)) c.title else o.title, thumb = o.thumb.ifEmpty { c.thumb }, durationSec = maxOf(o.durationSec, c.durationSec)); all[i] = m
+                val o = all.getOrNull(i)
+                if (o != null && (NumberTool.isBare(o.title) || o.thumb.isEmpty() && c.thumb.isNotEmpty())) { val m = o.copy(title = if (NumberTool.isBare(o.title)) c.title else o.title, thumb = o.thumb.ifEmpty { c.thumb }, durationSec = maxOf(o.durationSec, c.durationSec)); all[i] = m
                     val at = shown.indexOf(o); if (at >= 0) { shown[at] = m; grid.adapter?.notifyItemChanged(at) } else better = true }
             }
+        }
         if (n > 0 || better) refilter()
         return n
     }
@@ -842,7 +919,7 @@ class SiteActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        stopFinder()
+        stopFinder(); cacheIo.shutdown()
         super.onDestroy()
     }
 
@@ -852,6 +929,7 @@ class SiteActivity : AppCompatActivity() {
             .putExtra("page", c.page).putExtra("title", c.title).putExtra("thumb", c.thumb).putExtra("stream", c.stream).putExtra("referer", listUrl.ifEmpty { siteUrl }).putExtra("download", download))
     }
 
+    private var picW = 480
     inner class Adapter : RecyclerView.Adapter<Adapter.H>() {
         inner class H(v: View) : RecyclerView.ViewHolder(v) {
             val frame: View = v.findViewById(R.id.frame)
@@ -868,18 +946,21 @@ class SiteActivity : AppCompatActivity() {
             val inner = (p.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels) - p.paddingLeft - p.paddingRight
             val wpx = inner / cols - Ui.dp(this@SiteActivity, 12)
             h.frame.layoutParams.height = (wpx * 9 / 16)
+            picW = maxOf(120, wpx)
             h.frame.clipToOutline = true
             return h
         }
         override fun getItemCount() = shown.size
         override fun onBindViewHolder(h: H, i: Int) {
-            val c = shown[i]
+            val c = shown.getOrNull(i) ?: return
             h.title.text = c.title.ifEmpty { Scraper.host(c.page) }
             h.dur.visibility = if (c.durationSec > 0) View.VISIBLE else View.GONE
             h.dur.text = Stream.clock(c.durationSec)
             h.thumb.load(c.thumb) {
                 addHeader("Referer", listUrl.ifEmpty { siteUrl })
-                crossfade(true)
+                size(picW, picW * 9 / 16) // decoded no bigger than the card
+                allowRgb565(true)
+                crossfade(120)
             }
             h.fav.visibility = if (c.page in favs) View.VISIBLE else View.GONE
             h.itemView.setOnClickListener { play(c) }

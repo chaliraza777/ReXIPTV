@@ -51,7 +51,7 @@ object Scraper {
 
     fun host(url: String): String = try {
         (URI(url).host ?: "").lowercase().removePrefix("www.").removePrefix("m.")
-    } catch (_: Exception) { "" }
+    } catch (_: Throwable) { "" }
 
     /** Two hosts belong to the same site when they share the last two labels (or three for co.uk style). */
     fun sameSite(a: String, b: String): Boolean {
@@ -73,7 +73,7 @@ object Scraper {
         return try {
             val u = URI(base).resolve(h.replace(" ", "%20")).toString()
             u.substringBefore('#')
-        } catch (_: Exception) { "" }
+        } catch (_: Throwable) { "" }
     }
 
     fun parseDuration(text: String): Int {
@@ -155,7 +155,7 @@ object Scraper {
 
     /** Shape of a link path: digits become #, long slugs become *, so all video pages of a site share one key. */
     fun shapeOf(url: String): String {
-        val path = try { URI(url).rawPath ?: "" } catch (_: Exception) { "" }
+        val path = try { URI(url).rawPath ?: "" } catch (_: Throwable) { "" }
         val segs = path.split('/').filter { it.isNotEmpty() }
         if (segs.isEmpty()) return "/"
         val out = segs.mapIndexed { i, s ->
@@ -168,7 +168,7 @@ object Scraper {
                 else -> s.lowercase()
             }
         }
-        val q = try { URI(url).rawQuery } catch (_: Exception) { null }
+        val q = try { URI(url).rawQuery } catch (_: Throwable) { null }
         val qKeys = q?.split('&')?.map { it.substringBefore('=') }?.sorted()?.joinToString("&")
         return "/" + out.joinToString("/") + (if (qKeys.isNullOrEmpty()) "" else "?$qKeys") + "|${segs.size}"
     }
@@ -186,13 +186,13 @@ object Scraper {
      * (the same patterns the first version used for numbered sites). Empty when none.
      */
     fun numericIdOf(url: String): String {
-        val path = try { URI(url).rawPath ?: "" } catch (_: Exception) { "" }
+        val path = try { URI(url).rawPath ?: "" } catch (_: Throwable) { "" }
         for (r in NUM_ID) r.find(path)?.let { return it.groupValues[1] }
         return ""
     }
 
     private fun hasVideoWord(url: String): Boolean {
-        val path = try { URI(url).rawPath ?: "" } catch (_: Exception) { "" }
+        val path = try { URI(url).rawPath ?: "" } catch (_: Throwable) { "" }
         return path.lowercase().split('/').any { seg -> VIDEO_WORDS.contains(seg) || seg.startsWith("video") || seg.startsWith("watch") }
     }
 
@@ -203,7 +203,7 @@ object Scraper {
     }
 
     private fun hasNonVideoWord(url: String): Boolean {
-        val path = try { URI(url).rawPath ?: "" } catch (_: Exception) { "" }
+        val path = try { URI(url).rawPath ?: "" } catch (_: Throwable) { "" }
         return path.lowercase().split('/', '-', '_').any { it in NON_VIDEO_WORDS }
     }
 
@@ -222,7 +222,7 @@ object Scraper {
 
         // 1. Structured data (JSON-LD VideoObject / ItemList): exact titles, thumbnails, durations.
         for (s in doc.select("script[type=application/ld+json]")) {
-            try { jsonLdCards(s.data(), baseUrl, found) } catch (_: Exception) { }
+            try { jsonLdCards(s.data(), baseUrl, found) } catch (_: Throwable) { }
         }
 
         // 1b. Next.js / Nuxt page data: the full list often lives there even when
@@ -237,7 +237,7 @@ object Scraper {
                     stream = old.stream.ifEmpty { c.stream },
                 )
             }
-        } catch (_: Exception) { }
+        } catch (_: Throwable) { }
 
         // 2. Links with a thumbnail, grouped by URL shape.
         val raw = LinkedHashMap<String, Card>()
@@ -245,7 +245,7 @@ object Scraper {
             val href = abs(baseUrl, a.attr("href"))
             if (href.isEmpty() || !href.startsWith("http")) continue
             if (!sameSite(href, baseUrl)) continue
-            val path = try { URI(href).rawPath ?: "" } catch (_: Exception) { "" }
+            val path = try { URI(href).rawPath ?: "" } catch (_: Throwable) { "" }
             if (path.isEmpty() || path == "/") continue
             if (href.trimEnd('/') == baseUrl.trimEnd('/')) continue
             val box = cardBox(a, href, baseUrl)
@@ -300,7 +300,7 @@ object Scraper {
                 val href = abs(baseUrl, "/$id")
                 if (href.isNotEmpty() && !raw.containsKey(href)) raw[href] = Card(href, clean(e.attr("title")), imageOf(e, baseUrl), parseDuration(e.text()))
             }
-        } catch (_: Exception) { }
+        } catch (_: Throwable) { }
 
         // Group by URL shape; the biggest groups (weighted by cards that show a length) are the videos.
         val groups = raw.values.groupBy { shapeOf(it.page) }
@@ -396,13 +396,13 @@ object Scraper {
     fun guessPage(current: String, n: Int): String {
         // A watch page is not a list: /-0872287197041644/page/2 and /videos/<slug>/page/2 are inventions.
         if (numericIdOf(current).isNotEmpty()) return ""
-        val segs = try { (URI(current).rawPath ?: "").split('/').filter { it.isNotEmpty() } } catch (_: Exception) { emptyList() }
+        val segs = try { (URI(current).rawPath ?: "").split('/').filter { it.isNotEmpty() } } catch (_: Throwable) { emptyList() }
         if (segs.size == 2 && segs[0].lowercase() in VIDEO_WORDS && segs[1].length >= 6) return ""
         PAGE_IN_PATH.find(current)?.let { return current.replaceRange(it.range, "/page/$n/") }
         PAGE_IN_QUERY.find(current)?.let { return current.replaceRange(it.range, it.groupValues[1] + n) }
         val q = current.contains('?')
         if (!q) {
-            val path = try { URI(current).rawPath ?: "" } catch (_: Exception) { "" }
+            val path = try { URI(current).rawPath ?: "" } catch (_: Throwable) { "" }
             if (path.isNotEmpty() && path != "/" && PAGE_TAIL.containsMatchIn(path)) {
                 return current.replace(PAGE_TAIL, "/$n/")
             }
@@ -415,7 +415,7 @@ object Scraper {
     fun searchUrls(base: String, query: String, html: String?): List<String> {
         val q = java.net.URLEncoder.encode(query, "UTF-8")
         val qDash = query.trim().lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
-        val root = try { URI(base).let { "${it.scheme}://${it.host}" } } catch (_: Exception) { base.trimEnd('/') }
+        val root = try { URI(base).let { "${it.scheme}://${it.host}" } } catch (_: Throwable) { base.trimEnd('/') }
         val out = LinkedHashSet<String>()
         if (html != null) {
             val doc = Jsoup.parse(html, base)
@@ -456,7 +456,7 @@ object Scraper {
         fun add(a: Element, fromMenu: Boolean) {
             val u = abs(baseUrl, a.attr("href"))
             if (u.isEmpty() || !u.startsWith("http") || !sameSite(u, baseUrl) || u in videos) return
-            val path = try { URI(u).rawPath ?: "" } catch (_: Exception) { "" }
+            val path = try { URI(u).rawPath ?: "" } catch (_: Throwable) { "" }
             if (path.isEmpty() || path == "/" || u.trimEnd('/') == baseUrl.trimEnd('/')) return
             val name = clean(a.attr("title").ifEmpty { nameOf(a).ifEmpty { a.text() } }).replace(Regex("""\s*(\(\s*[\d,.]+\s*[kKmM]?\s*\)|\s\d[\d,.]*\s*[kKmM]?\s*(videos?|clips))\s*$""", RegexOption.IGNORE_CASE), "").trim()
             if (name.length < 2 || name.length > 40 || name.lowercase() in SKIP_NAV || parseDuration(name) > 0) return
@@ -484,7 +484,7 @@ object Scraper {
             val t = clean(a.text()).lowercase()
             val u = abs(baseUrl, a.attr("href"))
             if (u.isEmpty() || !sameSite(u, baseUrl)) continue
-            val path = try { URI(u).rawPath ?: "" } catch (_: Exception) { "" }
+            val path = try { URI(u).rawPath ?: "" } catch (_: Throwable) { "" }
             val last = path.lowercase().trim('/').substringAfterLast('/')
             if (t in setOf("categories", "all categories", "category", "tags", "all tags", "channels", "playlists", "albums", "genres", "collections") ||
                 last in setOf("categories", "category", "tags", "channels", "playlists", "albums", "genres", "collections")) out.add(u)

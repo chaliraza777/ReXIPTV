@@ -5,6 +5,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WebDeepTest {
+    @Test fun ownCategories() {
+        val u = { t: String -> SiteCats.make(t, "", "https://ex.com/")?.let { it.name + "|" + it.url } }
+        assertEquals("Cricket|search:cricket", u(" cricket ")); assertEquals("Food|https://ex.com/category/food", u("/category/food"))
+        assertEquals("Cute cats|https://ex.com/tag/cute-cats/", u("ex.com/tag/cute-cats/")); assertEquals("My list|https://ex.com/?s=a", u("https://ex.com/?s=a"))
+        assertNull(u("  ")); assertEquals("Mine", SiteCats.make("x y", "Mine", "https://ex.com/")!!.name)
+    }
     @Test fun robots() {
         val r = "User-agent: *\nDisallow: /x\nSitemap: https://ex.com/sitemap_index.xml\nsitemap: /video-sitemap.xml\nSitemap: https://other.com/s.xml"
         assertEquals(listOf("https://ex.com/sitemap_index.xml", "https://ex.com/video-sitemap.xml"), Deep.sitemapsFromRobots(r, "https://ex.com/"))

@@ -52,7 +52,7 @@ object JsUnpacker {
                 }
             }
             out.toString()
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             null
         }
     }
@@ -77,7 +77,7 @@ object JsUnpacker {
                     s.reversed().forEachIndexed { i, ch -> r += (radix.toDouble().pow(i) * (dict[ch] ?: return -1)).toInt() }
                     r
                 }
-            } catch (_: Exception) { -1 }
+            } catch (_: Throwable) { -1 }
         }
     }
 }

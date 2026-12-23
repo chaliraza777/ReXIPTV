@@ -19,7 +19,7 @@ object Probe {
                 "dash" -> dash(net, s)
                 else -> file(net, s)
             }
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             s.checked = false
             return s
         }
@@ -99,7 +99,7 @@ object Probe {
                 val du = u32(b, idx + 4 + 4 + 8 + 4)
                 if (ts > 0) (du / ts).toInt() else 0
             }
-        } catch (_: Exception) { 0 }
+        } catch (_: Throwable) { 0 }
     }
 
     private fun u32(b: ByteArray, o: Int): Long =
@@ -120,7 +120,7 @@ object Probe {
         return if (o.isEmpty()) mapOf("Accept" to "*/*") else mapOf("Accept" to "*/*", "Origin" to o)
     }
 
-    fun resolve(base: String, rel: String): String = try { URI(base).resolve(rel.trim()).toString() } catch (_: Exception) { rel }
+    fun resolve(base: String, rel: String): String = try { URI(base).resolve(rel.trim()).toString() } catch (_: Throwable) { rel }
 
-    fun origin(url: String): String = try { URI(url).let { "${it.scheme}://${it.host}" } } catch (_: Exception) { "" }
+    fun origin(url: String): String = try { URI(url).let { "${it.scheme}://${it.host}" } } catch (_: Throwable) { "" }
 }

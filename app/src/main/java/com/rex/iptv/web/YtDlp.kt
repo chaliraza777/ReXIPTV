@@ -92,7 +92,7 @@ object YtDlp {
         if (limitBps > 0) req.addOption("-r", limitBps.toString())
         req.addOption("--user-agent", ua?.takeIf { it.isNotBlank() } ?: App.net(c).userAgent)
         if (!referer.isNullOrEmpty()) { req.addOption("--referer", referer); req.addOption("--add-header", "Origin:" + com.rex.iptv.web.core.Probe.origin(referer)) }
-        val ck = try { CookieManager.getInstance().getCookie(url) } catch (_: Exception) { null }
+        val ck = try { CookieManager.getInstance().getCookie(url) } catch (_: Throwable) { null }
         if (!ck.isNullOrEmpty()) req.addOption("--add-header", "Cookie:$ck")
         val f = pool.submit(Callable { YoutubeDL.getInstance().execute(req, id) { p: Float, eta: Long, l: String -> progress.on(p, eta, l) } })
         try {
@@ -123,7 +123,7 @@ object YtDlp {
         req.addOption("--no-warnings")
         req.addOption("--no-check-certificates")
         req.addOption("--user-agent", App.net(c).userAgent)
-        val ck = try { CookieManager.getInstance().getCookie(url) } catch (_: Exception) { null }
+        val ck = try { CookieManager.getInstance().getCookie(url) } catch (_: Throwable) { null }
         if (!ck.isNullOrEmpty()) req.addOption("--add-header", "Cookie:$ck")
         val f = pool.submit(Callable { YoutubeDL.getInstance().execute(req, id) })
         return try {

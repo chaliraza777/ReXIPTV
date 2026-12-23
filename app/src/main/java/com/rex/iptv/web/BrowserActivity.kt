@@ -291,7 +291,7 @@ class BrowserActivity : AppCompatActivity() {
                 try {
                     val arr = org.json.JSONArray(org.json.JSONArray("[$res]").getString(0))
                     for (i in 0 until arr.length()) { val u = arr.optString(i); if (isMedia(u)) catchUrl(u, null) }
-                } catch (_: Exception) {}
+                } catch (_: Throwable) {}
             }
         } catch (_: Throwable) {}
     }
@@ -384,7 +384,7 @@ class BrowserActivity : AppCompatActivity() {
                 val o = org.json.JSONObject(org.json.JSONTokener(r).nextValue().toString())
                 val pic = o.optString("p"); if (pic.startsWith("http")) pageThumb = pic
                 open(o.optString("t"), pageThumb, o.optDouble("d", 0.0).toInt())
-            } catch (_: Exception) { open("", pageThumb, 0) }
+            } catch (_: Throwable) { open("", pageThumb, 0) }
         }
     }
 
@@ -536,7 +536,7 @@ class BrowserActivity : AppCompatActivity() {
         val age = System.currentTimeMillis() - (caughtAt[s.url] ?: 0L)
         if (age < 3 * 60_000L) { go(); return }
         probes.execute {
-            val ok = try { App.net(this).head(url, s.referer, 2048).third != -2L } catch (_: Exception) { false }
+            val ok = try { App.net(this).head(url, s.referer, 2048).third != -2L } catch (_: Throwable) { false }
             runOnUiThread {
                 if (isFinishing) return@runOnUiThread
                 if (ok) go() else {
@@ -552,7 +552,7 @@ class BrowserActivity : AppCompatActivity() {
 
     private fun playNow(s: Stream, url: String, title: String) {
         val page = web.url ?: pageNow
-        val cookie = try { CookieManager.getInstance().getCookie(url) } catch (_: Exception) { null }
+        val cookie = try { CookieManager.getInstance().getCookie(url) } catch (_: Throwable) { null }
         Library.addRecent(this, com.rex.iptv.web.core.Card(page, title, pageThumb, s.durationSec, url))
         Related.referer = page
         if (Related.siteCards.any { !Scraper.sameSite(it.page, page) }) Related.siteCards = emptyList()

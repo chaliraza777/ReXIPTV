@@ -12,7 +12,7 @@ import java.util.concurrent.TimeUnit
  * Finds the full video on a video page: page links, player iframes, known player hosts
  * (CloudStream-style extractors), then measures each link and keeps the long one.
  */
-class Resolver(private val net: Net, private val loadHtml: (String, String?) -> Page? = { u, r -> try { net.get(u, r) } catch (_: Exception) { null } }) {
+class Resolver(private val net: Net, private val loadHtml: (String, String?) -> Page? = { u, r -> try { net.get(u, r) } catch (_: Throwable) { null } }) {
 
     /** The video page itself, as read (for the related videos under the player). */
     @Volatile var mainPage: Page? = null
@@ -47,7 +47,7 @@ class Resolver(private val net: Net, private val loadHtml: (String, String?) -> 
         val pool = Executors.newFixedThreadPool(minOf(6, list.size))
         return try {
             val futures = list.take(16).map { s -> pool.submit(Callable { Probe.check(net, s) }) }
-            futures.mapNotNull { f -> try { f.get(25, TimeUnit.SECONDS) } catch (_: Exception) { null } }
+            futures.mapNotNull { f -> try { f.get(25, TimeUnit.SECONDS) } catch (_: Throwable) { null } }
         } finally {
             pool.shutdownNow()
         }

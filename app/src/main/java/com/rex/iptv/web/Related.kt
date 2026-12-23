@@ -21,6 +21,7 @@ object Related {
     /** The grid the user came from, kept for ranking when a page shows no related list of its own. */
     @JvmField var siteCards: List<Card> = emptyList()
 
+    private val HTTP = Regex("^https?://"); private val WWW = Regex("^(www\\d?|m)\\.")
     private var page = ""
     private var words: Set<String> = emptySet()
     private val pool = ArrayList<Card>()
@@ -46,7 +47,7 @@ object Related {
     @JvmStatic
     fun key(u: String): String {
         val s = u.substringBefore('#').trim().lowercase()
-            .replaceFirst(Regex("^https?://"), "").replaceFirst(Regex("^(www\\d?|m)\\."), "")
+            .replaceFirst(HTTP, "").replaceFirst(WWW, "")
         val path = s.substringBefore('?').trimEnd('/')
         val q = s.substringAfter('?', "").split('&')
             .filter { it.isNotEmpty() && !it.startsWith("utm_") && !it.startsWith("ref=") && !it.startsWith("from=") }.sorted()
@@ -69,7 +70,7 @@ object Related {
         listUrl = referer.takeIf { it.startsWith("http") && Scraper.sameSite(it, pageUrl) } ?: pageUrl
         listHtml = ""; listNo = 0; listMisses = 0
         harvested.add(key(pageUrl))
-        if (pageHtml != null) try { add(Scraper.related(pageHtml, pageUrl)) } catch (_: Exception) { }
+        if (pageHtml != null) try { add(Scraper.related(pageHtml, pageUrl)) } catch (_: Throwable) { }
         add(siteCards.sortedByDescending { (Scraper.words(it.title) intersect words).size })
         cards = pool.take(40)
         return cards
@@ -140,7 +141,7 @@ object Related {
                     }
                     if (added > 0) return added
                 }
-            } catch (_: Exception) { }
+            } catch (_: Throwable) { }
         }
         // the list the user came from, page after page
         for (attempt in 0 until 5) {
@@ -160,7 +161,7 @@ object Related {
                     a
                 }
                 if (added > 0) return added
-            } catch (_: Exception) { synchronized(this) { listMisses++ } }
+            } catch (_: Throwable) { synchronized(this) { listMisses++ } }
         }
         return 0
     }

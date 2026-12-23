@@ -83,7 +83,7 @@ object StreamFinder {
 
     /** True when the link's own path says it is a preview, thumbnail clip, intro or ad. */
     fun looksPreview(url: String): Boolean {
-        val path = try { URI(url.replace(" ", "%20")).rawPath ?: url } catch (_: Exception) { url }.lowercase()
+        val path = try { URI(url.replace(" ", "%20")).rawPath ?: url } catch (_: Throwable) { url }.lowercase()
         val parts = path.split('/', '-', '_', '.').filter { it.isNotEmpty() }
         return parts.any { it in PREVIEW_WORDS }
     }
@@ -131,7 +131,7 @@ object StreamFinder {
                     o.optString("contentUrl").takeIf { it.isNotEmpty() }?.let { add(it, "Page") }
                     o.optString("embedUrl").takeIf { it.isNotEmpty() }?.let { iframes.add(Scraper.abs(pageUrl, it)) }
                 }
-            } catch (_: Exception) { }
+            } catch (_: Throwable) { }
         }
         for (m in doc.select("meta[property~=og:video(:url|:secure_url)?$], meta[name=twitter:player:stream], meta[itemprop=contentUrl]")) {
             val c = m.attr("content")
@@ -151,7 +151,7 @@ object StreamFinder {
         // text scan below cannot see, with their heights. Background only.
         try {
             for (s in FrameworkData.streams(doc, pageUrl)) add(s.url, s.source, s.height, s.durationSec)
-        } catch (_: Exception) { }
+        } catch (_: Throwable) { }
 
         // Script text: plain links, player setups, packed players.
         val text = unescape(html) + "\n" + unescape(JsUnpacker.unpackAll(html))

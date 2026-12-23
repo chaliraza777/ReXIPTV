@@ -24,6 +24,8 @@ import org.json.JSONObject
 object App {
     @Volatile private var net: Net? = null
     private var started = false
+    /** A fault while looking for videos ends that search, never the app; the reason is kept for the next start. */
+    val safe = kotlinx.coroutines.CoroutineExceptionHandler { _, e -> android.util.Log.w("ReXWeb", "search stopped", e) }
 
     @JvmStatic fun net(c: Context): Net = net ?: synchronized(this) {
         net ?: run {
@@ -71,7 +73,7 @@ object WebCookies : CookieJar {
     }
 
     override fun loadForRequest(url: HttpUrl): List<Cookie> {
-        val raw = try { CookieManager.getInstance().getCookie(url.toString()) } catch (_: Exception) { null } ?: return emptyList()
+        val raw = try { CookieManager.getInstance().getCookie(url.toString()) } catch (_: Throwable) { null } ?: return emptyList()
         return raw.split(';').mapNotNull { Cookie.parse(url, it.trim()) }
     }
 }
@@ -83,7 +85,7 @@ object Sites {
 
     @JvmStatic fun all(c: Context): MutableList<Site> {
         val raw = c.getSharedPreferences("rex_web", Context.MODE_PRIVATE).getString(KEY, "[]") ?: "[]"
-        val a = try { JSONArray(raw) } catch (_: Exception) { JSONArray() }
+        val a = try { JSONArray(raw) } catch (_: Throwable) { JSONArray() }
         return (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { Site(it.optString("n"), it.optString("u")) }.toMutableList()
     }
 

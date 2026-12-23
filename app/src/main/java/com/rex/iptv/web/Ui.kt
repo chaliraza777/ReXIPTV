@@ -20,8 +20,8 @@ object Ui {
 
     private fun load(c: Context) {
         if (reg != null) return
-        reg = try { Typeface.createFromAsset(c.assets, "fonts/regular.ttf") } catch (_: Exception) { Typeface.create("sans-serif", Typeface.NORMAL) }
-        bold = try { Typeface.createFromAsset(c.assets, "fonts/bold.ttf") } catch (_: Exception) { Typeface.create("sans-serif", Typeface.BOLD) }
+        reg = try { Typeface.createFromAsset(c.assets, "fonts/regular.ttf") } catch (_: Throwable) { Typeface.create("sans-serif", Typeface.NORMAL) }
+        bold = try { Typeface.createFromAsset(c.assets, "fonts/bold.ttf") } catch (_: Throwable) { Typeface.create("sans-serif", Typeface.BOLD) }
     }
 
     /** The ReX IPTV font (Plus Jakarta Sans) on every text in [v]. */

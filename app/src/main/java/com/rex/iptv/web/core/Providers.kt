@@ -49,7 +49,7 @@ object Dailymotion : Provider {
     fun apiUrl(listUrl: String, page: Int, search: String? = null): String {
         val base = "fields=$FIELDS&limit=48&page=$page&family_filter=false"
         if (search != null) return "$API/videos?$base&search=${URLEncoder.encode(search, "UTF-8")}&sort=relevance"
-        val u = try { URI(listUrl) } catch (_: Exception) { null }
+        val u = try { URI(listUrl) } catch (_: Throwable) { null }
         val q = u?.rawQuery.orEmpty()
         val path = u?.rawPath.orEmpty().trim('/')
         return when {
@@ -110,7 +110,7 @@ object Reddit : Provider {
     override fun handles(url: String) = Scraper.host(url).let { it == "reddit.com" || it.endsWith(".reddit.com") || it == "old.reddit.com" }
 
     private fun sub(url: String): String {
-        val path = try { URI(url).rawPath.orEmpty() } catch (_: Exception) { "" }
+        val path = try { URI(url).rawPath.orEmpty() } catch (_: Throwable) { "" }
         return Regex("""/(r|user|u)/([^/]+)""").find(path)?.let { "/${it.groupValues[1]}/${it.groupValues[2]}" } ?: "/r/videos"
     }
 
@@ -122,7 +122,7 @@ object Reddit : Provider {
 
     fun apiUrl(listUrl: String, after: String, search: String? = null): String {
         val s = sub(listUrl)
-        val q = try { URI(listUrl).rawQuery.orEmpty() } catch (_: Exception) { "" }
+        val q = try { URI(listUrl).rawQuery.orEmpty() } catch (_: Throwable) { "" }
         val sortRaw = q.substringAfter("rex=", "hot").ifEmpty { "hot" }
         val sort = sortRaw.substringBefore('&')
         val t = if (sortRaw.contains("t=")) "&t=" + sortRaw.substringAfter("t=").substringBefore('&') else ""

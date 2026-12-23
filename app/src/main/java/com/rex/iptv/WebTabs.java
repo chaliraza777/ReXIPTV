@@ -50,7 +50,7 @@ final class WebTabs {
         grid=new RecyclerView(a); grid.setClipToPadding(false); grid.setPadding(a.dp(10),0,a.dp(10),a.dp(12));
         int w=a.getResources().getConfiguration().screenWidthDp;
         grid.setLayoutManager(new GridLayoutManager(a,which==SITES?(w>=900?6:w>=600?4:3):(w>=900?4:w>=600?3:2)));
-        grid.setAdapter(new Grid()); body.addView(grid,new FrameLayout.LayoutParams(-1,-1));
+        Smooth.on(grid); grid.setHasFixedSize(true); grid.setAdapter(new Grid()); body.addView(grid,new FrameLayout.LayoutParams(-1,-1));
         if(which==SITES){
             TextView add=a.goldButton("+  Add website"); add.setOnClickListener(v->edit(-1,null));
             LinearLayout.LayoutParams al=new LinearLayout.LayoutParams(-1,a.dp(48)); al.setMargins(a.dp(16),a.dp(8),a.dp(16),a.dp(12)); col.addView(add,al);

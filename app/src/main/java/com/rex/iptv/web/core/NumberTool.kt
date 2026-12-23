@@ -54,7 +54,7 @@ object NumberTool {
 
     /** The changing number in an address like /-0872287197041644 (empty when there is none). */
     fun seedId(url: String): String {
-        val path = try { URI(url).rawPath ?: "" } catch (_: Exception) { "" }
+        val path = try { URI(url).rawPath ?: "" } catch (_: Throwable) { "" }
         Regex("""^/($NUM)(?:/[^/]*)?/?$""").find(path)?.let { return it.groupValues[1] }
         Regex("""(?i)^/video($NUM)/?$""").find(path)?.let { return it.groupValues[1] }
         return ""
@@ -64,7 +64,7 @@ object NumberTool {
 
     /** Same website, new number: keep the site's own address shape, swap only the number. */
     fun pageFor(baseUrl: String, id: String): String {
-        val u = try { URI(baseUrl) } catch (_: Exception) { return "" }
+        val u = try { URI(baseUrl) } catch (_: Throwable) { return "" }
         val scheme = u.scheme ?: "https"
         val host = u.host ?: return ""
         val port = if (u.port > 0) ":${u.port}" else ""
@@ -77,7 +77,7 @@ object NumberTool {
     }
 
     fun origin(url: String): String {
-        val u = try { URI(url) } catch (_: Exception) { return "" }
+        val u = try { URI(url) } catch (_: Throwable) { return "" }
         val host = u.host ?: return ""
         val port = if (u.port > 0) ":${u.port}" else ""
         return "${u.scheme ?: "https"}://$host$port"
@@ -113,7 +113,7 @@ object NumberTool {
             else ""
             val title = TITLE.find(near)?.groupValues?.get(1)
                 ?.replace(Regex("""\\u[0-9a-fA-F]{4}""")) { m ->
-                    try { m.value.substring(2).toInt(16).toChar().toString() } catch (_: Exception) { "" }
+                    try { m.value.substring(2).toInt(16).toChar().toString() } catch (_: Throwable) { "" }
                 }?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
             val thumbRaw = THUMB.find(near)?.groupValues?.get(1).orEmpty()
             val thumb = if (thumbRaw.isEmpty()) "" else Scraper.abs(baseUrl, thumbRaw)
@@ -168,7 +168,7 @@ object NumberTool {
     fun learn(json: Any?, known: List<Card>): Spec? {
         class P(val sign: String, val zeros: String, val digits: String, val card: Card)
         val parts = known.mapNotNull { c ->
-            val u = try { URI(c.page) } catch (_: Exception) { return@mapNotNull null }
+            val u = try { URI(c.page) } catch (_: Throwable) { return@mapNotNull null }
             PAGE_PARTS.find(u.rawPath ?: "")?.let { P(it.groupValues[1], it.groupValues[2], it.groupValues[3], c) }
         }
         if (parts.size < 2) return null
@@ -251,7 +251,7 @@ object NumberTool {
      * ([prefix] as learned from the site's links). The page gives a fresh link when this one has expired.
      */
     fun pageForStream(stream: String, prefix: String = "-0"): String {
-        val u = try { URI(stream.substringBefore('#')) } catch (_: Exception) { return "" }
+        val u = try { URI(stream.substringBefore('#')) } catch (_: Throwable) { return "" }
         val d = Regex("""/(\d{10,})\.(?:mp4|m3u8|webm|mpd)[^/]*$""").find(u.rawPath ?: "")?.groupValues?.get(1) ?: return ""
         val p = Scraper.host(stream).split('.')
         if (p.size < 2) return ""
@@ -261,7 +261,7 @@ object NumberTool {
 
     /** "-0" for a site whose pages look like /-0872287197041644 (empty when the cards are not numbered). */
     fun prefixOf(cards: List<Card>): String {
-        val f = cards.mapNotNull { c -> PAGE_PARTS.find(try { URI(c.page).rawPath ?: "" } catch (_: Exception) { "" })?.let { it.groupValues[1] + it.groupValues[2] } }
+        val f = cards.mapNotNull { c -> PAGE_PARTS.find(try { URI(c.page).rawPath ?: "" } catch (_: Throwable) { "" })?.let { it.groupValues[1] + it.groupValues[2] } }
         return f.groupingBy { it }.eachCount().maxByOrNull { it.value }?.takeIf { it.value >= 2 }?.key.orEmpty()
     }
 

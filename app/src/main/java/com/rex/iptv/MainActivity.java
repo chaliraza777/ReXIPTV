@@ -193,6 +193,7 @@ public class MainActivity extends Activity {
 
     // ================= NAV =================
     void go(String t){
+        int was=TABS.indexOf(tab), now=TABS.indexOf(t); tabDir=was<0||now<0||was==now?0:now>was?1:-1;
         tab=t; stack.clear(); drawNav();
         switch(t){
             case "live": push(()->showCats("live")); break;
@@ -210,8 +211,7 @@ public class MainActivity extends Activity {
         if(sc.view==null||!sc.keep){ sc.build.run(); return; }
         if(dlListener!=null){ Downloads.get(this).removeListener(dlListener); dlListener=null; }
         if(sc.view.getParent() instanceof ViewGroup) ((ViewGroup)sc.view.getParent()).removeView(sc.view);
-        webTab=null; int old=content.getChildCount(); content.addView(sc.view,new FrameLayout.LayoutParams(-1,-1)); if(old>0) content.removeViews(0,old);
-        animateIn(sc.view,-1); lastShown=sc; shownDepth=stack.size();
+        webTab=null; swapIn(sc.view,-1); lastShown=sc; shownDepth=stack.size();
         onDataChanged=sc.onData;
         if(sc.ver!=dataVer&&onDataChanged!=null) onDataChanged.run();
     }
@@ -220,7 +220,9 @@ public class MainActivity extends Activity {
         String look=GOLD+"|"+MUT+"|"+uiTextScale;
         if(look.equals(navLook)&&navBar.getChildCount()>0){ // only the colours change: the bar itself stays (no blink)
             for(int i=0;i<navBar.getChildCount();i++){ LinearLayout b=(LinearLayout)navBar.getChildAt(i); boolean on=tab.equals(b.getTag());
-                ((ImageView)b.getChildAt(0)).setColorFilter(on?GOLD:MUT); TextView t=(TextView)b.getChildAt(1); t.setTextColor(on?GOLD:MUT); t.setTypeface(on?BOLD:REG); }
+                ((ImageView)b.getChildAt(0)).setColorFilter(on?GOLD:MUT); TextView t=(TextView)b.getChildAt(1); t.setTextColor(on?GOLD:MUT); t.setTypeface(on?BOLD:REG);
+                View ic=b.getChildAt(0); ic.animate().cancel(); ic.setScaleX(1f); ic.setScaleY(1f);
+                if(on&&tabDir!=0&&!LOW){ ic.setScaleX(0.7f); ic.setScaleY(0.7f); ic.animate().scaleX(1f).scaleY(1f).setDuration(260).setInterpolator(new android.view.animation.OvershootInterpolator(2.2f)).start(); } }
             return; }
         navLook=look; navBar.removeAllViews();
         String[][] items={{"home","Home"},{"live","Live TV"},{"movie","Movies"},{"series","Series"},{"downloads","Downloads"}};
@@ -236,20 +238,30 @@ public class MainActivity extends Activity {
         }
     }
     Screen lastShown; int shownDepth=0;
-    /** dir 1 = deeper (slides from the right), -1 = back (from the left), 0 = another tab: there at once, nothing blinks. */
-    void animateIn(View v,int dir){
-        v.animate().cancel();
-        if(LOW||dir==0){ v.setAlpha(1f); v.setTranslationX(0); return; }
-        v.setAlpha(0.6f); v.setTranslationX(dir*dp(22));
-        v.animate().alpha(1f).translationX(0).setDuration(200).setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+    static final List<String> TABS=java.util.Arrays.asList("home","live","movie","series","downloads"); int tabDir=0;
+    /** The open screen (an old one may still be fading away under it). */
+    View screenView(){ return content.getChildCount()==0?null:content.getChildAt(content.getChildCount()-1); }
+    /** Puts a screen in place. 1 = it glides in from the right, -1 = from the left, 0 = at once. The old one fades under it, so nothing blinks. */
+    void swapIn(View v,int dir){
+        View old=screenView(); if(old==v) old=null;
+        for(int i=content.getChildCount()-1;i>=0;i--){ View c=content.getChildAt(i); c.animate().cancel(); if(c!=old){ content.removeViewAt(i); still(c); } }
+        if(v.getParent() instanceof ViewGroup) ((ViewGroup)v.getParent()).removeView(v);
+        v.animate().cancel(); still(v); content.addView(v,new FrameLayout.LayoutParams(-1,-1));
+        if(old==null) return;
+        final View o=old; still(o);
+        if(LOW||dir==0){ content.removeView(o); return; }
+        v.setAlpha(0f); v.setTranslationX(dir*dp(36));
+        v.animate().alpha(1f).translationX(0).setDuration(220).setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f)).withLayer().start();
+        o.animate().alpha(0f).translationX(-dir*dp(20)).setDuration(140).withLayer().withEndAction(()->{ content.removeView(o); still(o); }).start();
     }
+    static void still(View v){ v.setAlpha(1f); v.setTranslationX(0); }
     void setScreen(View v){
         if(dlListener!=null){ Downloads.get(this).removeListener(dlListener); dlListener=null; }
         onDataChanged=null; webTab=null;
         // the new screen goes over the old one first, so the background never shows between them
-        int old=content.getChildCount(); content.addView(v,new FrameLayout.LayoutParams(-1,-1)); if(old>0) content.removeViews(0,old);
         Screen top0=stack.isEmpty()?null:stack.get(stack.size()-1);
-        if(top0!=lastShown){ animateIn(v,stack.size()>shownDepth?1:0); lastShown=top0; shownDepth=stack.size(); }
+        boolean other=top0!=lastShown; int dir=!other?0:stack.size()>1&&stack.size()>shownDepth?1:tabDir; tabDir=0;
+        swapIn(v,dir); if(other){ lastShown=top0; shownDepth=stack.size(); }
         if(!stack.isEmpty()){ Screen top=stack.get(stack.size()-1); top.view=v; top.ver=dataVer; }
     }
 
@@ -349,11 +361,11 @@ public class MainActivity extends Activity {
         if(idle<2500){ ui.removeCallbacks(homeLater); ui.postDelayed(homeLater,2600-idle); return; } // you are touching it: wait
         homeSig=sig;
         int y=0, page=0;
-        try{ if(content.getChildCount()>0&&content.getChildAt(0) instanceof ScrollView) y=content.getChildAt(0).getScrollY(); if(heroPager!=null) page=heroPager.getCurrentItem(); }catch(Throwable ignored){}
+        try{ if(screenView() instanceof ScrollView) y=screenView().getScrollY(); if(heroPager!=null) page=heroPager.getCurrentItem(); }catch(Throwable ignored){}
         showHome();
         final int fy=y, fp=page;
         try{ if(heroPager!=null&&fp>0&&heroPager.getAdapter()!=null&&fp<heroPager.getAdapter().getItemCount()) heroPager.setCurrentItem(fp,false); }catch(Throwable ignored){}
-        if(content.getChildCount()>0){ View v=content.getChildAt(0); v.animate().cancel(); v.setAlpha(1f); v.setTranslationX(0); v.post(()->v.scrollTo(0,fy)); }
+        if(screenView()!=null){ View v=screenView(); v.animate().cancel(); v.setAlpha(1f); v.setTranslationX(0); v.post(()->v.scrollTo(0,fy)); }
     }
     View hero(List<Core.Item> slides){
         FrameLayout box=new FrameLayout(this);
@@ -433,7 +445,7 @@ public class MainActivity extends Activity {
             all.setOnClickListener(v->{ tab=seeAllKind; drawNav(); stack.clear(); Screen cs=scr(()->showCats(seeAllKind)); stack.add(cs); push(()->showList(seeAllKind,"__new","New "+(seeAllKind.equals("movie")?"movies":"series"))); });
             head.addView(all); }
         col.addView(head);
-        RecyclerView rv=new RecyclerView(this);
+        RecyclerView rv=new RecyclerView(this); Smooth.on(rv);
         rv.setLayoutManager(new LinearLayoutManager(this,LinearLayoutManager.HORIZONTAL,false));
         rv.setPadding(dp(12),0,dp(12),0); rv.setClipToPadding(false);
         rv.setAdapter(new PosterAdapter(items,112,false));
@@ -525,7 +537,7 @@ public class MainActivity extends Activity {
         Core.sortCategoryRows(rows,store.pref("sort_cats","original"),pinned);
         for(int i=pinned;i<rows.size();i++) rows.get(i)[2]=fmtN(Integer.parseInt(rows.get(i)[2]));
         Set<String> locked=active==null?new HashSet<>():store.lockedCats(active.id,kind);
-        RecyclerView rv=new RecyclerView(this); rv.setLayoutManager(new LinearLayoutManager(this));
+        RecyclerView rv=new RecyclerView(this); Smooth.on(rv); rv.setLayoutManager(new LinearLayoutManager(this));
         rv.setPadding(dp(16),0,dp(16),dp(16)); rv.setClipToPadding(false);
         rv.setAdapter(new RecyclerView.Adapter<RecyclerView.ViewHolder>(){
             @Override public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup p,int t){
@@ -582,7 +594,7 @@ public class MainActivity extends Activity {
         setScreen(col);
     }
     View itemsView(String kind,List<Core.Item> items){
-        RecyclerView rv=new RecyclerView(this); rv.setClipToPadding(false);
+        RecyclerView rv=new RecyclerView(this); Smooth.on(rv); rv.setClipToPadding(false);
         if(kind.equals("live")){
             rv.setLayoutManager(new LinearLayoutManager(this));
             rv.setPadding(0,0,0,dp(16));
@@ -992,7 +1004,9 @@ public class MainActivity extends Activity {
             if(on) b.setBackground(round(GOLD,dp(13),0,0)); else b.setBackground(ripple());
             ImageView iv=new ImageView(this); iv.setImageResource(icons[i]); iv.setColorFilter(on?0xFF111111:MUT); b.addView(iv,new LinearLayout.LayoutParams(dp(18),dp(18)));
             TextView t=text(names[i],11,on?0xFF111111:MUT,true); t.setSingleLine(); t.setPadding(0,dp(4),0,0); b.addView(t,new LinearLayout.LayoutParams(-2,-2));
-            b.setOnClickListener(v->{ if(dlTab==k) return; dlTab=k; showDownloads(); });
+            b.setOnClickListener(v->{ if(dlTab==k) return; int d=k>dlTab?1:-1; dlTab=k; showDownloads();
+                if(!LOW&&screenView() instanceof ViewGroup){ ViewGroup g=(ViewGroup)screenView(); // the title and the tabs stay still, what is under them glides in
+                    for(int x=2;x<g.getChildCount();x++){ View c=g.getChildAt(x); c.setAlpha(0f); c.setTranslationX(d*dp(30)); c.animate().alpha(1f).translationX(0).setDuration(200).setInterpolator(new android.view.animation.DecelerateInterpolator()).start(); } } });
             bar.addView(b,new LinearLayout.LayoutParams(0,dp(50),1)); }
         LinearLayout.LayoutParams l=new LinearLayout.LayoutParams(-1,-2); l.setMargins(dp(16),0,dp(16),dp(12)); bar.setLayoutParams(l);
         return bar;
@@ -2314,7 +2328,7 @@ public class MainActivity extends Activity {
         for(int i=0;i<6;i++){ long t=from+i*30*60*1000L; TextView tt=text(sf.t(t),11,MUT,false); times.addView(tt,new LinearLayout.LayoutParams(0,-2,1)); }
         col.addView(times);
         FrameLayout box=new FrameLayout(this); col.addView(box,new LinearLayout.LayoutParams(-1,0,1));
-        RecyclerView rv=new RecyclerView(this); rv.setLayoutManager(new LinearLayoutManager(this)); rv.setPadding(0,0,0,dp(16)); rv.setClipToPadding(false);
+        RecyclerView rv=new RecyclerView(this); Smooth.on(rv); rv.setLayoutManager(new LinearLayoutManager(this)); rv.setPadding(0,0,0,dp(16)); rv.setClipToPadding(false);
         rv.setAdapter(new RecyclerView.Adapter<RecyclerView.ViewHolder>(){
             @Override public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup p,int t){
                 LinearLayout r=hbox(); r.setGravity(Gravity.CENTER_VERTICAL); r.setPadding(dp(8),dp(3),dp(8),dp(3));

@@ -18,7 +18,7 @@ import java.net.URI
 object Deep {
     data class MapResult(val cards: List<Card>, val pages: List<String>, val children: List<String>)
 
-    fun root(u: String): String = try { URI(u).let { "${it.scheme}://${it.host}" } } catch (_: Exception) { u.trimEnd('/') }
+    fun root(u: String): String = try { URI(u).let { "${it.scheme}://${it.host}" } } catch (_: Throwable) { u.trimEnd('/') }
 
     /** Sitemap addresses named in robots.txt. */
     fun sitemapsFromRobots(robots: String, base: String): List<String> =
@@ -38,7 +38,7 @@ object Deep {
             Jsoup.parse(html, base).select("link[rel=alternate][type~=(?i)rss|atom]").forEach {
                 val u = Scraper.abs(base, it.attr("href")); if (u.startsWith("http") && Scraper.sameSite(u, base)) out.add(u)
             }
-        } catch (_: Exception) { }
+        } catch (_: Throwable) { }
         val r = root(base)
         out.add("$r/feed"); out.add("$r/rss"); out.add("$r/feed.xml"); out.add("$r/rss.xml")
         return out.toList().take(5)
@@ -50,7 +50,7 @@ object Deep {
      * video ones first.
      */
     fun sitemap(xml: String, base: String): MapResult {
-        val doc = try { Jsoup.parse(xml, base, Parser.xmlParser()) } catch (_: Exception) { return MapResult(emptyList(), emptyList(), emptyList()) }
+        val doc = try { Jsoup.parse(xml, base, Parser.xmlParser()) } catch (_: Throwable) { return MapResult(emptyList(), emptyList(), emptyList()) }
         val children = doc.select("sitemapindex > sitemap > loc").map { it.text().trim() }
             .filter { it.startsWith("http") && Scraper.sameSite(it, base) }
             .sortedByDescending { c -> val l = c.lowercase(); (if (l.contains("video")) 4 else 0) + (if (l.contains("post") || l.contains("movie") || l.contains("clip")) 1 else 0) - (if (Regex("(tag|categor|author|page|user|image)").containsMatchIn(l)) 3 else 0) }
@@ -71,7 +71,7 @@ object Deep {
 
     /** RSS 2.0 / Atom items with a picture become cards. */
     fun feed(xml: String, base: String): List<Card> {
-        val doc = try { Jsoup.parse(xml, base, Parser.xmlParser()) } catch (_: Exception) { return emptyList() }
+        val doc = try { Jsoup.parse(xml, base, Parser.xmlParser()) } catch (_: Throwable) { return emptyList() }
         val out = ArrayList<Card>()
         val items = doc.select("item").ifEmpty { doc.select("entry") }
         for (it in items) {
@@ -96,7 +96,7 @@ object Deep {
 
     /** A video page's own card: og/twitter tags and JSON-LD (for sitemap pages without pictures). */
     fun pageCard(html: String, pageUrl: String): Card? {
-        val doc = try { Jsoup.parse(html, pageUrl) } catch (_: Exception) { return null }
+        val doc = try { Jsoup.parse(html, pageUrl) } catch (_: Throwable) { return null }
         fun meta(p: String) = (doc.selectFirst("meta[property=$p]") ?: doc.selectFirst("meta[name=$p]"))?.attr("content")?.trim().orEmpty()
         var thumb = meta("og:image").ifEmpty { meta("twitter:image") }
         var title = meta("og:title").ifEmpty { doc.title().trim() }
@@ -119,7 +119,7 @@ object Deep {
                 if (title.isEmpty()) title = v.optString("name")
                 if (thumb.isEmpty()) thumb = v.opt("thumbnailUrl").let { t -> if (t is JSONArray) t.optString(0) else t?.toString().orEmpty() }
                 if (dur == 0) dur = Scraper.isoDuration(v.optString("duration"))
-            } catch (_: Exception) { }
+            } catch (_: Throwable) { }
         }
         if (!isVideo || thumb.isEmpty()) return null
         return Card(pageUrl, title.ifEmpty { slugTitle(pageUrl) }, Scraper.abs(pageUrl, thumb), dur)
@@ -128,7 +128,7 @@ object Deep {
     private fun isMedia(u: String) = Regex("""(?i)\.(mp4|m3u8|mpd|webm|jpe?g|png|gif|webp)(\?|$)""").containsMatchIn(u)
 
     fun slugTitle(u: String): String {
-        val seg = try { URI(u).path.trimEnd('/').substringAfterLast('/') } catch (_: Exception) { "" }
+        val seg = try { URI(u).path.trimEnd('/').substringAfterLast('/') } catch (_: Throwable) { "" }
         val t = seg.substringBeforeLast('.').replace(Regex("[-_+]+"), " ").replace(Regex("""\b\d{5,}\b"""), "").trim()
         return t.replaceFirstChar { it.uppercase() }.ifEmpty { "Video" }
     }
@@ -145,7 +145,7 @@ object Deep {
     fun cardsFromAnswer(body: String, base: String): List<Card> {
         val t = body.trim()
         if (t.startsWith("<")) return Scraper.parseListing(t, base)
-        val j = try { org.json.JSONTokener(t).nextValue() } catch (_: Exception) { return emptyList() }
+        val j = try { org.json.JSONTokener(t).nextValue() } catch (_: Throwable) { return emptyList() }
         val out = LinkedHashMap<String, Card>()
         fun str(o: JSONObject, keys: List<String>): String {
             for (k in keys) { val v = o.opt(k); when (v) {
@@ -190,7 +190,7 @@ object Deep {
                     stream = old.stream.ifEmpty { c.stream },
                 )
             }
-        } catch (_: Exception) { }
+        } catch (_: Throwable) { }
         return out.values.toList()
     }
 

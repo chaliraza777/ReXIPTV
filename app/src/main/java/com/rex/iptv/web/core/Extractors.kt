@@ -34,7 +34,7 @@ object Extractors {
             "MixDrop" -> mixDrop(net, url, referer)
             else -> emptyList()
         }
-    } catch (_: Exception) { emptyList() }
+    } catch (_: Throwable) { emptyList() }
 
     private fun streamTape(net: Net, url: String, referer: String): List<Stream> {
         val page = net.get(url.replace("/v/", "/e/"), referer)

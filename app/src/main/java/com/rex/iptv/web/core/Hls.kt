@@ -42,7 +42,7 @@ object Hls {
     /** The site no longer serves the link (token expired). */
     class ExpiredException(val code: Int) : Exception(if (code > 0) "The video link expired (HTTP $code)" else "The site did not send the video list")
 
-    fun abs(base: String, ref: String): String = try { URL(URL(base), ref.trim()).toString() } catch (_: Exception) { ref.trim() }
+    fun abs(base: String, ref: String): String = try { URL(URL(base), ref.trim()).toString() } catch (_: Throwable) { ref.trim() }
 
     fun attr(line: String, key: String): String? {
         val m = Regex("""(?:^|[,:])$key=("([^"]*)"|[^,]*)""").find(line) ?: return null
@@ -147,7 +147,7 @@ object Hls {
         if (b.size == 16) return b
         val s = String(b, Charsets.ISO_8859_1).trim()
         if (Regex("^(0x)?[0-9a-fA-F]{32}$").matches(s)) { val h = s.removePrefix("0x"); return ByteArray(16) { i -> h.substring(i * 2, i * 2 + 2).toInt(16).toByte() } }
-        try { val d = Base64.getDecoder().decode(s); if (d.size == 16) return d } catch (_: Exception) { }
+        try { val d = Base64.getDecoder().decode(s); if (d.size == 16) return d } catch (_: Throwable) { }
         return null
     }
 
@@ -261,7 +261,7 @@ object Hls {
                         catch (t: Throwable) { failure.compareAndSet(null, t) }
                     })
                 }
-                for (f in fs) { try { f.get() } catch (_: Exception) { } }
+                for (f in fs) { try { f.get() } catch (_: Throwable) { } }
             } finally { pool.shutdownNow() }
             failure.get()?.let { throw it }
         }

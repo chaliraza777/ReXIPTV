@@ -1810,9 +1810,9 @@ public class Downloads {
                 ctx.getSystemService(Context.NOTIFICATION_SERVICE);
             if(nm==null) return;
             if(!hasActive()){
-                nm.cancel(DownloadService.NOTIF_ID);
-                try{ ctx.stopService(new Intent(ctx,DownloadService.class)); }
-                catch(Throwable ignored){}
+                // a service that is still starting ends itself in onStartCommand: stopping it now would close the app
+                if(DownloadService.up){ nm.cancel(DownloadService.NOTIF_ID);
+                    try{ ctx.stopService(new Intent(ctx,DownloadService.class)); }catch(Throwable ignored){} }
                 return;
             }
             nm.notify(DownloadService.NOTIF_ID,buildNotification(ctx));
@@ -1893,7 +1893,9 @@ public class Downloads {
         static final String CHANNEL="rex_downloads";
         static final int NOTIF_ID=4711;
         @Override public IBinder onBind(Intent i){ return null; }
+        static volatile boolean up=false;
         @Override public void onDestroy(){
+            up=false;
             try{ stopForeground(STOP_FOREGROUND_REMOVE); }catch(Throwable ignored){}
             super.onDestroy();
         }
@@ -1912,12 +1914,13 @@ public class Downloads {
                     startForeground(NOTIF_ID,d.buildNotification(this),
                         android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
                 else startForeground(NOTIF_ID,d.buildNotification(this));
+                up=true;
             }catch(Throwable ignored){}
             if(!d.hasActive()){
                 try{ stopForeground(STOP_FOREGROUND_REMOVE); }catch(Throwable ignored){}
                 stopSelf();
             }
-            return START_STICKY;
+            return START_NOT_STICKY;
         }
     }
 }
