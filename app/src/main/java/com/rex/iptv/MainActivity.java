@@ -1178,7 +1178,7 @@ public class MainActivity extends Activity {
         TextView state=text("",12,MUT,false); state.setMaxLines(2); state.setEllipsize(TextUtils.TruncateAt.END); l2.addView(state,new LinearLayout.LayoutParams(0,-2,1));
         TextView parts=text("",12,MUT,false); parts.setSingleLine(); parts.setPadding(dp(8),0,0,0); l2.addView(parts);
         TextView speed=text("",12,GOLD,true); speed.setSingleLine(); speed.setPadding(dp(10),0,0,0); l2.addView(speed);
-        if(run&&media&&!step){ TextView w=text("Watch",12,GOLD,true); w.setPadding(dp(12),dp(5),dp(12),dp(5)); w.setBackground(round((GOLD&0x00FFFFFF)|0x22000000,dp(12),0,0)); w.setOnClickListener(v->watchWhileDownloading(e));
+        if((run||dm.partly(e))&&!done&&media&&!step){ TextView w=text("Watch",12,GOLD,true); w.setPadding(dp(12),dp(5),dp(12),dp(5)); w.setBackground(round((GOLD&0x00FFFFFF)|0x22000000,dp(12),0,0)); w.setOnClickListener(v->watchWhileDownloading(e));
             LinearLayout.LayoutParams wl=new LinearLayout.LayoutParams(-2,-2); wl.leftMargin=dp(10); l2.addView(w,wl); }
         r.addView(l2);
         View[] u={size,speed,state,parts,line}; dlUi.put("d:"+e.id,u); dlTexts(e,u);
@@ -1219,15 +1219,15 @@ public class MainActivity extends Activity {
         Downloads dm=Downloads.get(this);
         boolean pieces=e.partProgress!=null&&!e.partProgress.isEmpty();
         long saved=pieces?(e.contig>=0?e.contig:MultiPart.contigOf(e.partProgress)):dm.fileLength(e);
-        boolean fromFile=saved>256*1024;
-        String u=fromFile?GrowServer.get(this).urlFor(e):null;
+        boolean parts=dm.partly(e)&&dm.hasParts(e), fromFile=parts||saved>256*1024;
+        String u=parts?GrowServer.get(this).partsUrl(e):fromFile?GrowServer.get(this).urlFor(e):null;
         if(u==null&&e.web()&&e.page.startsWith("http")){ // a website's link may have expired: found again from its page
             startActivity(new Intent(this,com.rex.iptv.web.FindActivity.class).putExtra("page",e.page).putExtra("title",e.title).putExtra("thumb",e.logo).putExtra("referer",e.referer)); return; }
         if(u==null){ u=Downloads.plainUrl(e.url); fromFile=false; }
         Intent in=new Intent(this,PlayerActivity.class);
         if(e.web()&&!e.page.isEmpty()) in.putExtra("page",e.page);
         in.putExtra("url",u); in.putExtra("title",e.title); in.putExtra("kind",e.kind);
-        if(fromFile&&Downloads.isHls(e.url)) in.putExtra("mime","ts");
+        if(fromFile&&Downloads.isHls(e.url)) in.putExtra("mime",parts?"hls":"ts");
         in.putExtra("key",e.key); in.putExtra("streamId",""); in.putExtra("logo",e.logo==null?"":e.logo);
         in.putExtra("playlistId",e.playlistId); in.putExtra("playlistName",e.playlistName);
         if(!fromFile&&e.userAgent!=null&&!e.userAgent.isEmpty()) in.putExtra("userAgent",e.userAgent);

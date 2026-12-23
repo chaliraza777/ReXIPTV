@@ -1525,7 +1525,7 @@ public class PlayerActivity extends Activity {
     // a video that waits and gets no data at all: the connection is opened again
     long stuckBuf=-1; int stuckTicks=0;
     void watchStall(){
-        if(player.getPlaybackState()!=Player.STATE_BUFFERING||!player.getPlayWhenReady()||!ready||localSrc||isLocalFile()){ stuckTicks=0; stuckBuf=-1; return; }
+        if(player.getPlaybackState()!=Player.STATE_BUFFERING||!player.getPlayWhenReady()||!ready||src==FILE||isLocalFile()){ stuckTicks=0; stuckBuf=-1; return; }
         long b=player.getBufferedPosition();
         if(b>stuckBuf+200||b<stuckBuf){ stuckBuf=b; stuckTicks=0; return; }
         if(++stuckTicks<25) return;
@@ -1560,26 +1560,33 @@ public class PlayerActivity extends Activity {
         },failCount<=1?300:Math.min(5000,1200L*failCount));
         return true;
     }
-    // the video is in Downloads: it plays from the phone, without the net
-    boolean localSrc=false, localBad=false; int savedPart=0;
-    String savedFile(String u){
-        if(localBad||catchup||!isVod()||key==null||u==null||!u.startsWith("http")||u.startsWith("http://127.")) return null;
-        Downloads dm=Downloads.get(this); Downloads.Entry e=dm.byKey(key);
-        return e!=null&&Downloads.DONE.equals(e.status)?dm.playUri(e):null;
+    // Where the video comes from: the net, a download that is not finished yet (saved parts from the phone,
+    // the rest from the net), or the finished file.
+    static final int NET=0, PART=1, FILE=2; int src=NET, savedPart=0; boolean partBad=false, fileBad=false;
+    boolean fromGrow(){ return url!=null&&url.startsWith("http://127."); }
+    Downloads.Entry download(){ return catchup||!isVod()||key==null||url==null||!url.startsWith("http")?null:Downloads.get(this).byKey(key); }
+    /** The best place on the phone for this video at this point (at: 0 to 1), or null; sets src. */
+    String onPhone(double at){
+        Downloads.Entry e=download(); if(e==null) return null; Downloads dm=Downloads.get(this);
+        if(Downloads.DONE.equals(e.status)){ String f=fileBad?null:dm.playUri(e); if(f!=null) src=FILE; return f; }
+        if(partBad||fromGrow()||dm.savedShare(e)<at+0.05) return null;
+        String u=dm.hasParts(e)?GrowServer.get(this).partsUrl(e):GrowServer.get(this).urlFor(e);
+        if(u!=null) src=PART;
+        return u;
     }
-    /** How much of this video is saved (of 1000). A download that ends while the video plays: it goes on from the file. */
-    int savedPart(){
-        if(localSrc) return 1000;
-        if(catchup||key==null||url==null||!url.startsWith("http")) return 0;
-        Downloads.Entry e=Downloads.get(this).byKey(key); if(e==null) return 0;
-        if(Downloads.DONE.equals(e.status)){
-            String f=savedFile(url); if(f==null) return 0;
-            localSrc=true; playGen++;
-            try{ player.setMediaItem(mediaItem(f),Math.max(0,player.getCurrentPosition())); player.prepare(); }catch(Throwable t){ localSrc=false; localBad=true; return 0; }
-            return 1000;
+    /** How much of this video is saved (of 1000). As soon as enough is saved, a playing video goes on from the phone. */
+    int savedPart(long pos,long dur){
+        if(src==FILE) return 1000;
+        Downloads.Entry e=download(); if(e==null) return 0;
+        if(Downloads.DONE.equals(e.status)||src==NET){
+            String f=onPhone(pos/(double)Math.max(1,dur));
+            if(f!=null){
+                playGen++;
+                try{ player.setMediaItem(mediaItem(f),Math.max(0,pos)); player.prepare(); }catch(Throwable t){ if(src==FILE) fileBad=true; else partBad=true; src=NET; return 0; }
+                if(src==FILE) return 1000;
+            }
         }
-        if(e.segmentsTotal>0) return (int)Math.min(1000,e.segmentsDone*1000L/e.segmentsTotal);
-        return e.total>0?(int)Math.min(1000,e.downloaded*1000/e.total):0;
+        return src==PART||fromGrow()?(int)(1000*Downloads.get(this).savedShare(e)):0;
     }
     void startProgressTick(){
         if(progressTick!=null) ui.removeCallbacks(progressTick);
@@ -1590,7 +1597,7 @@ public class PlayerActivity extends Activity {
                 watchStall();
                 if(dur>0){
                     int white=(int)Math.min(1000,player.getBufferedPosition()*1000/dur);
-                    if(tickCount%2==0||localSrc) savedPart=savedPart();
+                    if(tickCount%2==0) savedPart=savedPart(pos,dur);
                     seekBar.setSecondaryProgress(Math.max(white,savedPart)); // loaded, or already in Downloads
                     if(abB>0&&pos>=abB&&abA>=0){ player.seekTo(abA); pos=abA; }
                     if(stopAt>0&&System.currentTimeMillis()>=stopAt){ stopAt=0; player.pause(); showOverlay("Stop timer: paused"); }
@@ -1891,9 +1898,10 @@ public class PlayerActivity extends Activity {
             public void onTracksChanged(Tracks t){ if(pickedHeight>0&&!qualityForced) applyQuality(); }
             public void onPlayerError(PlaybackException e){
                 if(isFinishing()||isDestroyed()) return;
-                if(localSrc){ // the saved file does not open: from the net then
-                    localSrc=false; localBad=true; savedPart=0;
-                    try{ player.setMediaItem(mediaItem(url),Math.max(0,player.getCurrentPosition())); applyQuality(); player.prepare(); return; }catch(Throwable ignored){}
+                if(src!=NET){ // it does not go on from the phone: from the net then
+                    if(src==FILE) fileBad=true; else partBad=true;
+                    src=NET; savedPart=0; String other=onPhone(2);
+                    try{ player.setMediaItem(mediaItem(other!=null?other:url),Math.max(0,player.getCurrentPosition())); applyQuality(); player.prepare(); return; }catch(Throwable ignored){}
                 }
                 // live fell behind its window: jump back to the live edge
                 if(e.errorCode==PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW){
@@ -1977,7 +1985,7 @@ public class PlayerActivity extends Activity {
                 if(gen!=playGen||player==null||isFinishing()||isDestroyed()) return;
                 if(nu==null||nu.isEmpty()){ showError("The video's link ran out. Go back and open it again"); return; }
                 String kd=com.rex.iptv.web.core.Stream.Companion.kindOf(nu);
-                getIntent().putExtra("mime",kd.equals("hls")||kd.equals("dash")?kd:null); getIntent().putExtra("url",nu); url=nu;
+                getIntent().putExtra("mime",kd.equals("hls")||kd.equals("dash")?kd:null); getIntent().putExtra("url",nu); url=nu; if(src!=NET){ src=NET; partBad=true; savedPart=0; }
                 try{ player.setMediaItem(mediaItem(nu),at); applyQuality(); player.prepare(); } // paused or in the background meanwhile: it stays paused
                 catch(Throwable t){ showError("The video's link ran out. Go back and open it again"); }
             });
@@ -2046,7 +2054,7 @@ public class PlayerActivity extends Activity {
             store.setResume(key,0,resumeDur); resume=0; // finished: start over
         }
         try{
-            localBad=false; savedPart=0; String saved=savedFile(u); localSrc=saved!=null;
+            partBad=fileBad=false; savedPart=0; src=NET; String saved=onPhone(resume>5000&&resumeDur>0?resume/(double)resumeDur:0);
             if(saved!=null) player.setMediaItem(mediaItem(saved),resume>5000?resume:0L);
             else if(resume>5000) player.setMediaItem(mediaItem(u),resume);
             else if(isVod()) player.setMediaItem(mediaItem(u),0L); // from its start, also when the list has no end mark

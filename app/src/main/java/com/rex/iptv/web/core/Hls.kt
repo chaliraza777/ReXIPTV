@@ -128,6 +128,25 @@ object Hls {
         return Media(segs, inits, drm, text.contains("#EXT-X-ENDLIST"), dur)
     }
 
+    /** The same list for the player, with every piece read from the app itself: "v-000012.ts" (already unlocked and cut). */
+    fun localList(text: String, base: String, name: String): String {
+        val segs = media(text, base).segs
+        val out = StringBuilder("#EXTM3U\n"); val hold = ArrayList<String>(); var n = 0; var init = -1
+        for (raw in text.lines()) {
+            val l = raw.trim()
+            if (l.isEmpty() || l == "#EXTM3U" || l.startsWith("#EXT-X-KEY") || l.startsWith("#EXT-X-MAP") || l.startsWith("#EXT-X-BYTERANGE")) continue
+            if (l.startsWith("#")) { hold.add(l); continue }
+            val s = segs[n]
+            if (s.init != init && s.init >= 0) { init = s.init; out.append("#EXT-X-MAP:URI=\"$name-i$init.mp4\"\n") }
+            hold.forEach { out.append(it).append('\n') }; hold.clear()
+            val x = s.url.substringBefore('?').substringBefore('#').substringAfterLast('/').substringAfterLast('.', "").lowercase(Locale.ROOT)
+            val ext = if (x in setOf("ts", "aac", "m4s", "mp4", "m4a", "ac3", "mp3")) x else if (s.init >= 0) "m4s" else "ts"
+            out.append(String.format(Locale.US, "%s-%06d.%s\n", name, n++, ext))
+        }
+        hold.forEach { out.append(it).append('\n') }
+        return out.toString()
+    }
+
     /** "len@off" → ("bytes=off-end", next offset). */
     private fun range(v: String, nextOff: Long): Pair<String, Long> {
         val p = v.split('@'); val len = p[0].trim().toLong(); val off = if (p.size > 1) p[1].trim().toLong() else nextOff

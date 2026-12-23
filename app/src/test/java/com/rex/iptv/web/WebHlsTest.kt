@@ -252,4 +252,12 @@ v720/index.m3u8"""
         sv.lenient = true; done.set(0); sv.save(many(303), d, done)
         assertEquals(295, done.get()); assertEquals(8, sv.missing.get()); d.deleteRecursively()
     }
+
+    /** The list the player gets for an unfinished download: own names, no keys or ranges, breaks and end mark kept. */
+    @Test fun listForThePlayer() {
+        val t = Hls.localList("#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-KEY:METHOD=AES-128,URI=\"k\"\n#EXTINF:4,\na/0.ts?t=1\n#EXT-X-DISCONTINUITY\n#EXTINF:3.5,\n#EXT-X-BYTERANGE:10@5\nhttps://o.test/x.jpg\n#EXT-X-ENDLIST\n", "https://c.test/v/x.m3u8", "v")
+        assertEquals("#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nv-000000.ts\n#EXT-X-DISCONTINUITY\n#EXTINF:3.5,\nv-000001.ts\n#EXT-X-ENDLIST\n", t)
+        val m = Hls.localList("#EXTM3U\n#EXT-X-MAP:URI=\"i.mp4\"\n#EXTINF:4,\n0.m4s\n#EXTINF:4,\n1.m4s\n#EXT-X-ENDLIST\n", "https://c.test/v/x.m3u8", "a")
+        assertEquals("#EXTM3U\n#EXT-X-MAP:URI=\"a-i0.mp4\"\n#EXTINF:4,\na-000000.m4s\n#EXTINF:4,\na-000001.m4s\n#EXT-X-ENDLIST\n", m)
+    }
 }

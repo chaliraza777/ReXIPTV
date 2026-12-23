@@ -1334,6 +1334,63 @@ public class Downloads {
         }
     }
     /** Where a stream's parts wait until they are joined (kept for resume, removed when done or deleted). */
+    // ---- watching a download that is not finished: what is saved comes from the phone, the rest from the net ----
+    private static void keepList(File work,String n,String base,String text){
+        try(FileOutputStream o=new FileOutputStream(new File(work,n+".list"))){ o.write((base+"\n"+text).getBytes(java.nio.charset.StandardCharsets.UTF_8)); }catch(Exception ignored){}
+    }
+    /** {address, text} of the saved list of parts ("v" picture, "a" separate sound), or null. */
+    String[] savedList(Entry e,String n){
+        File f=new File(workDir(e),n+".list"); if(!f.exists()) return null;
+        try{ String s=new String(java.nio.file.Files.readAllBytes(f.toPath()),java.nio.charset.StandardCharsets.UTF_8); int i=s.indexOf('\n'); return new String[]{s.substring(0,i),s.substring(i+1)}; }catch(Exception x){ return null; }
+    }
+    boolean hasParts(Entry e){ return isHls(e.url)&&e.segmentsDone>0&&new File(workDir(e),"v.list").exists(); }
+    private long savedFront(Entry e){ return e.contig>=0?e.contig:e.partProgress!=null&&!e.partProgress.isEmpty()?MultiPart.contigOf(e.partProgress):fileLength(e); }
+    /** An unfinished video of which something can be watched from the phone. */
+    boolean partly(Entry e){
+        if(DONE.equals(e.status)||MISSING.equals(e.status)||CANCELLED.equals(e.status)||!e.stage.isEmpty()) return false;
+        if(hasParts(e)) return true;
+        return !isHls(e.url)&&!isDash(e.url)&&e.total>0&&e.segmentsTotal<=0&&savedFront(e)>1024*1024;
+    }
+    /** How much of it is saved from its start, 0 to 1. */
+    double savedShare(Entry e){
+        if(!partly(e)) return 0;
+        return Math.min(1,hasParts(e)?e.segmentsDone/(double)Math.max(1,e.segmentsTotal):savedFront(e)/(double)e.total);
+    }
+    private final java.util.concurrent.ConcurrentHashMap<String,com.rex.iptv.web.core.Hls.Saver> playSavers=new java.util.concurrent.ConcurrentHashMap<>();
+    /** One part for the player: the saved one, or read now (and kept for the download). */
+    File partFor(Entry e,String n,boolean init,int i) throws Exception {
+        File d=new File(workDir(e),n); d.mkdirs();
+        com.rex.iptv.web.core.Hls H=com.rex.iptv.web.core.Hls.INSTANCE;
+        String fn=init?H.initName(i):String.format(java.util.Locale.US,"%06d",i); File f=new File(d,fn);
+        for(int k=0;k<20&&!(f.exists()&&f.length()>0)&&e.active()&&new File(d,fn+".part").exists();k++) Thread.sleep(200); // on its way already
+        if(f.exists()&&f.length()>0) return f;
+        String[] l=savedList(e,n); if(l==null) return null;
+        com.rex.iptv.web.core.Hls.Media m=H.media(l[1],l[0]);
+        String u,r,ku; byte[] iv;
+        if(init){ com.rex.iptv.web.core.Hls.Init x=m.getInits().get(i); u=x.getUrl(); r=x.getRange(); ku=x.getKeyUrl(); iv=x.getIv(); }
+        else { com.rex.iptv.web.core.Hls.Seg x=m.getSegs().get(i); u=x.getUrl(); r=x.getRange(); ku=x.getKeyUrl(); iv=x.getIv(); }
+        com.rex.iptv.web.core.Hls.Saver s=playSavers.computeIfAbsent(e.id,z->new com.rex.iptv.web.core.Hls.Saver((url,range,to)->{
+            HttpURLConnection c=open(e,url,range,true); boolean clean=false;
+            try{ int code=c.getResponseCode(); if(code<200||code>=300) return code;
+                try(InputStream in=c.getInputStream(); FileOutputStream o=new FileOutputStream(to)){ byte[] b=new byte[65536]; int q; while((q=in.read(b))!=-1) o.write(b,0,q); }
+                clean=true; return code;
+            } finally { if(clean) freeConn(e,c); else closeConn(e,c); }
+        },1,2,()->false,b->kotlin.Unit.INSTANCE,500L));
+        File t=new File(d,"play-"+fn+"-"+Thread.currentThread().getId());
+        try{
+            s.piece(u,r,t,ku,iv,init,2);
+            if(!f.exists()) t.renameTo(f);
+            return f.exists()?f:null;
+        } finally { t.delete(); }
+    }
+    /** The rest of a one-file video from the net, from a place that is not saved. */
+    HttpURLConnection openFrom(Entry e,long from,long to) throws Exception {
+        HttpURLConnection c=open(e,e.url,"bytes="+from+"-"+(to>=0?String.valueOf(to):""),true);
+        int code=c.getResponseCode(); if(code==206||(code==200&&from==0)) return c;
+        closeConn(e,c); return null;
+    }
+    void doneWith(Entry e,HttpURLConnection c){ closeConn(e,c); }
+
     File workDir(Entry e){ return new File(ctx.getFilesDir(),"hls/"+e.id); }
 
     /** One HTTP read for the parts saver: same headers, cookies and referer as the page; stops at once on pause. */
@@ -1442,7 +1499,8 @@ public class Downloads {
             String[] vf={vUrl}; vText=fetchText(e,vf); vUrl=vf[0];
         }
         com.rex.iptv.web.core.Hls.Media v=H.media(vText,vUrl), a=null;
-        if(aUrl!=null){ String[] af={aUrl}; String at=fetchText(e,af); a=H.media(at,af[0]); }
+        String aText=null;
+        if(aUrl!=null){ String[] af={aUrl}; aText=fetchText(e,af); aUrl=af[0]; a=H.media(aText,aUrl); }
         if(v.getDrm()||(a!=null&&a.getDrm())) throw new com.rex.iptv.web.core.Hls.ProtectedException();
         if(v.getSegs().isEmpty()) throw new Exception("No parts found in this stream");
         // saved parts are kept only when this is still the same video in the same quality
@@ -1451,6 +1509,7 @@ public class Downloads {
         if(!sig.equals(had)&&had!=null&&e.oldUrl!=null){ // the new link is another cut of the video: the nearly finished one is not thrown away
             e.url=e.oldUrl; e.oldUrl=null; e.lenient=true; saveHls(e); return; }
         if(!sig.equals(had)){ deleteTree(work); work.mkdirs(); try(FileOutputStream o=new FileOutputStream(sf)){ o.write(sig.getBytes(java.nio.charset.StandardCharsets.UTF_8)); } }
+        keepList(work,"v",vUrl,vText); if(a!=null) keepList(work,"a",aUrl,aText);
         final int[] cnt={v.getSegs().size(),a==null?0:a.getSegs().size()};
         e.segmentsTotal=cnt[0]+cnt[1];
         final File vd=new File(work,"v"), ad=new File(work,"a");
@@ -1478,11 +1537,11 @@ public class Downloads {
                 double sd=v.getSegs().get(v.getSegs().size()-1).getDur();
                 for(long w=(long)(Math.max(2,Math.min(6,sd))*1000);w>0&&!e.pauseFlag&&!e.cancelFlag;w-=250) Thread.sleep(250);
                 if(e.pauseFlag||e.cancelFlag) break;
-                String[] vf={vUrl}; com.rex.iptv.web.core.Hls.Media nv=H.media(fetchText(e,vf),vf[0]);
+                String[] vf={vUrl}; String nt=fetchText(e,vf); com.rex.iptv.web.core.Hls.Media nv=H.media(nt,vf[0]);
                 if(!H.sameStart(v,nv)) break; // a real live channel: what was there is saved
                 boolean more=H.grown(v,nv);
                 if(!more&&!nv.getEnded()){ idle++; continue; }
-                v=nv; idle=0; cnt[0]=v.getSegs().size();
+                keepList(work,"v",vf[0],nt); v=nv; idle=0; cnt[0]=v.getSegs().size();
                 if(a!=null){ String[] af={aUrl}; com.rex.iptv.web.core.Hls.Media na=H.media(fetchText(e,af),af[0]); if(H.grown(a,na)){ a=na; cnt[1]=a.getSegs().size(); } }
                 e.segmentsTotal=cnt[0]+cnt[1];
                 if(more){ vDone.set(0); vs.save(v,vd,vDone); if(as!=null&&!e.pauseFlag&&!e.cancelFlag){ aDone.set(0); as.save(a,ad,aDone); } }

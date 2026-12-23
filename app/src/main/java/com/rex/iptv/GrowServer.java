@@ -36,6 +36,30 @@ final class GrowServer {
         }catch(Exception x){ return null; }
     }
 
+    /** The player's address of a download in parts. */
+    synchronized String partsUrl(Downloads.Entry e){ return urlFor(e)==null?null:"http://127.0.0.1:"+port+"/"+Uri.encode(e.id)+"/hls/index.m3u8"; }
+
+    /** Lists and parts of an unfinished download: saved ones from the phone, others read now. */
+    private void serveParts(Downloads dm,Downloads.Entry e,String name,long from,OutputStream out) throws Exception {
+        byte[] text=null; java.io.File f=null; int code=404;
+        String n=name.startsWith("a")?"a":"v";
+        try{
+            if(name.equals("index.m3u8")&&dm.savedList(e,"a")!=null)
+                text=("#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"Sound\",DEFAULT=YES,AUTOSELECT=YES,URI=\"a.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=2000000,AUDIO=\"a\"\nv.m3u8\n").getBytes(StandardCharsets.UTF_8);
+            else if(name.endsWith(".m3u8")){ String[] l=dm.savedList(e,n); if(l!=null) text=com.rex.iptv.web.core.Hls.INSTANCE.localList(l[1],l[0],n).getBytes(StandardCharsets.UTF_8); }
+            else { String x=name.substring(2,name.lastIndexOf('.')); boolean init=x.startsWith("i"); f=dm.partFor(e,n,init,Integer.parseInt(init?x.substring(1):x)); }
+        }
+        catch(com.rex.iptv.web.core.Hls.ExpiredException x){ code=403; }
+        catch(com.rex.iptv.web.core.Hls.RefusedException x){ code=x.getCode(); }
+        long len=text!=null?text.length:f!=null?f.length():-1;
+        if(len<0||from>=len){ out.write(("HTTP/1.1 "+(len<0?code:416)+" No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII)); out.flush(); return; }
+        String type=text!=null?"application/vnd.apple.mpegurl":name.endsWith(".ts")?"video/mp2t":"application/octet-stream";
+        out.write(((from>0?"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes "+from+"-"+(len-1)+"/"+len:"HTTP/1.1 200 OK")+"\r\nContent-Type: "+type+"\r\nContent-Length: "+(len-from)+"\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+        if(text!=null) out.write(text,(int)from,(int)(len-from));
+        else try(FileInputStream in=new FileInputStream(f)){ in.getChannel().position(from); byte[] b=new byte[65536]; int q; while((q=in.read(b))!=-1) out.write(b,0,q); }
+        out.flush();
+    }
+
     private void loop(){
         while(true){
             try{ Socket s=ss.accept(); new Thread(()->serve(s),"rex-grow-c").start(); }
@@ -63,6 +87,7 @@ final class GrowServer {
             Downloads.Entry e=dm.byId(id);
             OutputStream out=sock.getOutputStream();
             if(e==null){ out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".getBytes(StandardCharsets.US_ASCII)); return; }
+            String[] way=path.split("/"); if(way.length==4&&way[2].equals("hls")){ serveParts(dm,e,way[3],from,out); return; }
             long total=e.total>0&&!Downloads.isHls(e.url)?e.total:-1;   // HLS: one growing .ts, length not known yet
             String mime=Downloads.mimeOf(e.fileName);
             StringBuilder h=new StringBuilder();
@@ -86,6 +111,12 @@ final class GrowServer {
                     out.write(buf,0,n); pos+=n; idle=0;
                 } else {
                     // not saved yet: wait for the download (it stopped? then end here)
+                    if(total>0&&(!e.active()||pos-have>2*1024*1024)){ // paused, or a jump far ahead: this comes from the net
+                        java.net.HttpURLConnection c=dm.openFrom(e,pos,to); if(c==null) break;
+                        try(InputStream net=c.getInputStream()){ int n; while(pos<=to&&(n=net.read(buf,0,(int)Math.min(buf.length,to-pos+1)))!=-1){ out.write(buf,0,n); pos+=n; } }
+                        finally { dm.doneWith(e,c); }
+                        break;
+                    }
                     if(!e.active()) break;
                     if(++idle>600) break;      // about 3 minutes with nothing new
                     Thread.sleep(300);
