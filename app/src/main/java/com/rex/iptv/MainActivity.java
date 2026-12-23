@@ -250,10 +250,14 @@ public class MainActivity extends Activity {
         if(old==null) return;
         final View o=old; still(o);
         if(LOW||dir==0){ content.removeView(o); return; }
-        v.setAlpha(0f); v.setTranslationX(dir*dp(36));
-        v.animate().alpha(1f).translationX(0).setDuration(220).setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f)).withLayer().start();
-        o.animate().alpha(0f).translationX(-dir*dp(20)).setDuration(140).withLayer().withEndAction(()->{ content.removeView(o); still(o); }).start();
+        // the old screen stays as it is until the new one covers it: what is the same on both does not go dark in between
+        if(v.getBackground()==null) v.setBackgroundColor(BG);
+        boolean slide=stack.size()>1||shownDepth>1; int ms=slide?220:170; final int n=++swapNo;
+        v.setAlpha(0f); if(slide) v.setTranslationX(dir*dp(36));
+        v.animate().alpha(1f).translationX(0).setDuration(ms).setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f)).withLayer().start();
+        ui.postDelayed(()->{ if(n==swapNo&&o!=screenView()&&o.getParent()==content) content.removeView(o); },ms+80);
     }
+    int swapNo=0;
     static void still(View v){ v.setAlpha(1f); v.setTranslationX(0); }
     void setScreen(View v){
         if(dlListener!=null){ Downloads.get(this).removeListener(dlListener); dlListener=null; }
@@ -533,14 +537,16 @@ public class MainActivity extends Activity {
         q.postDelayed(()->{ android.view.inputmethod.InputMethodManager im=(android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE); if(im!=null) im.showSoftInput(q,0); },200);
     }
     static List<String> keysOf(List<Core.Item> l){ List<String> o=new ArrayList<>(); if(l!=null) for(Core.Item it:l) o.add(it.key()); return o; }
+    final Map<String,Object[]> countsOf=new HashMap<>();
     View catsView(String kind){
         if(active==null) return emptyMsg("Add a playlist first","Add playlist",()->addPlaylistSheet());
         List<Core.Item> all=data.get(kind);
         List<Core.Category> cl=cats.get(kind);
         if((all==null||all.isEmpty())&&(loading||cacheLoading)) return loadingView();
         if(all==null||all.isEmpty()) return emptyMsg("Nothing here in this playlist",null,null);
-        Map<String,Integer> counts=new HashMap<>();
-        for(Core.Item it:all) counts.merge(it.categoryId,1,Integer::sum);
+        Object[] had=countsOf.get(kind); Map<String,Integer> counts; // counted once per list: big playlists open without a pause
+        if(had!=null&&had[0]==all&&(Integer)had[1]==all.size()){ @SuppressWarnings("unchecked") Map<String,Integer> k=(Map<String,Integer>)had[2]; counts=k; }
+        else { counts=new HashMap<>(); for(Core.Item it:all) counts.merge(it.categoryId,1,Integer::sum); countsOf.put(kind,new Object[]{all,all.size(),counts}); }
         List<String[]> rows=new ArrayList<>(); // id, name, count, icon
         rows.add(new String[]{"__all",kind.equals("live")?"All channels":kind.equals("movie")?"All movies":"All series",fmtN(all.size()),"all"});
         rows.add(new String[]{"__fav","Favorites",fmtN(favItems(kind).size()),"fav"});
@@ -2207,11 +2213,11 @@ public class MainActivity extends Activity {
     void toggleFav(Core.Item it){ Set<String> f=new HashSet<>(favSet()); if(!f.remove(it.key())) f.add(it.key()); store.setFavs(f); favCache=f; }
     List<Core.Item> favItems(String kind){
         List<Core.Item> o=new ArrayList<>(); Set<String> f=favSet(); List<Core.Item> all=data.get(kind);
-        if(all!=null) for(Core.Item it:all) if(f.contains(it.key())) o.add(it); return o;
+        if(all!=null&&!f.isEmpty()) for(Core.Item it:all) if(f.contains(it.key())) o.add(it); return o;
     }
     List<Core.Item> recentOf(String kind){
-        Map<String,Core.Item> byKey=new HashMap<>(); List<Core.Item> all=data.get(kind);
-        if(all!=null) for(Core.Item it:all) byKey.put(it.key(),it);
+        Map<String,Core.Item> byKey=new HashMap<>(); List<Core.Item> all=data.get(kind); Set<String> want=new HashSet<>(store.recent());
+        if(all!=null&&!want.isEmpty()) for(Core.Item it:all){ String k=it.key(); if(want.contains(k)) byKey.put(k,it); }
         List<Core.Item> o=new ArrayList<>(); for(String k:store.recent()){ Core.Item it=byKey.get(k); if(it!=null) o.add(it); }
         return o;
     }
