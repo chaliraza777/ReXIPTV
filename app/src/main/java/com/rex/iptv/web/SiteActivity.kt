@@ -69,7 +69,8 @@ class SiteActivity : AppCompatActivity() {
     /** Every video once: its key and its place in [all]. */
     private val seen = HashMap<String, Int>()
     private val keys = java.util.concurrent.ConcurrentHashMap<String, String>()
-    private fun keyOf(u: String) = keys.getOrPut(u) { Related.key(u) }
+    /** On numbered sites the number is the video, whatever else its address carries. */
+    private fun keyOf(u: String) = keys.getOrPut(u) { NumberTool.videoKey(u).ifEmpty { Related.key(u) } }
     private val favs = HashSet<String>()
     private var cats: List<Scraper.Category> = emptyList()
     private var finder: Job? = null
@@ -877,11 +878,14 @@ class SiteActivity : AppCompatActivity() {
         }
     }
 
+    /** The same picture, name and length under another address is the same video ("" = not enough to tell). */
+    private fun twinOf(c: Card) = if (c.thumb.isEmpty() || c.durationSec <= 0 || c.title.length < 8 || NumberTool.isBare(c.title)) "" else "=" + c.thumb.substringBefore('?') + "|" + c.title.lowercase() + "|" + c.durationSec
+
     private fun add(cards: List<Card>): Int {
         var n = 0
         var better = false
-        for (c in cards) { val k = keyOf(c.page); val i = seen[k]
-            if (i == null) { seen[k] = all.size; all.add(c); n++ }
+        for (c in cards) { val k = keyOf(c.page); val t = twinOf(c); val i = seen[k] ?: if (t.isEmpty()) null else seen[t]
+            if (i == null) { seen[k] = all.size; if (t.isNotEmpty()) seen[t] = all.size; all.add(c); n++ }
             else if (!NumberTool.isBare(c.title)) { // known only by its number or without a picture: now it has a name
                 val o = all.getOrNull(i)
                 if (o != null && (NumberTool.isBare(o.title) || o.thumb.isEmpty() && c.thumb.isNotEmpty())) { val m = o.copy(title = if (NumberTool.isBare(o.title)) c.title else o.title, thumb = o.thumb.ifEmpty { c.thumb }, durationSec = maxOf(o.durationSec, c.durationSec)); all[i] = m

@@ -60,6 +60,12 @@ object NumberTool {
         return ""
     }
 
+    /** One key per numbered video: /-0872…44, /-872…44?x=1 and /-0872…44/title are the same one ("" when not numbered). */
+    fun videoKey(url: String): String {
+        val id = seedId(url); if (id.isEmpty()) return ""
+        return Scraper.host(url) + "/#" + id.removePrefix("-").trimStart('0')
+    }
+
     fun isNumberSite(url: String): Boolean = isFourLetterSite(url) && seedId(url).isNotEmpty()
 
     /** Same website, new number: keep the site's own address shape, swap only the number. */

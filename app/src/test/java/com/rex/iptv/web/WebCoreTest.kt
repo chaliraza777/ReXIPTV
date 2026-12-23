@@ -237,6 +237,12 @@ class NumberToolTest {
     private val T = com.rex.iptv.web.core.NumberTool
 
     private val home = (1..5).joinToString("") { """<a href="/-087228719704164$it"><img src="https://thumbs.abcd.com/t/87228719704164$it/1.jpg" alt="Clip number $it"><span class="duration">1$it:00</span></a>""" }
+    @Test fun oneKeyPerNumber() {
+        val k = T.videoKey("https://abcd.com/-0872287197041641")
+        assertEquals(k, T.videoKey("https://www.abcd.com/-0872287197041641?from=home")); assertEquals(k, T.videoKey("https://abcd.com/-872287197041641/some-title"))
+        assertFalse(k == T.videoKey("https://abcd.com/-0872287197041642")); assertEquals("", T.videoKey("https://abcd.com/watch/5"))
+        assertFalse(T.videoKey("https://v.com/video-12345678901_55") == T.videoKey("https://v.com/video-12345678901_56"))
+    }
     @Test fun anyNumberedSite() {
         assertTrue(T.looksNumbered(home, "https://longname.net/")); assertFalse(T.looksNumbered("<a href='/-0872287197041641'>x</a>", "https://longname.net/"))
         assertEquals("-0872287197041641", T.seedId("https://longname.net/-0872287197041641/some-title"))

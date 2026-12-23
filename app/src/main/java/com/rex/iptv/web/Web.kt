@@ -80,12 +80,6 @@ object Web {
           }catch(e){}});}catch(e){}return s.apply(this,arguments);};}catch(e){}
         })()"""
 
-    private val PIC = Regex("""(?i)\.(jpe?g|png|webp|avif|gif)(\?|$)""")
-    private val DOT = android.util.Base64.decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", android.util.Base64.DEFAULT)
-    /** Hidden list pages are only read: a dot stands in for their pictures (less memory and data, and the grid scrolls freely). */
-    private fun noPicture(u: String): WebResourceResponse? =
-        if (PIC.containsMatchIn(u) && !u.contains("icon", true) && !u.contains("captcha", true) && !u.contains("challenge", true)) WebResourceResponse("image/gif", null, ByteArrayInputStream(DOT)) else null
-
     fun blank(): WebResourceResponse = WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
 
     /** Loads [url] in a hidden WebView and returns the page as the browser built it (after scripts and lazy images). */
@@ -118,7 +112,7 @@ object Web {
                     // the page's process was stopped (little memory): only this page is given up, the app goes on
                     override fun onRenderProcessGone(view: WebView, d: android.webkit.RenderProcessGoneDetail): Boolean { finish(null); return true }
                     override fun shouldInterceptRequest(view: WebView, req: WebResourceRequest): WebResourceResponse? =
-                        if (StreamFinder.isAd(req.url.toString())) blank() else noPicture(req.url.toString())
+                        if (StreamFinder.isAd(req.url.toString())) blank() else null
                     override fun onPageFinished(view: WebView, u: String) {
                         if (started) return
                         started = true
@@ -251,7 +245,7 @@ object Web {
                 waited += 300
                 if (!(fresh && waited >= 600) && waited < 1700) { main.postDelayed(wait, 300); return@Runnable }
                 val v2 = w ?: return@Runnable
-                v2.evaluateJavascript(TAKE_JS) { raw ->
+                v2.evaluateJavascript("document.documentElement.outerHTML") { raw ->
                     if (stopped) return@evaluateJavascript
                     val html = try { JSONTokener(raw).nextValue() as? String } catch (_: Throwable) { null }
                     Thread {
@@ -281,7 +275,7 @@ object Web {
                     if (StreamFinder.isAd(u)) return blank()
                     // the page's own "load more" requests: the finder can then ask for the next pages itself
                     if (onRequest != null && !req.isForMainFrame && (com.rex.iptv.web.core.Deep.looksApi(u, url) || com.rex.iptv.web.core.Deep.looksOtherApi(u, url))) try { onRequest(u) } catch (_: Throwable) { }
-                    return noPicture(u)
+                    return null
                 }
                 override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean =
                     !com.rex.iptv.web.core.Scraper.sameSite(req.url.toString(), url)
@@ -297,15 +291,9 @@ object Web {
     }
 
     /** Tells the hidden scroller the moment the page adds links (new video cards). */
-    private const val OBSERVE_JS = """(function(){if(window.__rexO)return;window.__rexO=1;window.__rexN=[];try{new MutationObserver(function(ms){var n=0;
+    private const val OBSERVE_JS = """(function(){if(window.__rexO)return;window.__rexO=1;try{new MutationObserver(function(ms){var n=0;
         ms.forEach(function(m){m.addedNodes.forEach(function(x){if(x.nodeType===1){if(x.tagName==='A')n++;else if(x.querySelectorAll)n+=x.querySelectorAll('a[href]').length;}});});
-        ms.forEach(function(m){m.addedNodes.forEach(function(x){if(x.nodeType===1&&(x.tagName==='A'||(x.querySelector&&x.querySelector('a[href]')))&&window.__rexN.length<3000)window.__rexN.push(x);});});
         if(n>=3)try{RexScan.changed();}catch(e){}}).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}})()"""
-
-    /** The first time the whole page, then only what the page added since (a long page is not read again and again). */
-    private const val TAKE_JS = """(function(){try{var a=window.__rexN;if(!window.__rexT||!a){window.__rexT=1;window.__rexN=[];var h=document.documentElement.outerHTML;return h.length>6000000?h.substring(0,6000000):h;}
-        window.__rexN=[];var o='',s=new Set(a);for(var i=0;i<a.length&&o.length<3000000;i++){var x=a[i],p=x.parentNode,in_=false;while(p){if(s.has(p)){in_=true;break;}p=p.parentNode;}
-        if(!in_&&x.isConnected)o+=x.outerHTML;}return '<html><body>'+o+'</body></html>';}catch(e){return document.documentElement.outerHTML;}})()"""
 
     fun isChallenge(p: Page): Boolean {
         if (p.code == 403 || p.code == 503 || p.code == 429) return true

@@ -49,6 +49,9 @@ object App {
                 .diskCache { coil.disk.DiskCache.Builder().directory(app.cacheDir.resolve("web_images")).maxSizeBytes(200L * 1024 * 1024).build() }
                 .build()
         }
+        // what the version before noted about each site's lists is learned again, once
+        val sp = app.getSharedPreferences("rex_web", Context.MODE_PRIVATE)
+        if (sp.getInt("finder", 0) < 81) { SiteMemory.clear(app); sp.edit().putInt("finder", 81).apply() }
         AdFilter.readSwitch(app)
         com.rex.iptv.web.core.StreamFinder.extraAd = { h, u -> AdFilter.enabled && AdFilter.loaded && AdFilter.blocked(h, u) }
         Thread {
