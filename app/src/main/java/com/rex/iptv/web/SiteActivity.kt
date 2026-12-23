@@ -80,6 +80,7 @@ class SiteActivity : AppCompatActivity() {
     private var collections: List<Card> = emptyList()
     private var catsJob: Job? = null
     private var paused = false
+    private var visible = true
     private var provider: com.rex.iptv.web.core.Provider? = null
     private var cursor = ""
     private var searchQuery: String? = null
@@ -172,7 +173,7 @@ class SiteActivity : AppCompatActivity() {
     private fun saveCache(u: String = listUrl.ifEmpty { siteUrl }) {
         if (searchQuery != null) return
         val now = all.take(300); val catsNow = cats; val open = listUrl
-        cacheIo.execute { writeCache(u, now, catsNow, open) }
+        try { cacheIo.execute { writeCache(u, now, catsNow, open) } } catch (_: Throwable) { }
     }
     private val cacheIo = java.util.concurrent.Executors.newSingleThreadExecutor()
     private fun writeCache(u: String, now: List<Card>, cats: List<Scraper.Category>, listUrl: String) {
@@ -467,6 +468,7 @@ class SiteActivity : AppCompatActivity() {
 
     private fun search(q: String) {
         if (q.isBlank()) return
+        refresh.isRefreshing = false; searchQuery = null
         getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(query.windowToken, 0)
         job?.cancel()
         stopFinder(); finderDone = false; collections = emptyList()
@@ -548,6 +550,7 @@ class SiteActivity : AppCompatActivity() {
      */
     private fun runFinder(forceNumber: Boolean = false) {
         if (finder?.isActive == true) return
+        if (!visible) { paused = true; return } // a video is playing over it: goes on when you come back
         val target = listUrl
         val net = App.net(this)
         finder = lifecycleScope.launch(App.safe) {
@@ -910,6 +913,7 @@ class SiteActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+        visible = false
         // the finder rests while a video plays or the app is in the background
         if (finder?.isActive == true) { stopFinder(); paused = true }
         super.onStop()
@@ -917,6 +921,7 @@ class SiteActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
+        visible = true
         val f = Library.favourites(this).map { it.page }
         if (f.size != favs.size || !favs.containsAll(f)) { favs.clear(); favs.addAll(f); if (::grid.isInitialized) grid.adapter?.notifyDataSetChanged() }
         if (paused) { paused = false; if (!finderDone && !loading && listUrl.isNotEmpty()) runFinder() }

@@ -310,6 +310,18 @@ public class MainActivity extends Activity {
             return new String[]{days<0?"Expired\n"+when:"Exp "+when+"\n"+days+(days==1?" day":" days")+" left",days<=7?"1":"0"};
         }catch(Throwable t){ return new String[]{"Exp "+raw,"0"}; }
     }
+    /** The update button on Home: it turns while a list loads. */
+    ImageView homeSpin;
+    void spinHome(){
+        ImageView i=homeSpin; if(i==null) return;
+        i.setColorFilter(refreshing?GOLD:TXT);
+        if(!refreshing){ i.clearAnimation(); return; }
+        if(i.getAnimation()!=null) return;
+        android.view.animation.RotateAnimation r=new android.view.animation.RotateAnimation(0,360,android.view.animation.Animation.RELATIVE_TO_SELF,0.5f,android.view.animation.Animation.RELATIVE_TO_SELF,0.5f);
+        r.setDuration(1000); r.setRepeatCount(android.view.animation.Animation.INFINITE); r.setInterpolator(new android.view.animation.LinearInterpolator()); i.startAnimation(r);
+    }
+    /** Update by a tap: a second tap while it runs does not load the whole list twice. */
+    void updateNow(){ if(active==null) return; if(refreshing){ toast(updPct>0?"Already updating · "+updPct+"%":"Already updating"); return; } loadActive(true); }
     View homeTop(){
         LinearLayout top=hbox(); top.setPadding(dp(16),0,dp(6),0); top.setGravity(Gravity.CENTER_VERTICAL);
         GradientDrawable g=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0x99000000,0x00000000});
@@ -319,6 +331,7 @@ public class MainActivity extends Activity {
         LinearLayout nm=vbox(); nm.setPadding(dp(8),0,0,0);
         TextView a=text("ReX",18,TXT,true); a.setText(android.text.Html.fromHtml("Re<font color='#F5B800'>X</font>",0)); nm.addView(a);
         TextView b=text("IPTV",9,GOLD,true); b.setLetterSpacing(0.3f); nm.addView(b);
+        if(active!=null&&getResources().getConfiguration().screenWidthDp<400) nm.setVisibility(View.GONE); // small phones: the logo alone
         top.addView(nm,new LinearLayout.LayoutParams(-2,-2));
         LinearLayout.LayoutParams cl=new LinearLayout.LayoutParams(-2,dp(32)); cl.leftMargin=dp(10); if(active!=null) top.addView(capsule(),cl);
         if(active!=null){ // right after the playlist capsule: expiry, and under it Updating 45% / Update failed
@@ -330,8 +343,11 @@ public class MainActivity extends Activity {
             ec.addView(capStatus); updateCapStatus();
             top.addView(ec,new LinearLayout.LayoutParams(0,-2,1)); }
         else top.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
-        top.addView(iconBtn(R.drawable.ic_search,"Search",v->push(this::showSearch)));
-        top.addView(iconBtn(R.drawable.ic_settings,"Settings",v->push(this::showSettings)));
+        homeSpin=null;
+        ImageView up=active==null?null:iconBtn(R.drawable.ic_refresh,"Update playlist",v->updateNow());
+        for(ImageView i:new ImageView[]{up,iconBtn(R.drawable.ic_search,"Search",v->push(this::showSearch)),iconBtn(R.drawable.ic_settings,"Settings",v->push(this::showSettings))})
+            if(i!=null){ i.setPadding(dp(9),dp(9),dp(9),dp(9)); top.addView(i,new LinearLayout.LayoutParams(dp(40),dp(44))); }
+        if(up!=null){ homeSpin=up; spinHome(); }
         return top;
     }
     View welcome(){
@@ -1253,7 +1269,7 @@ public class MainActivity extends Activity {
         l.addView(section("PLAYLISTS")); LinearLayout g=group();
         g.addView(setRow(R.drawable.ic_playlist,"Playlists",active==null?"":active.name,v->push(this::showPlaylists)));
         g.addView(setRow(R.drawable.ic_guide,"Program guide","",v->push(this::showEpgSources)));
-        g.addView(setRow(R.drawable.ic_refresh,"Update playlist",refreshing?"Updating…":"",v->{ if(active!=null) loadActive(true); }));
+        g.addView(setRow(R.drawable.ic_refresh,"Update playlist",refreshing?"Updating…":"",v->updateNow()));
         String curFreq=active!=null?active.updateFreq:"Everyday";
         g.addView(setRow(R.drawable.ic_history,"Update playlists every",curFreq,v->pick("Update playlists every",Core.UPDATE_FREQS,curFreq,x->{
             for(Core.Playlist pl:playlists) pl.updateFreq=x; store.savePlaylists(playlists); // all playlists; each can still be changed in Edit
@@ -1451,21 +1467,15 @@ public class MainActivity extends Activity {
             Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT); i.addCategory(Intent.CATEGORY_OPENABLE); i.setType("*/*");
             try{ startActivityForResult(i,43); }catch(Throwable t){ toast("No file manager found"); } }));
         l.addView(g);
-        help(l,"The backup has your playlists, favorites, history and all settings.");
+        help(l,"The backup has everything: playlists, favorites, history, where videos stopped, program guides, websites with your categories, the download list and all settings. Downloaded videos stay in Download/ReXIPTV.");
         setScreen(col);
     }
     void writeBackup(Uri uri){
         io.execute(()->{
             try{
-                JSONObject root=new JSONObject(); root.put("app","ReX IPTV"); root.put("backupVersion",3);
-                JSONArray a=new JSONArray(); for(Core.Playlist pl:playlists) a.put(pl.toJson()); root.put("playlists",a);
-                JSONObject prefs=new JSONObject();
-                for(Map.Entry<String,Object> e:store.allPrefs().entrySet()){ Object v=e.getValue();
-                    if(v instanceof java.util.Set) prefs.put(e.getKey(),new JSONArray((java.util.Set<?>)v)); else prefs.put(e.getKey(),v); }
-                root.put("prefs",prefs);
-                root.put("favourites",new JSONArray(new ArrayList<>(store.favs()))); root.put("recent",new JSONArray(store.recent()));
-                String out=backupPw.isEmpty()?root.toString(2):Core.encryptBackup(root.toString(2),backupPw); backupPw="";
-                try(java.io.OutputStream os=getContentResolver().openOutputStream(uri)){ os.write(out.getBytes("UTF-8")); }
+                String pw=backupPw, plain=Backup.make(this,store,new ArrayList<>(playlists)); backupPw="";
+                String out=pw.isEmpty()?plain:Core.encryptBackup(plain,pw);
+                try(java.io.OutputStream os=getContentResolver().openOutputStream(uri,"wt")){ os.write(out.getBytes("UTF-8")); }
                 ui.post(()->toast("Application data saved"));
             }catch(Throwable t){ ui.post(()->toast("Save failed")); }
         });
@@ -1475,7 +1485,7 @@ public class MainActivity extends Activity {
             try{
                 StringBuilder sb=new StringBuilder();
                 try(java.io.BufferedReader r=new java.io.BufferedReader(new java.io.InputStreamReader(getContentResolver().openInputStream(uri),"UTF-8"))){
-                    char[] buf=new char[32768]; int n; while((n=r.read(buf))!=-1){ sb.append(buf,0,n); if(sb.length()>20*1024*1024) throw new Exception("too big"); } }
+                    char[] buf=new char[32768]; int n; while((n=r.read(buf))!=-1){ sb.append(buf,0,n); if(sb.length()>48*1024*1024) throw new Exception("too big"); } }
                 String text=sb.toString().trim();
                 if(Core.isEncryptedBackup(text)){
                     ui.post(()->{ EditText e=new EditText(this); e.setTextColor(TXT); e.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
@@ -1487,24 +1497,22 @@ public class MainActivity extends Activity {
         });
     }
     void applyBackup(String text){
-        try{
-            List<Core.Playlist> imported=new ArrayList<>(); Map<String,Object> prefs=new HashMap<>();
-            JSONObject root=text.startsWith("[")?null:new JSONObject(text);
-            JSONArray a=root==null?new JSONArray(text):root.optJSONArray("playlists");
-            if(a!=null) for(int i=0;i<a.length();i++) imported.add(Core.Playlist.fromJson(a.getJSONObject(i)));
-            if(root!=null){ JSONObject pj=root.optJSONObject("prefs");
-                if(pj!=null){ java.util.Iterator<String> ks=pj.keys(); while(ks.hasNext()){ String k=ks.next(); Object v=pj.get(k);
-                    if(v instanceof JSONArray){ Set<String> st=new HashSet<>(); JSONArray ja=(JSONArray)v; for(int i=0;i<ja.length();i++) st.add(ja.optString(i)); prefs.put(k,st); } else prefs.put(k,v); } }
-                JSONArray fv=root.optJSONArray("favourites"); if(fv!=null){ Set<String> f=new HashSet<>(); for(int i=0;i<fv.length();i++) f.add(fv.optString(i)); store.setFavs(f); favCache=null; } }
-            if(!prefs.isEmpty()) store.restorePrefs(prefs);
-            ui.post(()->{
-                Set<String> have=new HashSet<>(); for(Core.Playlist p:playlists) have.add(p.id);
-                for(Core.Playlist p:imported) if(!have.contains(p.id)) playlists.add(p);
-                store.savePlaylists(playlists);
-                if(active==null&&!playlists.isEmpty()) switchTo(playlists.get(0));
-                uiTextScale=Core.textScale(store.pref("text_size","Default"));
-                toast("Loaded: "+imported.size()+" playlist(s) and settings"); go("home"); });
-        }catch(Throwable t){ ui.post(()->toast("That is not a ReX IPTV backup")); }
+        if(!Backup.looksRight(text)){ ui.post(()->toast("That is not a ReX IPTV backup")); return; }
+        ui.post(()->dialog().setTitle("Load this backup?").setMessage("Settings, favorites, history and websites on this phone change to the ones in the file. Playlists that are only here stay.").setNegativeButton("Cancel",null).setPositiveButton("Load",(dl,wh)->{
+            toast("Loading the backup…"); loadGen++; // a list still loading does not write over it
+            final List<Core.Playlist> now=new ArrayList<>(playlists);
+            io.execute(()->{
+                try{
+                    List<Core.Playlist> all=Backup.restore(getApplicationContext(),store,text,now);
+                    ui.post(()->{
+                        playlists.clear(); playlists.addAll(all); favCache=null;
+                        Toast.makeText(getApplicationContext(),"Everything is back: "+all.size()+" playlist(s), settings, websites and history",Toast.LENGTH_LONG).show();
+                        // starts fresh, so colors, text size and every list come from the backup
+                        startActivity(new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));
+                    });
+                }catch(Throwable t){ ui.post(()->toast("The backup could not be loaded")); }
+            });
+        }).show());
     }
     void showDataDeletion(){
         LinearLayout col=vbox(); col.addView(topBar("Data deletion",true,null));
@@ -1866,6 +1874,7 @@ public class MainActivity extends Activity {
     void setPct(double v){ int n=(int)Math.max(0,Math.min(99,Math.round(v))); if(n==updPct) return; updPct=n; ui.post(this::updateCapStatus); }
     static double frac(long read,long total){ return total>0?Math.min(1.0,(double)read/total):1-Math.exp(-read/(6.0*1024*1024)); }
     void updateCapStatus(){
+        spinHome();
         TextView t=capStatus; if(t==null) return;
         Core.Playlist a=active; String txt=""; int col=MUT;
         if(a!=null){
@@ -1874,7 +1883,7 @@ public class MainActivity extends Activity {
             else if(a.updatedAt>0){
                 java.util.Calendar c=java.util.Calendar.getInstance(), u=java.util.Calendar.getInstance(); u.setTimeInMillis(a.updatedAt);
                 boolean today=c.get(java.util.Calendar.YEAR)==u.get(java.util.Calendar.YEAR)&&c.get(java.util.Calendar.DAY_OF_YEAR)==u.get(java.util.Calendar.DAY_OF_YEAR);
-                txt="Updated "+new java.text.SimpleDateFormat(today?"hh:mm a":"d MMM",Locale.US).format(new java.util.Date(a.updatedAt));
+                txt=(today?"":"Upd. ")+new java.text.SimpleDateFormat(today?"h:mm a":"d MMM",Locale.US).format(new java.util.Date(a.updatedAt));
             }
         }
         t.setText(txt); t.setTextColor(col); t.setVisibility(txt.isEmpty()?View.GONE:View.VISIBLE);
@@ -1912,7 +1921,7 @@ public class MainActivity extends Activity {
             }catch(Throwable e){
                 if(gen!=loadGen) return;
                 p.lastError=String.valueOf(e.getMessage()); if(p.lastError.isEmpty()) p.lastError="error"; store.savePlaylists(playlists);
-                ui.post(()->toast(data.isEmpty()?"Playlist could not load: "+e.getMessage():"Update failed, the saved list is still here"));
+                if(manual||data.isEmpty()) ui.post(()->toast(data.isEmpty()?"Playlist could not load: "+e.getMessage():"Update failed, the saved list is still here"));
             }finally{
                 if(gen==loadGen){ refreshing=false; updPct=-1; if(loading){ loading=false; ui.post(this::hideUpdating); } changed(); }
             }
@@ -2037,7 +2046,8 @@ public class MainActivity extends Activity {
         c.setBackground(round(0x33000000,dp(16),0x66F5B800,1));
         View dot=new View(this); dot.setBackground(round(active!=null&&active.lastError.isEmpty()?0xFF4ADE80:0xFFF87171,dp(4),0,0));
         c.addView(dot,new LinearLayout.LayoutParams(dp(8),dp(8)));
-        TextView t=text(active==null?"No playlist":active.name,13,TXT,true); t.setSingleLine(); t.setEllipsize(TextUtils.TruncateAt.END); t.setMaxWidth(dp(120)); t.setPadding(dp(7),0,dp(2),0);
+        TextView t=text(active==null?"No playlist":active.name,13,TXT,true); t.setSingleLine(); t.setEllipsize(TextUtils.TruncateAt.END); int wd=getResources().getConfiguration().screenWidthDp; t.setMaxWidth(dp(Math.max(60,Math.min(120,wd-354+(wd<400?43:0))))); // room for the update text and the buttons
+        t.setPadding(dp(7),0,dp(2),0);
         c.addView(t,new LinearLayout.LayoutParams(-2,-2));
         ImageView ch=new ImageView(this); ch.setImageResource(R.drawable.ic_chevron_down); ch.setColorFilter(GOLD);
         c.addView(ch,new LinearLayout.LayoutParams(dp(18),dp(18)));
@@ -2069,7 +2079,7 @@ public class MainActivity extends Activity {
             // edit and update right on the row: no need to hold it
             ImageView ed=iconBtn(R.drawable.ic_edit,"Edit "+p.name,v->{ d.dismiss(); push(()->showAddPlaylist(p,p.type)); });
             ed.setColorFilter(TXT); r.addView(ed);
-            ImageView up=iconBtn(R.drawable.ic_refresh,"Update "+p.name,v->{ d.dismiss(); if(!on){ switchTo(p); go("home"); } loadActive(true); });
+            ImageView up=iconBtn(R.drawable.ic_refresh,"Update "+p.name,v->{ d.dismiss(); if(!on){ switchTo(p); go("home"); loadActive(true); } else updateNow(); });
             up.setColorFilter(GOLD); r.addView(up);
             r.setOnClickListener(v->{ d.dismiss(); if(!on){ switchTo(p); go("home"); } });
             r.setOnLongClickListener(v->{ d.dismiss(); playlistMenu(p); return true; });
@@ -2131,7 +2141,7 @@ public class MainActivity extends Activity {
         LinearLayout acts=group(); acts.setBackground(round(SURF2,dp(14),0,0));
         LinearLayout.LayoutParams al=new LinearLayout.LayoutParams(-1,-2); al.topMargin=dp(6);
         acts.addView(setRow(R.drawable.ic_add,"Add playlist","",v->{ d.dismiss(); addPlaylistSheet(); }));
-        if(active!=null) acts.addView(setRow(R.drawable.ic_refresh,"Update media","",v->{ d.dismiss(); loadActive(true); }));
+        if(active!=null) acts.addView(setRow(R.drawable.ic_refresh,"Update media","",v->{ d.dismiss(); updateNow(); }));
         acts.addView(setRow(R.drawable.ic_settings,"Settings","",v->{ d.dismiss(); push(this::showSettings); }));
         col.addView(acts,al);
         d.setContentView(col);

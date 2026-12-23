@@ -351,7 +351,7 @@ public class Core {
                 String k=e.getKey();
                 if(k.equals("playlists")||k.equals("last_crash")||k.equals("sfavs")||k.equals("srecent")
                         ||k.equals("smv")||k.equals("favs")||k.equals("recent")||k.equals("most_viewed")
-                        ||k.equals("sfolders")) continue;
+                        ||k.equals("sfolders")||k.equals("downloads")||k.equals("epg_sources")||k.equals("upd_last")) continue; // locked with this phone's key: they go in as readable lists
                 out.put(k,e.getValue());
             }
             // encrypted ones go into the backup as plain values (favourites/recent are added by the caller)
@@ -373,7 +373,8 @@ public class Core {
                 if(k.equals("recent")&&v instanceof String){ ed.remove("recent"); putSecret("srecent",(String)v); continue; }
                 if(k.equals("most_viewed")&&v instanceof String){ ed.remove("most_viewed"); putSecret("smv",(String)v); continue; }
                 if(k.equals("fav_folders")&&v instanceof String){ putSecret("sfolders",(String)v); continue; }
-                if(k.equals("sfavs")||k.equals("srecent")||k.equals("smv")||k.equals("sfolders")) continue;
+                if(k.equals("sfavs")||k.equals("srecent")||k.equals("smv")||k.equals("sfolders")
+                    ||k.equals("downloads")||k.equals("epg_sources")||k.equals("playlists")||k.equals("last_crash")||k.equals("upd_last")) continue; // older backups hold them unreadable
                 if(v instanceof String) ed.putString(e.getKey(),(String)v);
                 else if(v instanceof Boolean) ed.putBoolean(e.getKey(),(Boolean)v);
                 else if(v instanceof Number){

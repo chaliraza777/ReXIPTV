@@ -768,6 +768,7 @@ public class Downloads {
                     ok=ffmpegFile(e,in,len,out,"-map","0:v?","-map","0:a?","-c:v","copy","-c:a","copy","-avoid_negative_ts","make_zero","-movflags","+faststart","-f","mp4");
                     if(!ok) ok=ffmpegFile(e,in,len,out,"-map","0:v?","-map","0:a?","-c:v","copy","-c:a","aac","-b:a","160k","-avoid_negative_ts","make_zero","-movflags","+faststart","-f","mp4");
                 }
+                if(byId(e.id)==null) return; // deleted meanwhile
                 if(ok){
                     String nx=FileNames.ext(e.fileName); String base=nx.isEmpty()?e.fileName:e.fileName.substring(0,e.fileName.length()-nx.length()-1);
                     e.stage="Saving the MP4"; e.stagePct=-1; changed();
@@ -852,6 +853,8 @@ public class Downloads {
     private void runDownload(Entry e){
         synchronized(this){
             if(e.running||!entries.contains(e)) return;
+            // paused and resumed while waiting: it stood in line twice, a finished one must not start again
+            if(!QUEUED.equals(e.status)) return;
             if(e.pauseFlag){ e.status=PAUSED; persist(true); changed(); return; }
             if(e.cancelFlag){ e.status=CANCELLED; persist(true); changed(); return; }
             if(wifiOnly()&&!e.allowData&&!onWifi()){
@@ -1760,7 +1763,7 @@ public class Downloads {
             case PAUSED: return "Paused";
             case CANCELLED: return "Stopped";
             case FAILED: return (e.error==null||e.error.isEmpty()?"Failed":e.error)+(e.autoTries>0&&e.autoTries<AUTO_TRIES&&!e.noRetry?" · trying again soon":"");
-            case MISSING: return "File not found: it was deleted from the phone";
+            case MISSING: return "The file is not on this phone. Tap to download it again";
             case DONE: return e.error==null?"":e.error;
             default: return e.status;
         }
@@ -1777,6 +1780,26 @@ public class Downloads {
         return b.toString();
     }
 
+    /** The list for a backup (the files stay in Download/ReXIPTV). */
+    JSONArray exportList(){ JSONArray a=new JSONArray(); synchronized(this){ for(Entry e:entries) try{ a.put(e.toJson()); }catch(Throwable ignored){} } return a; }
+    /** From a backup: what is not in the list yet. Nothing starts by itself. */
+    void importList(JSONArray a){
+        for(int i=0;i<a.length();i++) try{
+            Entry e=Entry.fromJson(a.getJSONObject(i));
+            if(e.id.isEmpty()||(e.url.isEmpty()&&!e.key.startsWith("local:"))||byId(e.id)!=null||(!e.key.isEmpty()&&byKey(e.key)!=null)) continue;
+            if(!sameFile(e)) e.uri=""; // on another phone this number can be somebody else's file
+            boolean here=fileLength(e)>=0;
+            if(DONE.equals(e.status)||MISSING.equals(e.status)) e.status=here?DONE:MISSING;
+            else { e.status=PAUSED; if(!here){ e.downloaded=0; e.partProgress=""; e.contig=-1; e.segmentsDone=0; } }
+            e.error="";
+            synchronized(this){ int at=0; while(at<entries.size()&&entries.get(at).createdAt>e.createdAt) at++; entries.add(at,e); }
+        }catch(Throwable ignored){}
+        persist(true); changed();
+    }
+    private boolean sameFile(Entry e){
+        if(e.uri==null||!e.uri.startsWith("content://")) return true;
+        try(Cursor c=ctx.getContentResolver().query(Uri.parse(e.uri),new String[]{"_display_name"},null,null,null)){ return c!=null&&c.moveToFirst()&&e.fileName.equals(c.getString(0)); }catch(Throwable t){ return false; }
+    }
     private void persist(boolean force){
         long now=System.currentTimeMillis();
         if(!force&&now-lastPersist<4000) return;

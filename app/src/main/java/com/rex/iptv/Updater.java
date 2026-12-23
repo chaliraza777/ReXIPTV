@@ -135,7 +135,7 @@ public class Updater {
             final Release fr=r; final String fe=err;
             ui().post(()->{
                 if(a.isFinishing()||a.isDestroyed()) return;
-                if(fe!=null){ if(manual) Toast.makeText(a,fe,Toast.LENGTH_LONG).show(); return; }
+                if(fe!=null){ st.setPref("upd_last","0"); if(manual) Toast.makeText(a,fe,Toast.LENGTH_LONG).show(); return; }
                 int mine=myCode(a);
                 if(fr==null||fr.code<=mine){
                     if(manual) new AlertDialog.Builder(a,R.style.Theme_ReX_Dialog).setTitle("You have the latest")

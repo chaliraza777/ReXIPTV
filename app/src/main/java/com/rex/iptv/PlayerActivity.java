@@ -1865,7 +1865,7 @@ public class PlayerActivity extends Activity {
                 if(nu==null||nu.isEmpty()){ showError("The video's link ran out. Go back and open it again"); return; }
                 String kd=com.rex.iptv.web.core.Stream.Companion.kindOf(nu);
                 getIntent().putExtra("mime",kd.equals("hls")||kd.equals("dash")?kd:null); getIntent().putExtra("url",nu); url=nu;
-                try{ if(at>3000) player.setMediaItem(mediaItem(nu),at); else player.setMediaItem(mediaItem(nu)); applyQuality(); player.prepare(); player.setPlayWhenReady(true); }
+                try{ if(at>3000) player.setMediaItem(mediaItem(nu),at); else player.setMediaItem(mediaItem(nu)); applyQuality(); player.prepare(); } // paused or in the background meanwhile: it stays paused
                 catch(Throwable t){ showError("The video's link ran out. Go back and open it again"); }
             });
         },"rex-fresh").start();
