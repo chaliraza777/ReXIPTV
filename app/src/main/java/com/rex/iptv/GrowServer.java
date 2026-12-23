@@ -112,9 +112,9 @@ final class GrowServer {
                 } else {
                     // not saved yet: wait for the download (it stopped? then end here)
                     if(total>0&&(!e.active()||pos-have>2*1024*1024)){ // paused, or a jump far ahead: this comes from the net
-                        java.net.HttpURLConnection c=dm.openFrom(e,pos,to); if(c==null) break;
-                        try(InputStream net=c.getInputStream()){ int n; while(pos<=to&&(n=net.read(buf,0,(int)Math.min(buf.length,to-pos+1)))!=-1){ out.write(buf,0,n); pos+=n; } }
-                        finally { dm.doneWith(e,c); }
+                        java.net.HttpURLConnection hc=dm.openFrom(e,pos,to); if(hc==null) break;
+                        try(InputStream net=hc.getInputStream()){ int n; while(pos<=to&&(n=net.read(buf,0,(int)Math.min(buf.length,to-pos+1)))!=-1){ out.write(buf,0,n); pos+=n; } }
+                        finally { dm.doneWith(e,hc); }
                         break;
                     }
                     if(!e.active()) break;
