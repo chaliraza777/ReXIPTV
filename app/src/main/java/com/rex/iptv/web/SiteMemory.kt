@@ -41,6 +41,14 @@ object SiteMemory {
     fun maps(c: Context, u: String): Int = get(c, u).let { o -> if (o.has("maps") && System.currentTimeMillis() - o.optLong("mapsAt") < 7L * 86400_000L) o.optInt("maps") else -1 }
     fun setMaps(c: Context, u: String, had: Boolean) = put(c, u) { it.put("maps", if (had) 1 else 0); it.put("mapsAt", System.currentTimeMillis()) }
 
+    /** Videos of this site only show their link to the site's own player: go there first. */
+    fun byPlayer(c: Context, u: String) = get(c, u).optBoolean("player", false)
+    fun setByPlayer(c: Context, u: String, v: Boolean) { if (byPlayer(c, u) != v) put(c, u) { it.put("player", v) } }
+
+    /** How a numbered site writes its pages ("-0" for /-0872…); "-0" until seen. */
+    @JvmStatic fun numPrefix(c: Context, u: String): String = get(c, u).optString("num").ifEmpty { "-0" }
+    fun setNumPrefix(c: Context, u: String, p: String) { if (get(c, u).optString("num") != p) put(c, u) { it.put("num", p) } }
+
     @JvmStatic fun clear(c: Context) = sp(c).edit().clear().apply()
 
     private fun pathOf(u: String) = try { java.net.URI(u).path.trimEnd('/').ifEmpty { "/" } } catch (_: Exception) { "/" }

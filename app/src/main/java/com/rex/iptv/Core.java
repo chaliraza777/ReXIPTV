@@ -571,6 +571,8 @@ public class Core {
         }
         return new BufferedInputStream(in,64*1024);
     }
+    /** The server answered, but not with a list. */
+    public static class NotListException extends Exception { NotListException(){ super("The server sent no list"); } }
     /** Download progress: bytes read so far and the size the server gave (-1 when it gave none). */
     public interface Progress { void on(long read,long total); }
     static final class CountIn extends java.io.FilterInputStream {
@@ -929,7 +931,7 @@ public class Core {
             String a="movie".equals(kind)?"get_vod_categories":"series".equals(kind)?"get_series_categories":"get_live_categories";
             List<Category> out=new ArrayList<>();
             try(JsonReader r=new JsonReader(httpReader(apiUrl(a),p.ua()))){
-                if(r.peek()!=JsonToken.BEGIN_ARRAY) return out;
+                needList(r);
                 r.beginArray();
                 while(r.hasNext()){
                     if(r.peek()!=JsonToken.BEGIN_OBJECT){ r.skipValue(); continue; }
@@ -948,6 +950,11 @@ public class Core {
             }
             return out;
         }
+        /** An error page, a message or nothing at all in place of a list must never count as an empty list. */
+        private static void needList(JsonReader r) throws Exception {
+            boolean ok; try{ ok=r.peek()==JsonToken.BEGIN_ARRAY; }catch(java.io.EOFException|android.util.MalformedJsonException x){ ok=false; }
+            if(!ok) throw new NotListException();
+        }
         public List<Item> streams(String kind, Map<String,String> catNames) throws Exception {
             return streams(kind,catNames,null);
         }
@@ -959,7 +966,7 @@ public class Core {
             String base=normServer(p.server);
             String userEnc=enc(p.user), passEnc=enc(p.pass);
             try(JsonReader r=new JsonReader(httpReader(apiUrl(a),p.ua(),progress))){
-                if(r.peek()!=JsonToken.BEGIN_ARRAY) return out;
+                needList(r);
                 r.beginArray();
                 while(r.hasNext()){
                     if(r.peek()!=JsonToken.BEGIN_OBJECT){ r.skipValue(); continue; }

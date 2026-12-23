@@ -53,9 +53,18 @@ public class Downloads {
             page=""; // website videos: the page the video is on
         /** Bytes saved from the start with no gap (video downloading in order), -1 = not known. */
         public volatile long contig=-1;
-        public long total=0, downloaded=0, createdAt=0;
+        public long total=0, createdAt=0; public volatile long downloaded=0;
+        /** Videos in parts: the size worked out from the parts saved so far (0 = not known yet). */
+        public volatile long estTotal=0;
         public int segmentsDone=0, segmentsTotal=0; // HLS only
-        public transient double speedBps=0;
+        public transient volatile double speedBps=0;
+        public transient volatile long etaSec=-1; // seconds left, -1 = not known
+        /** After the download: "Joining the parts", "Making MP4"… with its percent (-1 = not known). */
+        public transient volatile String stage=""; public transient volatile int stagePct=-1;
+        transient volatile boolean running=false, again=false, wipe=false, finished=false, noRetry=false;
+        /** Bytes saved so far and bytes received, read twice a second for the screen. */
+        transient volatile java.util.function.LongSupplier live, raw;
+        transient final MultiPart.Meter meter=new MultiPart.Meter();
         public transient int autoTries=0; // auto-resume after a network drop
         public transient boolean allowData=false; // user said "use mobile data" for this one
         public transient volatile boolean pauseFlag=false, cancelFlag=false;
@@ -69,8 +78,8 @@ public class Downloads {
         public boolean active(){ return QUEUED.equals(status)||DOWNLOADING.equals(status); }
         public int percent(){
             if(DONE.equals(status)) return 100;
+            if(segmentsTotal>0) return (int)Math.min(100,segmentsDone*100L/segmentsTotal);
             if(total>0) return (int)Math.min(100,downloaded*100/total);
-            if(segmentsTotal>0) return Math.min(100,segmentsDone*100/segmentsTotal);
             return 0;
         }
         JSONObject toJson() throws Exception {
@@ -81,7 +90,7 @@ public class Downloads {
             o.put("status",status);o.put("error",error);o.put("total",total);
             o.put("downloaded",downloaded);o.put("created",createdAt);
             o.put("segDone",segmentsDone);o.put("segTotal",segmentsTotal);
-            o.put("uri",uri);o.put("parts",partProgress);if(!page.isEmpty()) o.put("page",page);
+            o.put("uri",uri);o.put("parts",partProgress);if(!page.isEmpty()) o.put("page",page);if(estTotal>0) o.put("est",estTotal);
             return o;
         }
         static Entry fromJson(JSONObject o){
@@ -95,7 +104,7 @@ public class Downloads {
             e.error=o.optString("error");e.total=o.optLong("total");e.downloaded=o.optLong("downloaded");
             e.createdAt=o.optLong("created");e.segmentsDone=o.optInt("segDone");
             e.segmentsTotal=o.optInt("segTotal");
-            e.uri=o.optString("uri");e.partProgress=o.optString("parts");e.page=o.optString("page");
+            e.uri=o.optString("uri");e.partProgress=o.optString("parts");e.page=o.optString("page");e.estTotal=o.optLong("est");
             // A download that was running when the app died resumes as paused.
             if(e.active()) e.status=PAUSED;
             return e;
@@ -114,11 +123,17 @@ public class Downloads {
     private final Core.Store store;
     private final List<Entry> entries=new ArrayList<>();
     private final List<Listener> listeners=new CopyOnWriteArrayList<>();
-    private final ExecutorService pool=Executors.newFixedThreadPool(2);
+    /** Downloads at once: Settings → "Downloads at the same time". Converting has its own line, so it never holds one up. */
+    private final java.util.concurrent.ThreadPoolExecutor pool;
+    private final ExecutorService convert=Executors.newSingleThreadExecutor();
+    final MultiPart.Bucket limit=new MultiPart.Bucket();
     private long lastPersist=0, lastNotify=0;
 
     private Downloads(Context c){
         ctx=c; store=new Core.Store(c);
+        if(System.getProperty("http.maxConnections")==null) System.setProperty("http.maxConnections","16"); // connections kept open for the next piece
+        int n=slots(); pool=new java.util.concurrent.ThreadPoolExecutor(n,n,30,java.util.concurrent.TimeUnit.SECONDS,new java.util.concurrent.LinkedBlockingQueue<>());
+        settingsChanged();
         main.postDelayed(()->{ // downloads that were waiting for Wi-Fi
             for(Entry x:list()) if(WAITING.equals(x.status)){ watchNetwork(); startWaiting(); break; }
         },4000);
@@ -129,7 +144,8 @@ public class Downloads {
                 if(e.id.isEmpty()||(e.url.isEmpty()&&!e.key.startsWith("local:"))) continue;
                 long len=fileLength(e);
                 if((DONE.equals(e.status)||FAILED.equals(e.status)&&e.downloaded>0&&e.downloaded>=e.total&&e.total>0)&&len<0) e.status=MISSING;
-                if(!DONE.equals(e.status)&&e.partProgress.isEmpty())
+                if(DONE.equals(e.status)&&e.error.startsWith("Making")) e.error=""; // the app was closed while converting: the file stays as it was
+                if(!DONE.equals(e.status)&&e.partProgress.isEmpty()&&e.segmentsTotal<=0)
                     e.downloaded=Math.max(0,len);
                 entries.add(e);
             }
@@ -411,7 +427,7 @@ public class Downloads {
                 // the phone removed the file from Downloads: make a new one
                 e.uri=""; e.path="";
                 ensurePublicLocation(e);
-                if(e.downloaded>0){ e.downloaded=0; throw new Exception("The phone removed the unfinished file. Tap Resume to start again"); }
+                if(e.downloaded>0){ e.downloaded=0; e.partProgress=""; e.contig=-1; e.segmentsDone=0; throw new Exception("The phone removed the unfinished file. Tap Resume to start again"); }
                 if(e.uri.startsWith("content://")){
                     try{ o.pfd=ctx.getContentResolver().openFileDescriptor(Uri.parse(e.uri),"rw"); }catch(java.io.FileNotFoundException again){ o.pfd=null; }
                 }
@@ -597,7 +613,7 @@ public class Downloads {
         Entry old=byKey(key);
         if(old!=null&&!old.active()&&!DONE.equals(old.status)&&url!=null&&!url.equals(old.url)){ // failed before: go on with the new link
             if(!isHls(url)&&!plainUrl(url).split("\\?")[0].equals(String.valueOf(plainUrl(old.url)).split("\\?")[0])){
-                deleteFile(old); old.uri=""; old.downloaded=0; old.total=0; old.partProgress=""; }
+                deleteFile(old); old.uri=""; old.downloaded=0; old.total=0; old.partProgress=""; old.contig=-1; }
             old.url=url; old.referer=referer==null?"":referer; old.page=page==null?"":page; }
         pendingPage=page==null?"":page;
         try{ return enqueue(title,"movie",url,ua,null,null,key,logo,knownTotal,referer); } finally { pendingPage=""; }
@@ -611,6 +627,7 @@ public class Downloads {
         synchronized(this){
             e=byKey(key);
             if(e!=null&&e.active()) return e; // already queued/downloading
+            if(e!=null&&!e.stage.isEmpty()) return e; // its file is being converted
             if(e==null){
                 e=new Entry();
                 e.id=String.valueOf(System.currentTimeMillis())+"_"+Math.abs((key+url).hashCode());
@@ -635,42 +652,65 @@ public class Downloads {
             if(referer!=null) e.referer=referer;
             if(!pendingPage.isEmpty()&&e.web()) e.page=pendingPage;
             if(DONE.equals(e.status)&&exists(e)){ persist(true); changed(); return e; }
-            e.pauseFlag=false; e.cancelFlag=false; e.error="";
-            e.status=QUEUED;
+            e.error=""; e.status=QUEUED;
+            if(e.running) e.again=true; // its connections are still closing after a pause: goes on right after
+            else { e.pauseFlag=false; e.cancelFlag=false; }
         }
         persist(true); changed();
         startService();
-        final Entry fe=e;
-        pool.execute(()->runDownload(fe));
+        if(!e.again){ final Entry fe=e; pool.execute(()->runDownload(fe)); }
         return e;
     }
+    /** How many downloads run at the same time (1 to 5). */
+    int slots(){ try{ return Math.max(1,Math.min(5,Integer.parseInt(store.pref("dl_slots","3").trim()))); }catch(Throwable t){ return 3; } }
+    static long limitOf(String v){
+        java.util.regex.Matcher m=java.util.regex.Pattern.compile("(\\d+) (KB|MB)/s").matcher(v==null?"":v);
+        return m.find()?Long.parseLong(m.group(1))*(m.group(2).equals("KB")?1024L:1024L*1024):0;
+    }
+    /** After a change in the settings: works for running downloads too. */
+    public void settingsChanged(){
+        limit.perSec=limitOf(store.pref("dl_limit","Off"));
+        int n=slots();
+        if(n>pool.getMaximumPoolSize()){ pool.setMaximumPoolSize(n); pool.setCorePoolSize(n); }
+        else { pool.setCorePoolSize(n); pool.setMaximumPoolSize(n); }
+    }
+    public void pauseAll(){ for(Entry e:list()) if(e.active()||WAITING.equals(e.status)) pause(e.id); }
+    public void resumeAll(){ List<Entry> l=list(); java.util.Collections.reverse(l);
+        for(Entry e:l) if(PAUSED.equals(e.status)||FAILED.equals(e.status)) resume(e.id); }
 
     public void pause(String id){
         Entry e=byId(id); if(e==null) return;
-        e.pauseFlag=true;
+        e.pauseFlag=true; e.again=false;
         disconnect(e);
-        synchronized(this){ if(e.active()) e.status=PAUSED; }
+        synchronized(this){ if(e.active()||WAITING.equals(e.status)) e.status=PAUSED; }
         persist(true); changed(); updateNotification();
     }
     /** Resume by the user: allowed on mobile data even with Wi-Fi only on. */
     /** Look again for downloaded files (they may have been deleted in the gallery). */
     public void recheck(){
         boolean ch=false;
-        for(Entry e:list()){ if(DONE.equals(e.status)&&!e.error.startsWith("Making")&&fileLength(e)<0){ e.status=MISSING; ch=true; } else if(MISSING.equals(e.status)&&fileLength(e)>=0){ e.status=DONE; ch=true; } }
+        for(Entry e:list()){ if(DONE.equals(e.status)&&e.stage.isEmpty()&&fileLength(e)<0){ e.status=MISSING; ch=true; } else if(MISSING.equals(e.status)&&fileLength(e)>=0){ e.status=DONE; ch=true; } }
         if(ch){ persist(true); changed(); }
     }
     /** Start a finished / missing / failed download again from zero. */
     public void redownload(String id){
-        Entry e=byId(id); if(e==null||e.url.isEmpty()) return;
-        try{ deleteFile(e); deleteTree(workDir(e)); }catch(Throwable ignored){}
-        e.uri=""; e.downloaded=0; e.total=0; e.segmentsDone=0; e.partProgress=""; e.error=""; e.status=QUEUED;
-        e.pauseFlag=false; e.cancelFlag=false;
+        Entry e=byId(id); if(e==null||e.url.isEmpty()||!e.stage.isEmpty()) return;
+        synchronized(this){
+            if(e.running){ e.pauseFlag=true; e.wipe=true; e.again=true; e.status=QUEUED; } // starts over once it has stopped
+        }
+        if(e.again){ disconnect(e); changed(); return; }
+        wipe(e);
+        e.error=""; e.status=QUEUED; e.pauseFlag=false; e.cancelFlag=false;
         persist(true); changed(); startService();
         pool.execute(()->runDownload(e));
     }
+    private void wipe(Entry e){
+        try{ deleteFile(e); deleteTree(workDir(e)); }catch(Throwable ignored){}
+        e.uri=""; e.downloaded=0; e.total=0; e.estTotal=0; e.segmentsDone=0; e.segmentsTotal=0; e.partProgress=""; e.contig=-1;
+    }
     public void resume(String id){
         Entry e=byId(id); if(e==null||DONE.equals(e.status)) return;
-        e.allowData=true;
+        e.allowData=true; e.autoTries=0;
         autoResume(id);
     }
     /** Resume by the app (net back, Wi-Fi back): follows the Wi-Fi only setting. */
@@ -680,7 +720,7 @@ public class Downloads {
     }
     public void cancel(String id){
         Entry e=byId(id); if(e==null) return;
-        e.cancelFlag=true; e.pauseFlag=false;
+        e.cancelFlag=true; e.pauseFlag=false; e.again=false;
         disconnect(e);
         synchronized(this){ if(!DONE.equals(e.status)) e.status=CANCELLED; }
         persist(true); changed(); updateNotification();
@@ -717,15 +757,20 @@ public class Downloads {
     /** ffmpeg (bundled with the link downloader) rewrites the file as MP4 without re-encoding. It also mends the
      *  timestamp jumps of joined HLS pieces, which made TS files run too fast and then stop. */
     void convertToMp4(Entry e){
-        pool.execute(()->{
-            String in=playUri(e); if(in==null) return;
+        if(!e.stage.isEmpty()) return;
+        e.stage="Making MP4"; e.stagePct=-1; e.error=""; changed();
+        convert.execute(()->{
             File out=new File(ctx.getCacheDir(),"conv_"+e.id+".mp4"); out.delete();
-            e.error="Making MP4…"; changed();
             boolean ok=false;
-            try{ ok=ffmpegToMp4(ctx,Uri.parse(in),out,false); if(!ok){ out.delete(); ok=ffmpegToMp4(ctx,Uri.parse(in),out,true); } }catch(Throwable ignored){}
             try{
-                if(ok&&out.length()>0){
-                    String nx=FileNames.ext(e.fileName); String base=e.fileName.substring(0,e.fileName.length()-nx.length()-1);
+                String in=playUri(e); long len=in==null?0:fileLength(e);
+                if(in!=null&&roomFor(len*2)){
+                    ok=ffmpegFile(e,in,len,out,"-map","0:v?","-map","0:a?","-c:v","copy","-c:a","copy","-avoid_negative_ts","make_zero","-movflags","+faststart","-f","mp4");
+                    if(!ok) ok=ffmpegFile(e,in,len,out,"-map","0:v?","-map","0:a?","-c:v","copy","-c:a","aac","-b:a","160k","-avoid_negative_ts","make_zero","-movflags","+faststart","-f","mp4");
+                }
+                if(ok){
+                    String nx=FileNames.ext(e.fileName); String base=nx.isEmpty()?e.fileName:e.fileName.substring(0,e.fileName.length()-nx.length()-1);
+                    e.stage="Saving the MP4"; e.stagePct=-1; changed();
                     try(InputStream i2=new FileInputStream(out);
                         java.io.OutputStream o2=(e.uri!=null&&e.uri.startsWith("content://"))?ctx.getContentResolver().openOutputStream(Uri.parse(e.uri),"wt"):new FileOutputStream(e.path)){
                         byte[] b=new byte[1<<20]; int n; while((n=i2.read(b))>0) o2.write(b,0,n); }
@@ -733,42 +778,67 @@ public class Downloads {
                     renameEntry(e,base+".mp4"); e.error="";
                 } else e.error="Kept as it was (could not make MP4)";
             }catch(Throwable x){ e.error="Kept as it was (could not make MP4)"; }
-            finally{ out.delete(); persist(true); changed(); }
+            finally{ out.delete(); e.stage=""; e.stagePct=-1; persist(true); changed(); updateNotification(); }
         });
+        startService();
     }
-    /** Runs ffmpeg with the file on its input pipe (works for content:// files too). audio=true re-encodes the sound to AAC. */
-    static boolean ffmpegToMp4(Context c,Uri src,File out,boolean audio) throws Exception {
-        Ytdl.init(c);
-        File bin=new File(c.getApplicationInfo().nativeLibraryDir,"libffmpeg.so");
-        if(!bin.exists()) return false;
-        File pk=new File(c.getNoBackupFilesDir(),"youtubedl-android/packages");
-        List<String> cmd=new ArrayList<>(java.util.Arrays.asList(bin.getAbsolutePath(),"-hide_banner","-nostdin","-y","-fflags","+genpts+discardcorrupt","-i","pipe:0","-map","0:v?","-map","0:a?","-c:v","copy"));
-        cmd.addAll(audio?java.util.Arrays.asList("-c:a","aac","-b:a","160k"):java.util.Arrays.asList("-c:a","copy"));
-        cmd.addAll(java.util.Arrays.asList("-avoid_negative_ts","make_zero","-movflags","+faststart","-f","mp4",out.getAbsolutePath()));
-        cmd.remove("-nostdin");
-        ProcessBuilder pb=new ProcessBuilder(cmd); pb.redirectErrorStream(true);
-        pb.environment().put("LD_LIBRARY_PATH",new File(pk,"python/usr/lib").getAbsolutePath()+":"+new File(pk,"ffmpeg/usr/lib").getAbsolutePath());
-        Process p=pb.start();
-        Thread drain=new Thread(()->{ try(InputStream es=p.getInputStream()){ byte[] b=new byte[8192]; while(es.read(b)>0){} }catch(Throwable ignored){} }); drain.start();
-        try(InputStream i=c.getContentResolver().openInputStream(src); java.io.OutputStream o=p.getOutputStream()){
-            byte[] b=new byte[1<<20]; int n; while((n=i.read(b))>0) o.write(b,0,n);
-        }catch(Throwable ignored){}
-        boolean done=p.waitFor(30,java.util.concurrent.TimeUnit.MINUTES);
-        if(!done){ p.destroy(); return false; }
-        return p.exitValue()==0&&out.length()>1000;
+    /** The sound of a finished video as a file of its own (MP3, or M4A when this ffmpeg has no MP3). The video stays. */
+    public void saveSound(String id){
+        Entry e=byId(id); if(e==null||!DONE.equals(e.status)||!e.stage.isEmpty()) return;
+        e.stage="Making MP3"; e.stagePct=-1; changed();
+        convert.execute(()->{
+            File mp3=new File(ctx.getCacheDir(),"snd_"+e.id+".mp3"), m4a=new File(ctx.getCacheDir(),"snd_"+e.id+".m4a");
+            String err="";
+            try{
+                String in=playUri(e); long len=in==null?0:fileLength(e);
+                File got=null;
+                if(in!=null&&ffmpegFile(e,in,len,mp3,"-vn","-map","0:a:0","-c:a","libmp3lame","-q:a","2","-f","mp3")) got=mp3;
+                else if(in!=null&&ffmpegFile(e,in,len,m4a,"-vn","-map","0:a:0","-c:a","aac","-b:a","192k","-f","ipod")) got=m4a;
+                if(got==null) err="No sound could be saved from this video";
+                else {
+                    String nx=FileNames.ext(e.fileName); String base=nx.isEmpty()?e.fileName:e.fileName.substring(0,e.fileName.length()-nx.length()-1);
+                    addLocal(got,base+"."+FileNames.ext(got.getName()),"file","");
+                }
+            }catch(Throwable x){ err="No sound could be saved from this video"; }
+            finally{ mp3.delete(); m4a.delete(); e.error=err; e.stage=""; e.stagePct=-1; persist(true); changed(); updateNotification(); }
+        });
+        startService();
     }
+    boolean roomFor(long bytes){
+        try{ return bytes<=0||new android.os.StatFs(ctx.getFilesDir().getPath()).getAvailableBytes()>bytes+50L*1024*1024; }catch(Throwable t){ return true; }
+    }
+    /** ffmpeg on a saved file: by its path when this phone allows it (needed for MP4), else through a pipe. Percent goes to the entry's stage. */
+    private boolean ffmpegFile(Entry e,String uri,long len,File out,String... how){
+        out.delete(); e.stagePct=-1;
+        String path=null;
+        try{
+            Uri u=Uri.parse(uri);
+            if("file".equals(u.getScheme())) path=u.getPath();
+            else try(Cursor c=ctx.getContentResolver().query(u,new String[]{"_data"},null,null,null)){ if(c!=null&&c.moveToFirst()) path=c.getString(0); }
+            if(path!=null) try(FileInputStream t=new FileInputStream(path)){ if(t.read()<0) path=null; }
+        }catch(Throwable t){ path=null; }
+        List<String> tail=new ArrayList<>(java.util.Arrays.asList(how)); tail.add(out.getAbsolutePath());
+        if(path!=null){
+            List<String> a=new ArrayList<>(java.util.Arrays.asList("-fflags","+genpts+discardcorrupt","-i",path)); a.addAll(tail);
+            if(ffmpeg(ctx,a,null,0,0,p->stage(e,p))&&out.length()>1000) return true;
+            out.delete();
+        }
+        List<String> a=new ArrayList<>(java.util.Arrays.asList("-fflags","+genpts+discardcorrupt","-i","pipe:0")); a.addAll(tail);
+        return ffmpeg(ctx,a,Uri.parse(uri),len,0,p->stage(e,p))&&out.length()>1000;
+    }
+    private void stage(Entry e,int pct){ if(pct!=e.stagePct){ e.stagePct=pct; changed(); updateNotification(); } }
     static void deleteTree(File f){ File[] k=f.listFiles(); if(k!=null) for(File x:k) deleteTree(x); f.delete(); }
     /** Off the list only: the file stays in Download/ReXIPTV. */
     public void forget(String id){
         Entry e=byId(id); if(e==null) return;
-        if(e.active()){ e.cancelFlag=true; disconnect(e); }
+        if(e.active()){ e.cancelFlag=true; e.again=false; disconnect(e); }
         synchronized(this){ entries.remove(e); }
         deleteTree(workDir(e));
         persist(true); changed(); updateNotification();
     }
     public void delete(String id){
         Entry e=byId(id); if(e==null) return;
-        e.cancelFlag=true; disconnect(e);
+        e.cancelFlag=true; e.again=false; disconnect(e);
         synchronized(this){ entries.remove(e); }
         deleteFile(e); deleteTree(workDir(e));
         persist(true); changed(); updateNotification();
@@ -781,6 +851,7 @@ public class Downloads {
     // ---- engine ----
     private void runDownload(Entry e){
         synchronized(this){
+            if(e.running||!entries.contains(e)) return;
             if(e.pauseFlag){ e.status=PAUSED; persist(true); changed(); return; }
             if(e.cancelFlag){ e.status=CANCELLED; persist(true); changed(); return; }
             if(wifiOnly()&&!e.allowData&&!onWifi()){
@@ -788,36 +859,76 @@ public class Downloads {
                 main.post(this::watchNetwork);
                 return;
             }
-            e.status=DOWNLOADING;
+            e.status=DOWNLOADING; e.running=true; e.finished=false; e.noRetry=false;
         }
-        changed(); updateNotification();
+        e.meter.reset(); e.etaSec=-1; e.live=null; e.raw=null; e.batchBytes.set(0);
+        startTicker(); changed(); updateNotification();
         try{
-            if("On".equals(new Core.Store(ctx).pref("dl_wifi","Off"))&&!onWifi()) throw new Exception("Download with Wi-Fi only is on: connect to Wi-Fi, then tap resume");
             if(isDash(e.url)) downloadStream(e); else if(isHls(e.url)) downloadHls(e); else if(e.web()) downloadWebFile(e); else downloadFile(e);
+            settle(e);
             synchronized(this){
                 if(e.cancelFlag) e.status=CANCELLED;
-                else if(e.pauseFlag) e.status=PAUSED;
-                else { fixName(e); publish(e); maybeConvert(e); e.status=DONE; e.error=""; e.autoTries=0; long len=fileLength(e);
+                else if(e.pauseFlag&&!e.finished) e.status=PAUSED;
+                else { fixName(e); publish(e); e.again=false; e.pauseFlag=false; e.status=DONE; e.error=""; e.autoTries=0; long len=fileLength(e);
                     if(len>=0) e.downloaded=len;
-                    if(e.total<=0) e.total=e.downloaded; }
-                e.speedBps=0;
+                    if(e.total<=0||e.segmentsTotal>0) e.total=e.downloaded; }
             }
-            if(DONE.equals(e.status)) notifyDone(e);
-            if(DONE.equals(e.status)&&(e.logo==null||e.logo.isEmpty())&&"Videos".equals(category(e.fileName))){ String pu=playUri(e);
-                if(pu!=null){ String th=Ytdl.thumb(ctx,Uri.parse(pu),e.id); if(!th.isEmpty()){ e.logo=th; persist(true); changed(); } } }
+            if(DONE.equals(e.status)){
+                maybeConvert(e); notifyDone(e);
+                if((e.logo==null||e.logo.isEmpty())&&"Videos".equals(category(e.fileName))){ String pu=playUri(e);
+                    if(pu!=null){ String th=Ytdl.thumb(ctx,Uri.parse(pu),e.id); if(!th.isEmpty()){ e.logo=th; persist(true); changed(); } } }
+            }
         }catch(Throwable t){
+            settle(e);
+            String m=t.getMessage()==null?"Download failed":t.getMessage();
+            boolean full=m.contains("ENOSPC")||m.contains("No space left");
             synchronized(this){
-                e.speedBps=0;
                 if(e.cancelFlag) e.status=CANCELLED;
                 else if(e.pauseFlag) e.status=PAUSED;
-                else { e.status=FAILED;
-                    e.error=t.getMessage()==null?"Download failed":t.getMessage(); }
+                else { e.status=FAILED; e.error=full?"The phone's storage is full. Free some space, then tap Resume":m; }
             }
-            if(FAILED.equals(e.status)&&!(t instanceof com.rex.iptv.web.core.Hls.ProtectedException)) scheduleAutoResume(e);
+            if(FAILED.equals(e.status)&&!full&&!e.noRetry&&!(t instanceof com.rex.iptv.web.core.Hls.ProtectedException)) scheduleAutoResume(e);
         } finally {
-            e.conn=null;
+            e.conn=null; e.stage=e.stage.startsWith("Joining")?"":e.stage;
+            boolean again;
+            synchronized(this){
+                e.running=false; again=e.again&&entries.contains(e); e.again=false;
+                if(again){ e.pauseFlag=false; e.cancelFlag=false; e.status=QUEUED; e.error=""; }
+            }
+            if(again){ if(e.wipe) wipe(e); pool.execute(()->runDownload(e)); }
+            e.wipe=false;
             persist(true); changed(); updateNotification();
         }
+    }
+    /** The engine has stopped: the last numbers are kept, speed and time left go away. */
+    private void settle(Entry e){
+        java.util.function.LongSupplier l=e.live; if(l!=null) e.downloaded=l.getAsLong();
+        e.live=null; e.raw=null; e.speedBps=0; e.etaSec=-1;
+    }
+    private Thread ticker;
+    /** Twice a second while something downloads: bytes, a steady speed and the time left, for the list and the notification. */
+    private synchronized void startTicker(){
+        if(ticker!=null) return;
+        ticker=new Thread(()->{
+            while(true){
+                try{ Thread.sleep(500); }catch(InterruptedException x){ break; }
+                boolean any=false; long now=System.currentTimeMillis();
+                for(Entry e:list()){
+                    if(!e.running||!DOWNLOADING.equals(e.status)) continue;
+                    any=true;
+                    java.util.function.LongSupplier l=e.live, r=e.raw;
+                    if(l!=null) e.downloaded=l.getAsLong();
+                    if(!e.stage.isEmpty()||isDash(e.url)) continue; // yt-dlp tells its own numbers
+                    e.meter.add(now,r!=null?r.getAsLong():e.downloaded);
+                    e.speedBps=e.meter.speed();
+                    double st=e.meter.steady(); long all=e.total>0?e.total:e.estTotal;
+                    e.etaSec=st>1&&all>e.downloaded?(long)((all-e.downloaded)/st):-1;
+                }
+                synchronized(Downloads.this){ if(!any){ boolean run=false; for(Entry e:entries) if(e.running) run=true; if(!run){ ticker=null; return; } } }
+                persist(false); changed(); updateNotification();
+            }
+        },"rex-dl-ticker");
+        ticker.setDaemon(true); ticker.start();
     }
 
     // ---- auto-resume: a download that failed (net dropped) continues by itself ----
@@ -880,13 +991,15 @@ public class Downloads {
     private HttpURLConnection open(Entry e,String url) throws Exception {
         return open(e,url,null,true);
     }
+    /** Done with a connection that was read to its end: it stays open for the next piece. */
+    private void freeConn(Entry e,HttpURLConnection c){ e.conns.remove(c); }
     /** Binary download connection: manual cross-protocol redirects,
         identity encoding (video is already compressed; gzip only burns
         CPU and would corrupt the file), optional Range header. */
     private HttpURLConnection open(Entry e,String url,String range,boolean identity)
             throws Exception {
         HttpURLConnection c=Core.openFollowingRedirects(url,e.userAgent,conn->{
-            conn.setReadTimeout(60000);
+            conn.setReadTimeout(range!=null?30000:60000);
             if(identity) conn.setRequestProperty("Accept-Encoding","identity");
             if(e.referer!=null&&!e.referer.isEmpty()){ conn.setRequestProperty("Referer",e.referer); // browser videos: same headers as the page
                 try{ android.net.Uri ru=android.net.Uri.parse(e.referer); if(ru.getHost()!=null) conn.setRequestProperty("Origin",ru.getScheme()+"://"+ru.getHost());
@@ -901,18 +1014,10 @@ public class Downloads {
         e.conns.remove(c);
         try{ c.disconnect(); }catch(Throwable ignored){}
     }
-    private volatile long lastProgressUi=0;
-    void progressTick(Entry e,long lastB,long lastT){
-        long now=System.currentTimeMillis();
-        if(now-lastProgressUi<500) return;
-        lastProgressUi=now;
-        persist(false); changed(); updateNotification();
-    }
-
     static final int HLS_PARALLEL=16;   // stream pieces are small: 16 at once
     static final int PARALLEL_PARTS=8;   // default connections at once; Settings → "Connections per download"
     int threads(){ try{ return Math.max(1,Math.min(16,Integer.parseInt(store.pref("dl_threads","8").trim()))); }catch(Throwable t){ return PARALLEL_PARTS; } }
-    static final long PARALLEL_MIN=16L*1024*1024;
+    static final long PARALLEL_MIN=2L*1024*1024;
     static long[] parseParts(String v){
         if(v==null||v.trim().isEmpty()) return null;
         try{
@@ -945,25 +1050,29 @@ public class Downloads {
         catch(Exception e){ return -1; }
     }
 
+    /** What an unfinished file already holds, also from older versions' notes ("w:123", "10,20,30"); null = nothing noted. */
+    static MultiPart.Plan savedPlan(long total,String p){
+        if(total<=0||p==null||p.isEmpty()) return null;
+        if(p.startsWith("r:")) return MultiPart.Plan.parse(total,p);
+        MultiPart.Plan plan=new MultiPart.Plan(total);
+        if(p.startsWith("w:")){ plan.add(0,MultiPart.contigOf(p)); return plan; }
+        long[] parts=parseParts(p); if(parts==null) return null;
+        long[][] r=partRanges(total,parts.length);
+        for(int i=0;i<parts.length;i++) plan.add(r[i][0],Math.min(r[i][1],r[i][0]+parts[i]));
+        return plan;
+    }
     private void downloadFile(Entry e) throws Exception {
         synchronized(e){ ensurePublicLocation(e); }
-        if(e.partProgress!=null&&e.partProgress.startsWith("w:")&&e.total>0){
-            long at=0; try{ at=Long.parseLong(e.partProgress.substring(2)); }catch(Exception ignored){}
-            downloadWindowed(e,e.total,at); return;
-        }
-        long[] parts=parseParts(e.partProgress);
-        if(parts!=null&&e.total>0){
-            downloadParallel(e,e.total,parts);
-            return;
-        }
+        MultiPart.Plan plan=savedPlan(e.total,e.partProgress);
+        if(plan!=null&&fileLength(e)>=0){ downloadPieces(e,plan); return; }
         long have=Math.max(0,fileLength(e));
         if(have>0){
             // Single-stream partial from before: append-resume it safely.
             downloadSingle(e,have,null);
             return;
         }
-        // Fresh: probe Range support with 1 byte. Large file + range =
-        // 4 parallel parts; anything else streams single-connection.
+        // Fresh: probe Range support with 1 byte. A server that gives ranges is read
+        // over several connections; anything else streams single-connection.
         HttpURLConnection probe=open(e,e.url,"bytes=0-0",true);
         int code=probe.getResponseCode();
         if(code<400&&driveWarning(e,probe)){ closeConn(e,probe); probe=open(e,e.url,"bytes=0-0",true); code=probe.getResponseCode(); }
@@ -971,14 +1080,7 @@ public class Downloads {
         if(code==206){
             long total=parseContentRangeTotal(probe.getHeaderField("Content-Range"));
             closeConn(e,probe);
-            if(total>=PARALLEL_MIN&&"Videos".equals(category(e.fileName))){
-                e.total=total; downloadWindowed(e,total,0); return;
-            }
-            if(total>=PARALLEL_MIN){
-                e.total=total;
-                downloadParallel(e,total,new long[threads()]);
-                return;
-            }
+            if(total>=PARALLEL_MIN){ downloadPieces(e,new MultiPart.Plan(total)); return; }
             downloadSingle(e,0,null);
             return;
         }
@@ -1012,210 +1114,69 @@ public class Downloads {
             have=0;
         }
         e.downloaded=have;
+        if(e.total>have) needRoom(e.total-have,e);
         try(Output out=openOutput(e)){
             if(have==0) out.channel.truncate(0);
             try(InputStream in=new java.io.BufferedInputStream(c.getInputStream(),256*1024)){
-                byte[] buf=new byte[1024*1024];
-                long lastT=System.currentTimeMillis(), lastB=e.downloaded;
+                byte[] buf=new byte[256*1024];
                 int n;
                 while((n=in.read(buf))!=-1){
                     if(e.pauseFlag||e.cancelFlag) break;
                     writeFully(out.channel,buf,n,e.downloaded);
-                    e.downloaded+=n;
-                    long now=System.currentTimeMillis();
-                    if(now-lastT>=500){
-                        e.speedBps=(e.downloaded-lastB)*1000.0/Math.max(1,now-lastT);
-                        lastT=now; lastB=e.downloaded;
-                        persist(false); changed(); updateNotification();
-                    }
+                    e.downloaded+=n; limit.take(n);
                 }
             }
         } finally { closeConn(e,c); }
-        if(!e.pauseFlag&&!e.cancelFlag&&e.total>0&&e.downloaded<e.total)
+        if(e.total>0?e.downloaded>=e.total:!e.pauseFlag&&!e.cancelFlag){ e.finished=true; return; }
+        if(!e.pauseFlag&&!e.cancelFlag)
             throw new Exception("Connection closed early — resume to continue");
     }
 
-    /** 8 parallel Range parts writing at their file offsets. Progress per
-        part is persisted, so pause/resume continues every part where it
-        stopped. Any part failure stops the others cleanly. */
-    static final long WIN_CHUNK=4L*1024*1024;
-    /** Video: 8 connections fetch 4 MB pieces in order, so the file fills from the start
-     *  (Watch plays it while it downloads) and it is still as fast as parts. */
-    private void downloadWindowed(Entry e,long total,long startAt) throws Exception {
-        final long n=(total+WIN_CHUNK-1)/WIN_CHUNK;
-        final long first=Math.max(0,Math.min(n,startAt/WIN_CHUNK));
-        final boolean[] done=new boolean[(int)Math.max(1,n-first)];
-        final java.util.concurrent.atomic.AtomicLong next=new java.util.concurrent.atomic.AtomicLong(first);
-        final long[] contigChunk={first};
-        final java.util.concurrent.atomic.AtomicLong got=new java.util.concurrent.atomic.AtomicLong(first*WIN_CHUNK);
-        final java.util.concurrent.atomic.AtomicReference<Throwable> failure=new java.util.concurrent.atomic.AtomicReference<>();
-        final long[] speedState={System.currentTimeMillis(),got.get()};
-        e.total=total; e.downloaded=got.get(); e.contig=got.get(); e.partProgress="w:"+got.get();
-        persist(true); changed();
-        try(Output out=openOutput(e)){
-            if(first==0){ out.channel.truncate(0); writeFully(out.channel,new byte[1],1,total-1); }
-            final int T=threads(); ExecutorService workers=Executors.newFixedThreadPool(T);
-            List<java.util.concurrent.Future<?>> futures=new ArrayList<>();
-            for(int w=0;w<T;w++) futures.add(workers.submit(()->{
-                byte[] buf=new byte[256*1024];
-                while(!e.pauseFlag&&!e.cancelFlag&&failure.get()==null){
-                    long k=next.getAndIncrement(); if(k>=n) break;
-                    long from=k*WIN_CHUNK, end=Math.min(total,from+WIN_CHUNK);
-                    long pos=from; boolean ok=false;
-                    // a part that breaks is tried again (3 times) before the download stops
-                    for(int attempt=0;attempt<3&&!ok&&!e.pauseFlag&&!e.cancelFlag&&failure.get()==null;attempt++){
-                        HttpURLConnection c=null;
-                        try{
-                            if(attempt>0) Thread.sleep(800L*attempt);
-                            c=open(e,e.url,"bytes="+pos+"-"+(end-1),true);
-                            int code=c.getResponseCode();
-                            if(code!=206) throw new java.net.ProtocolException("HTTP "+code+" — server refused a download part");
-                            try(InputStream in=new java.io.BufferedInputStream(c.getInputStream(),256*1024)){
-                                int r;
-                                while(pos<end&&(r=in.read(buf,0,(int)Math.min(buf.length,end-pos)))!=-1){
-                                    if(e.pauseFlag||e.cancelFlag||failure.get()!=null) break;
-                                    writeFully(out.channel,buf,r,pos); pos+=r; got.addAndGet(r);
-                                }
-                            }
-                            if(e.pauseFlag||e.cancelFlag||failure.get()!=null) break;
-                            if(pos<end) throw new Exception("Connection closed early — resume to continue");
-                            ok=true;
-                        }catch(Throwable t){
-                            // a refused part (no 206) is not worth retrying: the server gives one connection only
-                            if(t instanceof java.net.ProtocolException||attempt==2){ if(!e.pauseFlag&&!e.cancelFlag) failure.compareAndSet(null,t); }
-                        } finally { closeConn(e,c); }
-                    }
-                    if(!ok){ if(failure.get()!=null) disconnect(e); break; }
-                    synchronized(done){
-                        done[(int)(k-first)]=true;
-                        while(contigChunk[0]<n&&done[(int)(contigChunk[0]-first)]) contigChunk[0]++;
-                        e.contig=Math.min(total,contigChunk[0]*WIN_CHUNK);
-                        e.partProgress="w:"+e.contig;
-                    }
-                    synchronized(e){
-                        e.downloaded=got.get();
-                        long now=System.currentTimeMillis();
-                        if(now-speedState[0]>=500){
-                            e.speedBps=(e.downloaded-speedState[1])*1000.0/Math.max(1,now-speedState[0]);
-                            speedState[0]=now; speedState[1]=e.downloaded;
-                            persist(false); changed(); updateNotification();
-                        }
-                    }
-                }
-                return null;
-            }));
-            workers.shutdown();
-            for(java.util.concurrent.Future<?> f:futures){ try{ f.get(); }catch(Throwable ignored){} }
-        }
-        // resume starts again from the first missing piece
-        e.downloaded=e.contig; persist(true); changed();
-        if(e.pauseFlag||e.cancelFlag) return;
-        if(failure.get()!=null){
-            if(e.contig==0&&first==0){   // parts refused (one-connection server): one stream from the start
-                e.partProgress=""; e.downloaded=0; e.contig=-1;
-                try(Output out=openOutput(e)){ out.channel.truncate(0); }catch(Throwable ignored){}
-                downloadSingle(e,0,null); return;
-            }
-            Throwable t=failure.get();
-            throw t instanceof Exception?(Exception)t:new Exception(String.valueOf(t));
-        }
-        if(e.contig>=total){ e.downloaded=total; e.partProgress=""; e.contig=-1; persist(true); changed(); }
+    private void needRoom(long bytes,Entry e) throws Exception {
+        if(roomFor(bytes)) return;
+        e.noRetry=true;
+        throw new Exception("Not enough free space: "+Core.formatFileSize(bytes)+" more is needed");
     }
-    private void downloadParallel(Entry e,long total,long[] progress) throws Exception {
-        // a download started with 4 parts resumes with 4 (its saved ranges), new ones use 8
-        int parts=progress.length>0?progress.length:threads();
-        long[][] ranges=partRanges(total,parts);
-        final long[] prog=progress;
-        e.total=total;
-        e.downloaded=0; for(long v:prog) e.downloaded+=v;
-        e.partProgress=formatParts(prog);
-        persist(true); changed();
-        final java.util.concurrent.atomic.AtomicReference<Throwable> failure=
-            new java.util.concurrent.atomic.AtomicReference<>();
-        final long[] speedState={System.currentTimeMillis(),e.downloaded};
+    /** Several connections, pieces from the start of the file: Watch plays it while it saves, and a resume keeps every piece. */
+    private void downloadPieces(Entry e,MultiPart.Plan plan) throws Exception {
+        e.total=plan.total; needRoom(plan.total-plan.saved(),e);
+        e.live=()->{ e.contig=plan.contig(); e.partProgress=plan.format(); return plan.saved(); };
+        e.downloaded=e.live.getAsLong(); e.noRetry=false; persist(true);
+        final String[] direct={null}; // where the link leads after its redirects: asked once, not for every piece
+        MultiPart.Opener op=new MultiPart.Opener(){
+            public HttpURLConnection open(long from,long to) throws Exception {
+                String range="bytes="+from+"-"+(to-1), d=direct[0];
+                if(d!=null){
+                    HttpURLConnection c=Downloads.this.open(e,d,range,true);
+                    if(c.getResponseCode()==206) return c;
+                    closeConn(e,c); direct[0]=null;
+                }
+                HttpURLConnection c=Downloads.this.open(e,e.url,range,true);
+                if(c.getResponseCode()==206){
+                    long t=parseContentRangeTotal(c.getHeaderField("Content-Range"));
+                    if(t>0&&t!=plan.total){ closeConn(e,c); throw new MultiPart.RefusedException("The file on the server has changed"); }
+                    String at=c.getURL().toString(); if(!at.equals(e.url)) direct[0]=at;
+                }
+                return c;
+            }
+            public void close(HttpURLConnection c,boolean reuse){ if(reuse) freeConn(e,c); else closeConn(e,c); }
+        };
+        Exception bad=null;
         try(Output out=openOutput(e)){
-            if(e.downloaded==0){
-                out.channel.truncate(0);
-                // Pre-size so parts can write at their offsets (sparse).
-                writeFully(out.channel,new byte[1],1,total-1);
-            }
-            ExecutorService workers=Executors.newFixedThreadPool(parts);
-            List<java.util.concurrent.Future<?>> futures=new ArrayList<>();
-            for(int i=0;i<parts;i++){
-                final int idx=i;
-                final long start=ranges[i][0], end=ranges[i][1];
-                if(start+prog[idx]>=end) continue;
-                futures.add(workers.submit(()->{
-                    HttpURLConnection c=null;
-                    try{
-                        long from=start+prog[idx];
-                        c=open(e,e.url,"bytes="+from+"-"+(end-1),true);
-                        int code=c.getResponseCode();
-                        if(code!=206) throw new Exception(
-                            "HTTP "+code+" — server refused a download part");
-                        try(InputStream in=new java.io.BufferedInputStream(
-                                c.getInputStream(),256*1024)){
-                            byte[] buf=new byte[512*1024]; int n;
-                            while((n=in.read(buf))!=-1){
-                                if(e.pauseFlag||e.cancelFlag||failure.get()!=null) break;
-                                long room=end-(start+prog[idx]);
-                                if(room<=0) break;
-                                int w=(int)Math.min(n,room);
-                                writeFully(out.channel,buf,w,start+prog[idx]);
-                                prog[idx]+=w;
-                                synchronized(e){
-                                    long sum=0; for(long v:prog) sum+=v;
-                                    e.downloaded=sum;
-                                    e.partProgress=formatParts(prog);
-                                    long now=System.currentTimeMillis();
-                                    if(now-speedState[0]>=500){
-                                        e.speedBps=(sum-speedState[1])*1000.0
-                                            /Math.max(1,now-speedState[0]);
-                                        speedState[0]=now; speedState[1]=sum;
-                                        persist(false); changed(); updateNotification();
-                                    }
-                                }
-                            }
-                        }
-                        if(!e.pauseFlag&&!e.cancelFlag&&failure.get()==null
-                                &&start+prog[idx]<end)
-                            throw new Exception("Connection closed early — resume to continue");
-                    }catch(Throwable t){
-                        if(!e.pauseFlag&&!e.cancelFlag)
-                            failure.compareAndSet(null,t);
-                        disconnect(e);
-                    } finally { closeConn(e,c); }
-                    return null;
-                }));
-            }
-            workers.shutdown();
-            for(java.util.concurrent.Future<?> f:futures){
-                try{ f.get(); }catch(Throwable ignored){}
-            }
-        }
-        synchronized(e){
-            long sum=0; for(long v:prog) sum+=v;
-            e.downloaded=sum; e.partProgress=formatParts(prog);
-        }
-        persist(true); changed();
+            if(plan.saved()==0){ out.channel.truncate(0); writeFully(out.channel,new byte[1],1,plan.total-1); }
+            MultiPart.run(plan,out.channel,op,threads(),()->e.pauseFlag||e.cancelFlag,limit,700);
+        }catch(Exception x){ bad=x; }
+        if(e.live!=null) e.downloaded=e.live.getAsLong();
+        e.live=null; persist(true);
+        if(plan.done()){ e.downloaded=plan.total; e.partProgress=""; e.contig=-1; e.finished=true; return; }
         if(e.pauseFlag||e.cancelFlag) return;
-        if(failure.get()!=null){
-            if(e.downloaded==0){
-                // Parallel refused outright (e.g. one-connection account):
-                // fall back to a plain single stream from the start.
-                e.partProgress=""; e.downloaded=0;
-                try(Output out=openOutput(e)){ out.channel.truncate(0); }
-                catch(Throwable ignored){}
-                downloadSingle(e,0,null);
-                return;
-            }
-            Throwable t=failure.get();
-            throw t instanceof Exception?(Exception)t:new Exception(String.valueOf(t));
+        boolean expired=bad!=null&&String.valueOf(bad.getMessage()).matches("(?s).*HTTP (401|403|404|410)\\b.*");
+        if(bad instanceof MultiPart.RefusedException||(plan.saved()==0&&!expired)){ // the server gives this file over one connection only
+            e.partProgress=""; e.contig=-1; e.downloaded=0;
+            try(Output out=openOutput(e)){ out.channel.truncate(0); }catch(Throwable ignored){}
+            downloadSingle(e,0,null); return;
         }
-        if(e.downloaded>=total){
-            e.downloaded=total; e.partProgress="";
-            persist(true); changed();
-        }
+        throw bad==null?new Exception("Connection closed early — resume to continue"):bad;
     }
 
     /** HLS: segments download 4-at-a-time into temp files, then append in
@@ -1277,11 +1238,10 @@ public class Downloads {
         if(e.segmentsDone<=0||fileLength(e)<0){ e.segmentsDone=0; }
         File partDir=new File(ctx.getCacheDir(),"rex-dl-parts/"+e.id);
         if(!partDir.exists()) partDir.mkdirs();
-        long lastT=System.currentTimeMillis(), lastB=0;
+        e.raw=()->e.downloaded+e.batchBytes.get();
         try(Output out=openOutput(e)){
             if(e.segmentsDone==0){ out.channel.truncate(0); e.downloaded=0; }
             else e.downloaded=Math.max(0,out.channel.size());
-            lastB=e.downloaded;
             int i=e.segmentsDone;
             while(i<all.size()){
                 if(e.pauseFlag||e.cancelFlag) break;
@@ -1296,32 +1256,31 @@ public class Downloads {
                     final String segUrl=resolve(mediaUrl,all.get(idx));
                     final File tmp=new File(partDir,"seg"+idx+".part");
                     futures.add(workers.submit(()->{
-                        HttpURLConnection c=null;
-                        try{
-                            c=open(e,segUrl,hlsRange.get(idx),true);
-                            int code=c.getResponseCode();
-                            if(code>=400) throw new Exception(
-                                "HTTP "+code+" on a stream segment");
-                            try(InputStream in=new java.io.BufferedInputStream(
-                                    c.getInputStream(),256*1024);
-                                FileOutputStream fos=new FileOutputStream(tmp)){
-                                byte[] buf=new byte[512*1024]; int n;
-                                while((n=in.read(buf))!=-1){
-                                    if(e.pauseFlag||e.cancelFlag||failure.get()!=null)
-                                        break;
-                                    fos.write(buf,0,n);
-                                    e.batchBytes.addAndGet(n);
+                        // a piece that breaks is tried again before the download stops
+                        for(int attempt=0;attempt<5&&!e.pauseFlag&&!e.cancelFlag&&failure.get()==null;attempt++){
+                            HttpURLConnection c=null; long got=0; boolean clean=false;
+                            try{
+                                if(attempt>0) Thread.sleep(700L*attempt);
+                                c=open(e,segUrl,hlsRange.get(idx),true);
+                                int code=c.getResponseCode();
+                                if(code>=400) throw new Exception("HTTP "+code+" on a stream segment");
+                                try(InputStream in=c.getInputStream(); FileOutputStream fos=new FileOutputStream(tmp)){
+                                    byte[] buf=new byte[128*1024]; int n;
+                                    while((n=in.read(buf))!=-1){
+                                        if(e.pauseFlag||e.cancelFlag||failure.get()!=null) return null;
+                                        fos.write(buf,0,n); got+=n;
+                                        e.batchBytes.addAndGet(n); limit.take(n);
+                                    }
+                                    clean=true;
                                 }
-                            }
-                            if(!e.pauseFlag&&!e.cancelFlag&&failure.get()==null
-                                    &&(!tmp.exists()||tmp.length()==0))
-                                throw new Exception("Empty stream segment");
-                            if(hlsKey.containsKey(idx)&&!e.pauseFlag&&!e.cancelFlag&&failure.get()==null) decryptPiece(e,tmp,hlsKey.get(idx),hlsIv.get(idx));
-                        }catch(Throwable t){
-                            if(!e.pauseFlag&&!e.cancelFlag)
-                                failure.compareAndSet(null,t);
-                            disconnect(e);
-                        } finally { closeConn(e,c); }
+                                if(tmp.length()==0) throw new Exception("Empty stream segment");
+                                if(hlsKey.containsKey(idx)) decryptPiece(e,tmp,hlsKey.get(idx),hlsIv.get(idx));
+                                return null;
+                            }catch(Throwable t){
+                                e.batchBytes.addAndGet(-got);
+                                if(attempt==4&&!e.pauseFlag&&!e.cancelFlag){ failure.compareAndSet(null,t); disconnect(e); }
+                            } finally { if(clean) freeConn(e,c); else closeConn(e,c); }
+                        }
                         return null;
                     }));
                 }
@@ -1349,13 +1308,9 @@ public class Downloads {
                     try{ tmp.delete(); }catch(Throwable ignored){}
                 }
                 i=batchEnd; e.segmentsDone=i; e.batchBytes.set(0);
-                long now=System.currentTimeMillis();
-                if(now-lastT>=500){
-                    e.speedBps=(e.downloaded-lastB)*1000.0/Math.max(1,now-lastT);
-                    lastT=now; lastB=e.downloaded;
-                }
-                persist(false); changed(); updateNotification();
+                e.estTotal=e.downloaded*all.size()/i;
             }
+            if(i>=all.size()) e.finished=true;
         } finally {
             try{ partDir.delete(); }catch(Throwable ignored){}
         }
@@ -1366,20 +1321,20 @@ public class Downloads {
     /** One HTTP read for the parts saver: same headers, cookies and referer as the page; stops at once on pause. */
     com.rex.iptv.web.core.Hls.Fetcher fetcher(Entry e){
         return (url,range,to)->{
-            HttpURLConnection c=open(e,url,range,true);
+            HttpURLConnection c=open(e,url,range,true); boolean clean=false;
             try{
                 int code=c.getResponseCode();
                 if(code<200||code>=300) return code;
-                try(InputStream in=new java.io.BufferedInputStream(c.getInputStream(),256*1024);
-                    FileOutputStream o=new FileOutputStream(to)){
-                    byte[] buf=new byte[256*1024]; int n;
+                try(InputStream in=c.getInputStream(); FileOutputStream o=new FileOutputStream(to)){
+                    byte[] buf=new byte[128*1024]; int n;
                     while((n=in.read(buf))!=-1){
                         if(e.pauseFlag||e.cancelFlag) throw new java.io.InterruptedIOException("stopped");
-                        o.write(buf,0,n); e.batchBytes.addAndGet(n);
+                        o.write(buf,0,n); e.batchBytes.addAndGet(n); limit.take(n);
                     }
+                    clean=true;
                 }
                 return code;
-            } finally { closeConn(e,c); }
+            } finally { if(clean) freeConn(e,c); else closeConn(e,c); }
         };
     }
 
@@ -1394,7 +1349,7 @@ public class Downloads {
 
     /**
      * HLS ("videos in parts"): the chosen quality and its separate sound, ordinary AES-128 keys (also when
-     * they change midway), byte ranges and fMP4. Six parts at a time, each tried again up to 5 times, parts
+     * they change midway), byte ranges and fMP4. Several parts at a time, each tried again up to 5 times, parts
      * kept for resume, then joined into one MP4 by ffmpeg. An expired link is read again from the video's
      * page and the saved parts are kept. Protected (DRM) videos are refused.
      */
@@ -1422,7 +1377,7 @@ public class Downloads {
             if(isDash(e.url)){ downloadStream(e); return; }
             if(isHls(e.url)){ downloadParts(e); return; }
             long now=-1; try{ now=probeFileSize(e.url,e.userAgent); }catch(Exception ignored){}
-            if(e.total<=0||now!=e.total){ deleteFile(e); e.uri=""; e.downloaded=0; e.total=0; e.partProgress=""; } // not the same file: from the start
+            if(e.total<=0||now!=e.total){ deleteFile(e); e.uri=""; e.downloaded=0; e.total=0; e.partProgress=""; e.contig=-1; } // not the same file: from the start
             downloadFile(e);
         }
     }
@@ -1465,68 +1420,96 @@ public class Downloads {
         String sig=H.signature(v,a,height); File sf=new File(work,"sig");
         String had=null; try{ if(sf.exists()) had=new String(java.nio.file.Files.readAllBytes(sf.toPath()),java.nio.charset.StandardCharsets.UTF_8); }catch(Exception ignored){}
         if(!sig.equals(had)){ deleteTree(work); work.mkdirs(); try(FileOutputStream o=new FileOutputStream(sf)){ o.write(sig.getBytes(java.nio.charset.StandardCharsets.UTF_8)); } }
-        e.segmentsTotal=v.getSegs().size()+(a==null?0:a.getSegs().size());
-        final java.util.concurrent.atomic.AtomicInteger done=new java.util.concurrent.atomic.AtomicInteger();
-        final long kept=treeSize(work);
-        final java.util.concurrent.atomic.AtomicLong got=new java.util.concurrent.atomic.AtomicLong();
-        com.rex.iptv.web.core.Hls.Saver saver=new com.rex.iptv.web.core.Hls.Saver(fetcher(e),6,5,
-            ()->e.pauseFlag||e.cancelFlag, b->{ got.addAndGet(b); return kotlin.Unit.INSTANCE; },700L);
-        // progress every half second: parts done, bytes, speed
-        final boolean[] running={true};
-        Thread tick=new Thread(()->{
-            long lastB=0, lastT=System.currentTimeMillis();
-            while(running[0]){
-                try{ Thread.sleep(500); }catch(InterruptedException ie){ break; }
-                long now=System.currentTimeMillis(), b=e.batchBytes.get();
-                e.speedBps=(b-lastB)*1000.0/Math.max(1,now-lastT); lastB=b; lastT=now;
-                e.segmentsDone=Math.min(e.segmentsTotal,done.get()); e.downloaded=kept+got.get();
-                progressTick(e,0,0);
-            }
-        },"rex-hls-progress");
-        e.batchBytes.set(0); tick.start();
+        final int vn=v.getSegs().size(), an=a==null?0:a.getSegs().size();
+        e.segmentsTotal=vn+an;
+        final File vd=new File(work,"v"), ad=new File(work,"a");
+        final java.util.concurrent.atomic.AtomicInteger vDone=new java.util.concurrent.atomic.AtomicInteger(), aDone=new java.util.concurrent.atomic.AtomicInteger();
+        final java.util.concurrent.atomic.AtomicLong vGot=new java.util.concurrent.atomic.AtomicLong(partsSize(vd)), aGot=new java.util.concurrent.atomic.AtomicLong(partsSize(ad));
+        final long soundGuess=(long)(v.getDurationSec()*16000); // 128 kbit/s until its first parts are here
+        e.batchBytes.set(0); e.raw=e.batchBytes::get;
+        // bytes, parts and the size worked out from the parts saved so far
+        e.live=()->{
+            int vk=vDone.get(), ak=aDone.get(); long vb=vGot.get(), ab=aGot.get();
+            e.segmentsDone=Math.min(vn+an,vk+ak);
+            if(vk>0) e.estTotal=vb*vn/vk+(an==0?0:ak>0?ab*an/ak:soundGuess);
+            return vb+ab;
+        };
+        e.total=0;
         try{
-            saver.save(v,new File(work,"v"),done);
-            if(a!=null&&!e.pauseFlag&&!e.cancelFlag) saver.save(a,new File(work,"a"),done);
-        } finally { running[0]=false; tick.interrupt(); e.speedBps=0; e.segmentsDone=Math.min(e.segmentsTotal,done.get()); }
-        if(e.pauseFlag||e.cancelFlag) return;
+            final int par=Math.max(1,threads());
+            new com.rex.iptv.web.core.Hls.Saver(fetcher(e),par,5,()->e.pauseFlag||e.cancelFlag,b->{ vGot.addAndGet(b); return kotlin.Unit.INSTANCE; },700L).save(v,vd,vDone);
+            if(a!=null&&!e.pauseFlag&&!e.cancelFlag)
+                new com.rex.iptv.web.core.Hls.Saver(fetcher(e),par,5,()->e.pauseFlag||e.cancelFlag,b->{ aGot.addAndGet(b); return kotlin.Unit.INSTANCE; },700L).save(a,ad,aDone);
+        } finally { java.util.function.LongSupplier l=e.live; if(l!=null) e.downloaded=l.getAsLong(); e.live=null; e.raw=null; }
+        if((e.pauseFlag||e.cancelFlag)&&vDone.get()+aDone.get()<vn+an) return;
+        if(e.cancelFlag) return;
         e.segmentsDone=e.segmentsTotal;
         // join the parts into one MP4 (picture + sound), without re-encoding
-        e.error="Joining the parts into MP4…"; e.speedBps=0; changed();
+        needRoom(e.downloaded*2,e);
+        e.stage="Joining the parts"; e.stagePct=-1; e.speedBps=0; e.etaSec=-1; changed();
+        final double secs=v.getDurationSec();
         File out=new File(work,"out.mp4"); out.delete();
-        File vIn=H.joinInput(new File(work,"v"),v,work,"v"), aIn=a==null?null:H.joinInput(new File(work,"a"),a,work,"a");
-        boolean ok=ffmpeg(ctx,H.joinArgs(vIn,aIn,out,false))&&out.length()>1000;
-        if(!ok){ out.delete(); ok=ffmpeg(ctx,H.joinArgs(vIn,aIn,out,true))&&out.length()>1000; } // sound MP4 can't hold: only the sound becomes AAC
+        File vIn=H.joinInput(vd,v,work,"v"), aIn=a==null?null:H.joinInput(ad,a,work,"a");
+        boolean ok=ffmpeg(ctx,H.joinArgs(vIn,aIn,out,false),null,0,secs,p->stage(e,p))&&out.length()>1000;
+        if(!ok){ out.delete(); ok=ffmpeg(ctx,H.joinArgs(vIn,aIn,out,true),null,0,secs,p->stage(e,p))&&out.length()>1000; } // sound MP4 can't hold: only the sound becomes AAC
         String ext="mp4";
         if(!ok){
             if(a!=null) throw new Exception("The parts could not be joined");
-            out.delete(); H.concat(new File(work,"v"),v,out); ext=v.getMapUrl()!=null?"mp4":"ts"; // no ffmpeg: parts back to back
+            out.delete(); H.concat(vd,v,out); ext=v.getMapUrl()!=null?"mp4":"ts"; // no ffmpeg: parts back to back
         }
+        // the parts are in the joined file now: their space is free for the copy into Download
+        deleteTree(vd); deleteTree(ad); for(File x:java.util.Objects.requireNonNull(work.listFiles())) if(!x.equals(out)&&!x.equals(sf)) x.delete();
         try(Output o=openOutput(e); InputStream in=new FileInputStream(out)){
             o.channel.truncate(0);
             e.downloaded=copyStream(in,o.channel,0);
         }
-        e.total=e.downloaded; e.error="";
+        e.total=e.downloaded; e.error=""; e.stage=""; e.finished=true;
         String fx=FileNames.ext(e.fileName);
         if(!ext.equalsIgnoreCase(fx)) renameEntry(e,(fx.isEmpty()?e.fileName:e.fileName.substring(0,e.fileName.length()-fx.length()-1))+"."+ext);
         deleteTree(work);
     }
 
+    /** Bytes of the finished parts in a folder. */
+    static long partsSize(File d){ long t=0; File[] k=d.listFiles(); if(k!=null) for(File x:k) if(!x.getName().endsWith(".part")&&!x.getName().endsWith(".part2")) t+=x.length(); return t; }
     static long treeSize(File f){ if(f.isFile()) return f.length(); long t=0; File[] k=f.listFiles(); if(k!=null) for(File x:k) t+=treeSize(x); return t; }
 
     /** ffmpeg (shipped with the downloader) with the given arguments; true when it finished well. */
-    static boolean ffmpeg(Context c,List<String> args){
+    static boolean ffmpeg(Context c,List<String> args){ return ffmpeg(c,args,null,0,0,null); }
+    /** pipe: fed to its input (len = its size). Percent comes from the pipe, or from ffmpeg's clock against secs (0 = its own "Duration"). */
+    static boolean ffmpeg(Context c,List<String> args,Uri pipe,long len,double secs,java.util.function.IntConsumer pct){
         try{
             Ytdl.init(c);
             File bin=new File(c.getApplicationInfo().nativeLibraryDir,"libffmpeg.so"); if(!bin.exists()) return false;
             File pk=new File(c.getNoBackupFilesDir(),"youtubedl-android/packages");
-            List<String> cmd=new ArrayList<>(java.util.Arrays.asList(bin.getAbsolutePath(),"-hide_banner","-nostdin","-y")); cmd.addAll(args);
+            List<String> cmd=new ArrayList<>(java.util.Arrays.asList(bin.getAbsolutePath(),"-hide_banner","-y")); if(pipe==null) cmd.add("-nostdin"); cmd.addAll(args);
             ProcessBuilder pb=new ProcessBuilder(cmd); pb.redirectErrorStream(true);
             pb.environment().put("LD_LIBRARY_PATH",new File(pk,"python/usr/lib").getAbsolutePath()+":"+new File(pk,"ffmpeg/usr/lib").getAbsolutePath());
             Process p=pb.start();
-            try(InputStream es=p.getInputStream()){ byte[] b=new byte[8192]; while(es.read(b)>0){} }
+            Thread read=new Thread(()->{
+                double all=secs; StringBuilder line=new StringBuilder();
+                try(InputStream es=p.getInputStream()){ byte[] b=new byte[8192]; int n;
+                    while((n=es.read(b))>0) for(int i=0;i<n;i++){ char ch=(char)b[i];
+                        if(ch!='\r'&&ch!='\n'){ if(line.length()<400) line.append(ch); continue; }
+                        String s=line.toString(); line.setLength(0);
+                        if(all<=0&&s.contains("Duration:")) all=clockIn(s,"Duration:");
+                        double at=s.contains("time=")?clockIn(s,"time="):-1;
+                        if(pct!=null&&pipe==null&&all>0&&at>=0) pct.accept((int)Math.min(99,at*100/all));
+                    } }catch(Throwable ignored){}
+            },"rex-ffmpeg-out"); read.start();
+            if(pipe!=null) try(InputStream i=c.getContentResolver().openInputStream(pipe); java.io.OutputStream o=p.getOutputStream()){
+                byte[] b=new byte[256*1024]; int n; long fed=0;
+                while((n=i.read(b))>0){ o.write(b,0,n); fed+=n; if(pct!=null&&len>0) pct.accept((int)Math.min(99,fed*100/len)); }
+            }catch(Throwable ignored){}
             if(!p.waitFor(60,java.util.concurrent.TimeUnit.MINUTES)){ p.destroy(); return false; }
+            read.join(2000);
             return p.exitValue()==0;
         }catch(Throwable t){ return false; }
+    }
+    /** "…time=00:01:02.50…" → 62.5; -1 when it is not there. */
+    static double clockIn(String s,String after){
+        java.util.regex.Matcher m=java.util.regex.Pattern.compile("(\\d+):(\\d\\d):(\\d\\d(?:\\.\\d+)?)").matcher(s);
+        int at=s.indexOf(after); if(at<0||!m.find(at)||m.start()>at+after.length()+2) return -1;
+        return Integer.parseInt(m.group(1))*3600+Integer.parseInt(m.group(2))*60+Double.parseDouble(m.group(3));
     }
 
     /** Playlist text; [url] gets the address it ended at (redirects), so relative parts resolve right. */
@@ -1605,26 +1588,45 @@ public class Downloads {
         synchronized(e){ ensurePublicLocation(e); }
         File work=workDir(e); work.mkdirs();
         String src=plainUrl(e.url);
-        e.segmentsTotal=100;
+        e.segmentsTotal=100; e.total=0;
+        com.rex.iptv.web.YtDlp.Progress tell=ytProgress(e);
         File got;
         try{
-            got=com.rex.iptv.web.YtDlp.save(ctx,src,e.referer,e.userAgent,work,()->e.pauseFlag||e.cancelFlag,
-                (p,eta)->{ e.segmentsDone=Math.max(0,Math.min(100,(int)p)); progressTick(e,0,0); });
+            got=com.rex.iptv.web.YtDlp.save(ctx,src,e.referer,e.userAgent,work,threads(),limit.perSec,()->e.pauseFlag||e.cancelFlag,tell);
         }catch(com.rex.iptv.web.core.Hls.ExpiredException x){
             if(e.pauseFlag||e.cancelFlag) return;
             if(!refreshLink(e,false)) throw new Exception("The video link expired. Open the video again and download it from the player");
-            got=com.rex.iptv.web.YtDlp.save(ctx,plainUrl(e.url),e.referer,e.userAgent,work,()->e.pauseFlag||e.cancelFlag,
-                (p,eta)->{ e.segmentsDone=Math.max(0,Math.min(100,(int)p)); progressTick(e,0,0); });
+            got=com.rex.iptv.web.YtDlp.save(ctx,plainUrl(e.url),e.referer,e.userAgent,work,threads(),limit.perSec,()->e.pauseFlag||e.cancelFlag,tell);
         }catch(Exception x){ if(e.pauseFlag||e.cancelFlag) return; throw x; }
         if(e.pauseFlag||e.cancelFlag) return;
         try(Output o=openOutput(e); InputStream in=new FileInputStream(got)){
             o.channel.truncate(0);
             e.downloaded=copyStream(in,o.channel,0);
         }
-        e.total=e.downloaded; e.segmentsDone=100;
+        e.total=e.downloaded; e.segmentsDone=100; e.finished=true;
         String ext=FileNames.ext(got.getName()), fx=FileNames.ext(e.fileName);
         if(!ext.isEmpty()&&!ext.equalsIgnoreCase(fx)) renameEntry(e,(fx.isEmpty()?e.fileName:e.fileName.substring(0,e.fileName.length()-fx.length()-1))+"."+ext);
         deleteTree(work);
+    }
+    /** yt-dlp's own numbers. It saves the picture, then the sound: both make one bar. */
+    private com.rex.iptv.web.YtDlp.Progress ytProgress(Entry e){
+        final long[] st={0,0,0}; final float[] last={0}; // bytes of the files before, size of this one, files done
+        return (p,eta,line)->{
+            if(p<0) return;
+            if(p+30<last[0]){ st[0]+=st[1]; st[1]=0; st[2]++; }
+            last[0]=p;
+            long size=sizeIn(line,"of"); if(size>0) st[1]=size;
+            double sp=sizeIn(line,"at");
+            e.downloaded=st[0]+(long)(st[1]*p/100); e.estTotal=st[0]+st[1];
+            e.speedBps=sp>0?sp:0; e.etaSec=eta>0?eta:-1;
+            e.segmentsDone=(int)Math.max(0,Math.min(100,st[2]==0?p*0.92:92+p*0.08));
+        };
+    }
+    /** "[download] 12% of ~ 45.60MiB at 2.10MiB/s": the size after "of" or "at", in bytes. */
+    static long sizeIn(String line,String word){
+        java.util.regex.Matcher m=java.util.regex.Pattern.compile("\\b"+word+"\\s+~?\\s*([\\d.]+)\\s*([KMGT]?)i?B").matcher(line==null?"":line);
+        if(!m.find()) return 0;
+        try{ return (long)(Double.parseDouble(m.group(1))*(1L<<(10*" KMGT".indexOf(m.group(2).isEmpty()?" ":m.group(2))))); }catch(Exception x){ return 0; }
     }
     /** HLS master list: each quality (address, "1080p  •  4.5 Mbps", sort key, address for the downloader,
      *  "1" when its sound is a list of its own), best first. Empty if not a master. */
@@ -1738,30 +1740,46 @@ public class Downloads {
         if(bps<1024*1024) return String.format(java.util.Locale.US,"%.1f kB/s",bps/1024);
         return String.format(java.util.Locale.US,"%.1f MB/s",bps/(1024*1024));
     }
-    public static String statusLabel(Entry e){
+    /** 75 → "1:15", 3700 → "1:01:40". */
+    static String clock(long sec){ return sec>=3600?String.format(java.util.Locale.US,"%d:%02d:%02d",sec/3600,sec/60%60,sec%60):String.format(java.util.Locale.US,"%d:%02d",sec/60,sec%60); }
+    /** "12.3 MB of 45.6 MB"; "~" when the full size is worked out from the parts so far. */
+    public static String sizeText(Entry e){
+        String have=Core.formatFileSize(e.downloaded);
+        if(DONE.equals(e.status)) return e.total>0?Core.formatFileSize(e.total):"";
+        if(e.total>0) return have+" of "+Core.formatFileSize(e.total);
+        if(e.estTotal>0) return have+" of ~"+Core.formatFileSize(Math.max(e.estTotal,e.downloaded));
+        return e.downloaded>0?have:"";
+    }
+    /** What a download is doing, in a few words: time left, the step after it, or why it stopped. */
+    public static String stateText(Entry e){
+        if(!e.stage.isEmpty()) return e.stage+(e.stagePct>=0?" · "+e.stagePct+"%":"…");
         switch(e.status){
-            case DOWNLOADING: {
-                if(e.total<=0&&e.downloaded<=0) return "Downloading";
-                StringBuilder b=new StringBuilder();
-                if(e.total>0) b.append(e.percent()).append("% · ").append(Core.formatFileSize(e.downloaded)).append(" of ").append(Core.formatFileSize(e.total));
-                else b.append(Core.formatFileSize(e.downloaded));
-                if(e.speedBps>1){ b.append(" · ").append(formatSpeed((long)e.speedBps));
-                    if(e.total>e.downloaded){ long sec=(long)((e.total-e.downloaded)/e.speedBps); b.append(" · ").append(sec>=3600?String.format(java.util.Locale.US,"%d:%02d:%02d",sec/3600,sec/60%60,sec%60):String.format(java.util.Locale.US,"%d:%02d",sec/60,sec%60)).append(" left"); } }
-                return b.toString(); }
-            case QUEUED: return "Waiting";
+            case DOWNLOADING: return e.error!=null&&e.error.startsWith("The link expired")?e.error:e.etaSec>=0?clock(e.etaSec)+" left":e.speedBps>1?"Working out the time…":"Connecting…";
+            case QUEUED: return "Waiting for its turn";
             case WAITING: return "Waiting for Wi-Fi";
-            case PAUSED: return "Paused"+(e.total>0?" · "+e.percent()+"% of "+Core.formatFileSize(e.total):"");
-            case CANCELLED: return "Cancelled";
-            case FAILED: return "Failed";
+            case PAUSED: return "Paused";
+            case CANCELLED: return "Stopped";
+            case FAILED: return (e.error==null||e.error.isEmpty()?"Failed":e.error)+(e.autoTries>0&&e.autoTries<AUTO_TRIES&&!e.noRetry?" · trying again soon":"");
             case MISSING: return "File not found: it was deleted from the phone";
-            case DONE: { String x=FileNames.ext(e.fileName); return "Downloaded"+(e.total>0?" · "+Core.formatFileSize(e.total):"")+(x.isEmpty()?"":" · "+x.toUpperCase(java.util.Locale.US))+(e.error!=null&&!e.error.isEmpty()?" · "+e.error:""); }
+            case DONE: return e.error==null?"":e.error;
             default: return e.status;
         }
+    }
+    public static String partsText(Entry e){ return e.segmentsTotal>0&&!isDash(e.url)&&!DONE.equals(e.status)?"Part "+e.segmentsDone+" of "+e.segmentsTotal:""; }
+    public static String statusLabel(Entry e){
+        if(DOWNLOADING.equals(e.status)&&e.stage.isEmpty()&&e.total<=0&&e.downloaded<=0) return "Downloading";
+        StringBuilder b=new StringBuilder();
+        String x=FileNames.ext(e.fileName);
+        String[] p=DONE.equals(e.status)?new String[]{e.stage.isEmpty()?"Downloaded":"",sizeText(e),x.toUpperCase(java.util.Locale.US),stateText(e)}
+            :MISSING.equals(e.status)?new String[]{stateText(e)}
+            :new String[]{e.percent()>0?e.percent()+"%":"",sizeText(e),DOWNLOADING.equals(e.status)?formatSpeed(e.speedBps):"",stateText(e)};
+        for(String t:p) if(t!=null&&!t.isEmpty()) b.append(b.length()>0?" · ":"").append(t);
+        return b.toString();
     }
 
     private void persist(boolean force){
         long now=System.currentTimeMillis();
-        if(!force&&now-lastPersist<2000) return;
+        if(!force&&now-lastPersist<4000) return;
         lastPersist=now;
         try{
             JSONArray a=new JSONArray();
@@ -1773,7 +1791,7 @@ public class Downloads {
         for(Listener l:listeners){ try{ l.onDownloadsChanged(); }catch(Throwable ignored){} }
     }
     public synchronized boolean hasActive(){
-        for(Entry e:entries) if(e.active()) return true;
+        for(Entry e:entries) if(e.active()||!e.stage.isEmpty()) return true;
         return false;
     }
     private void startService(){
@@ -1804,13 +1822,12 @@ public class Downloads {
         ensureChannel(c);
         Entry cur=null; int active=0;
         synchronized(this){
-            for(Entry e:entries) if(e.active()){ active++; if(cur==null) cur=e; }
+            for(Entry e:entries) if(e.active()||!e.stage.isEmpty()){ active++; if(cur==null||(DOWNLOADING.equals(e.status)&&!DOWNLOADING.equals(cur.status))) cur=e; }
         }
-        String title=cur==null?"ReX IPTV downloads":"Downloading: "+cur.title;
-        String text=cur==null?"":cur.percent()+"%  •  "
-            +Core.formatFileSize(cur.downloaded)
-            +(cur.total>0?" / "+Core.formatFileSize(cur.total):"")
-            +(cur.speedBps>0?"  •  "+formatSpeed(cur.speedBps):"")
+        String title=cur==null?"ReX IPTV downloads":cur.title;
+        String text=cur==null?"":(cur.stage.isEmpty()?cur.percent()+"%  •  "+sizeText(cur):"")
+            +(cur.speedBps>0&&cur.stage.isEmpty()?"  •  "+formatSpeed(cur.speedBps):"")
+            +(cur.stage.isEmpty()?"  •  ":"")+stateText(cur)
             +(active>1?"  •  +"+(active-1)+" more":"");
         Intent open=new Intent(c,MainActivity.class);
         open.putExtra("openDownloads",true);
@@ -1823,8 +1840,8 @@ public class Downloads {
         b.setSmallIcon(R.drawable.ic_download)
             .setContentTitle(title).setContentText(text)
             .setContentIntent(pi).setOngoing(true).setOnlyAlertOnce(true)
-            .setProgress(100,cur==null?0:cur.percent(),cur!=null&&cur.total<=0&&cur.segmentsTotal<=0);
-        if(cur!=null){
+            .setProgress(100,cur==null?0:cur.stage.isEmpty()?cur.percent():Math.max(0,cur.stagePct),cur!=null&&(cur.stage.isEmpty()?cur.total<=0&&cur.segmentsTotal<=0:cur.stagePct<0));
+        if(cur!=null&&cur.stage.isEmpty()){
             b.addAction(action(c,"Pause","pause",cur.id,11));
             b.addAction(action(c,"Cancel","cancel",cur.id,12));
         }

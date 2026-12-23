@@ -67,9 +67,9 @@ public final class IconSheet {
             if(pic.startsWith("http")){
                 boolean icon=pic.endsWith("/favicon.ico");
                 FrameLayout th=new FrameLayout(a); th.setBackground(round(tile,10)); th.setClipToOutline(true);
-                ImageView im=new ImageView(a); im.setScaleType(icon?ImageView.ScaleType.FIT_CENTER:ImageView.ScaleType.CENTER_CROP); if(icon) im.setPadding(dp(10),dp(10),dp(10),dp(10));
+                ImageView im=new ImageView(a); im.setScaleType(icon?ImageView.ScaleType.FIT_CENTER:ImageView.ScaleType.CENTER_CROP); if(icon) im.setPadding(dp(7),dp(7),dp(7),dp(7));
                 th.addView(im,new FrameLayout.LayoutParams(-1,-1));
-                picture(a,pic,referer,im,icon?R.drawable.ic_l_globe:0);
+                if(icon) com.rex.iptv.web.SiteIcon.load(im,referer,title); else picture(a,pic,referer,im,0);
                 LinearLayout.LayoutParams tl=new LinearLayout.LayoutParams(icon?dp(48):dp(96),icon?dp(48):dp(54)); tl.rightMargin=dp(12); h.addView(th,tl);
             }
             LinearLayout tx=new LinearLayout(a); tx.setOrientation(LinearLayout.VERTICAL);

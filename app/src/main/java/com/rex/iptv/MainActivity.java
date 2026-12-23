@@ -85,6 +85,8 @@ public class MainActivity extends Activity {
     final Map<String,List<Core.Category>> cats=new ConcurrentHashMap<>();
     volatile boolean loading=false, cacheLoading=false, refreshing=false;
     volatile int loadGen=0;
+    /** data and cats change only together with a check that the playlist is still the same one (loadGen). */
+    final Object listLock=new Object();
 
     FrameLayout content; LinearLayout navBar;
     static Typeface REG, BOLD;
@@ -147,7 +149,7 @@ public class MainActivity extends Activity {
         if(active==null&&!playlists.isEmpty()){ active=playlists.get(0); store.setActiveId(active.id); }
         if(active!=null){ final Core.Playlist p0=active; loading=!loadHomeSnap(p0); // with a saved Home there is nothing to wait for on screen
             cacheLoading=true; // set before onResume runs: an empty list while the saved one is still being read is not a reason to update
-            io.execute(()->{ cacheLoading=true; loadCache(p0); computeHome(); cacheLoading=false; ui.post(()->{ loading=false; changed(); if(needsRefresh()) loadActive(false); }); }); }
+            cacheLoading=true; io.execute(()->{ cacheLoading=true; loadCache(p0); computeHome(); cacheLoading=false; ui.post(()->{ loading=false; changed(); if(needsRefresh()) loadActive(false); }); }); }
         go("home");
         handleIntent(getIntent());
         ui.postDelayed(()->{ if(!isFinishing()&&!isDestroyed()) Updater.check(this,false); },4000);
@@ -208,36 +210,44 @@ public class MainActivity extends Activity {
         if(sc.view==null||!sc.keep){ sc.build.run(); return; }
         if(dlListener!=null){ Downloads.get(this).removeListener(dlListener); dlListener=null; }
         if(sc.view.getParent() instanceof ViewGroup) ((ViewGroup)sc.view.getParent()).removeView(sc.view);
-        webTab=null; content.removeAllViews(); content.addView(sc.view,new FrameLayout.LayoutParams(-1,-1));
+        webTab=null; int old=content.getChildCount(); content.addView(sc.view,new FrameLayout.LayoutParams(-1,-1)); if(old>0) content.removeViews(0,old);
         animateIn(sc.view,-1); lastShown=sc; shownDepth=stack.size();
         onDataChanged=sc.onData;
         if(sc.ver!=dataVer&&onDataChanged!=null) onDataChanged.run();
     }
+    String navLook="";
     void drawNav(){
-        navBar.removeAllViews();
+        String look=GOLD+"|"+MUT+"|"+uiTextScale;
+        if(look.equals(navLook)&&navBar.getChildCount()>0){ // only the colours change: the bar itself stays (no blink)
+            for(int i=0;i<navBar.getChildCount();i++){ LinearLayout b=(LinearLayout)navBar.getChildAt(i); boolean on=tab.equals(b.getTag());
+                ((ImageView)b.getChildAt(0)).setColorFilter(on?GOLD:MUT); TextView t=(TextView)b.getChildAt(1); t.setTextColor(on?GOLD:MUT); t.setTypeface(on?BOLD:REG); }
+            return; }
+        navLook=look; navBar.removeAllViews();
         String[][] items={{"home","Home"},{"live","Live TV"},{"movie","Movies"},{"series","Series"},{"downloads","Downloads"}};
-        int[] icons={R.drawable.ic_home,R.drawable.ic_tv,R.drawable.ic_movie,R.drawable.ic_playlist,R.drawable.ic_l_globe,R.drawable.ic_download};
+        int[] icons={R.drawable.ic_home,R.drawable.ic_tv,R.drawable.ic_movie,R.drawable.ic_playlist,R.drawable.ic_l_download};
         for(int i=0;i<items.length;i++){
             final String k=items[i][0]; boolean on=k.equals(tab);
             LinearLayout b=new LinearLayout(this); b.setOrientation(LinearLayout.VERTICAL); b.setGravity(Gravity.CENTER);
             ImageView iv=new ImageView(this); iv.setImageResource(icons[i]); iv.setColorFilter(on?GOLD:MUT);
             b.addView(iv,new LinearLayout.LayoutParams(dp(22),dp(22)));
             TextView l=text(items[i][1],10,on?GOLD:MUT,on); l.setPadding(0,dp(5),0,0); l.setGravity(Gravity.CENTER); l.setSingleLine(); b.addView(l,new LinearLayout.LayoutParams(-2,-2));
-            b.setOnClickListener(v->go(k)); b.setBackground(ripple());
+            b.setTag(k); b.setOnClickListener(v->{ if(k.equals(tab)&&stack.size()==1&&!("downloads".equals(k)&&dlTab>0)) return; go(k); }); b.setBackground(ripple());
             navBar.addView(b,new LinearLayout.LayoutParams(0,-1,1));
         }
     }
     Screen lastShown; int shownDepth=0;
-    /** dir 1 = deeper (slides from the right), -1 = back (from the left), 0 = another tab (fade). */
+    /** dir 1 = deeper (slides from the right), -1 = back (from the left), 0 = another tab: there at once, nothing blinks. */
     void animateIn(View v,int dir){
-        if(LOW){ v.setAlpha(1f); v.setTranslationX(0); return; }
-        v.animate().cancel(); v.setAlpha(0f); v.setTranslationX(dir==0?0:dir*dp(28));
+        v.animate().cancel();
+        if(LOW||dir==0){ v.setAlpha(1f); v.setTranslationX(0); return; }
+        v.setAlpha(0.6f); v.setTranslationX(dir*dp(22));
         v.animate().alpha(1f).translationX(0).setDuration(200).setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
     }
     void setScreen(View v){
         if(dlListener!=null){ Downloads.get(this).removeListener(dlListener); dlListener=null; }
         onDataChanged=null; webTab=null;
-        content.removeAllViews(); content.addView(v,new FrameLayout.LayoutParams(-1,-1));
+        // the new screen goes over the old one first, so the background never shows between them
+        int old=content.getChildCount(); content.addView(v,new FrameLayout.LayoutParams(-1,-1)); if(old>0) content.removeViews(0,old);
         Screen top0=stack.isEmpty()?null:stack.get(stack.size()-1);
         if(top0!=lastShown){ animateIn(v,stack.size()>shownDepth?1:0); lastShown=top0; shownDepth=stack.size(); }
         if(!stack.isEmpty()){ Screen top=stack.get(stack.size()-1); top.view=v; top.ver=dataVer; }
@@ -987,6 +997,12 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams l=new LinearLayout.LayoutParams(-1,-2); l.setMargins(dp(16),0,dp(16),dp(12)); bar.setLayoutParams(l);
         return bar;
     }
+    /** Which downloads show: 0 all, 1 going on, 2 finished, 3 stopped. */
+    int dlFilter=0;
+    static boolean dlShows(Downloads.Entry e,int f){
+        boolean going=e.active()||Downloads.WAITING.equals(e.status)||!e.stage.isEmpty(), done=Downloads.DONE.equals(e.status);
+        return f==0||(f==1?going:f==2?done&&!going:!going&&!done);
+    }
     void showDownloads(){
         LinearLayout col=vbox();
         if(dlTab>0){
@@ -997,40 +1013,57 @@ public class MainActivity extends Activity {
             if(!stack.isEmpty()) stack.get(stack.size()-1).keep=false;
             return;
         }
-        col.addView(topBar("Downloads",false,null)); col.addView(downloadTabs());
-        LinearLayout stats=hbox(); stats.setPadding(dp(16),0,dp(16),dp(12)); col.addView(stats);
-        FrameLayout body=new FrameLayout(this); col.addView(body,new LinearLayout.LayoutParams(-1,0,1));
         Downloads dm=Downloads.get(this);
+        col.addView(topBar("Downloads",false,iconBtn(R.drawable.ic_more,"Download options",v->downloadsMenu()))); col.addView(downloadTabs());
+        // one card for everything that runs: speed, how much is left and when it is done
+        LinearLayout sum=hbox(); sum.setGravity(Gravity.CENTER_VERTICAL); sum.setPadding(dp(16),dp(12),dp(8),dp(12));
+        GradientDrawable sg=round(SURF,dp(18),0,0); sum.setBackground(sg);
+        LinearLayout sc=vbox(); TextView big=text("",20,TXT,true), small=text("",12,MUT,false); small.setPadding(0,dp(4),0,0); small.setSingleLine(); small.setEllipsize(TextUtils.TruncateAt.END);
+        sc.addView(big); sc.addView(small); sum.addView(sc,new LinearLayout.LayoutParams(0,-2,1));
+        ImageView all=iconBtn(R.drawable.ic_pause,"Pause all",v->{}); all.setColorFilter(0xFF111111); all.setBackground(round(GOLD,dp(21),0,0)); all.setPadding(dp(11),dp(11),dp(11),dp(11));
+        LinearLayout.LayoutParams al=new LinearLayout.LayoutParams(dp(42),dp(42)); al.rightMargin=dp(6); sum.addView(all,al);
+        LinearLayout.LayoutParams sl=new LinearLayout.LayoutParams(-1,-2); sl.setMargins(dp(16),0,dp(16),dp(10)); col.addView(sum,sl);
+        android.widget.HorizontalScrollView chipBar=new android.widget.HorizontalScrollView(this); chipBar.setHorizontalScrollBarEnabled(false);
+        LinearLayout chips=hbox(); chips.setPadding(dp(16),0,dp(8),dp(12)); chipBar.addView(chips); col.addView(chipBar);
+        final TextView[] chip=new TextView[4];
+        FrameLayout body=new FrameLayout(this); col.addView(body,new LinearLayout.LayoutParams(-1,0,1));
         long[] lastDraw={0};
         Runnable[] drawRef=new Runnable[1];
         Runnable draw=()->{
             lastDraw[0]=System.currentTimeMillis();
             dlRedraw=drawRef[0];
             List<Downloads.Entry> list=dm.list();
-            int act=0,wait=0; long left=0; double bps=0;
-            for(Downloads.Entry e:list){ if(Downloads.DOWNLOADING.equals(e.status)){ act++; if(e.total>e.downloaded) left+=e.total-e.downloaded; bps+=e.speedBps; } else if(Downloads.QUEUED.equals(e.status)||Downloads.WAITING.equals(e.status)) wait++; }
-            long eta=bps>1?(long)(left/bps):0;
-            stats.removeAllViews();
+            int act=0,wait=0,halt=0; long left=0; double bps=0; boolean known=true; int[] n=new int[4];
+            for(Downloads.Entry e:list){
+                for(int f=0;f<4;f++) if(dlShows(e,f)) n[f]++;
+                if(Downloads.DOWNLOADING.equals(e.status)){ act++; long t=e.total>0?e.total:e.estTotal; if(t>0) left+=Math.max(0,t-e.downloaded); else known=false; bps+=e.speedBps; }
+                else if(Downloads.QUEUED.equals(e.status)||Downloads.WAITING.equals(e.status)) wait++;
+                else if(Downloads.PAUSED.equals(e.status)||Downloads.FAILED.equals(e.status)) halt++; }
             long free=0; try{ free=new android.os.StatFs(android.os.Environment.getExternalStorageDirectory().getPath()).getAvailableBytes(); }catch(Throwable ignored){}
-            String[][] st={{String.valueOf(act)+(wait>0?" +"+wait:""),wait>0?"Downloading · waiting":"Downloading"},
-                {left>0?Core.formatFileSize(left):"—",eta>0?(eta>=3600?String.format(Locale.US,"%d:%02d:%02d",eta/3600,eta/60%60,eta%60):String.format(Locale.US,"%d:%02d",eta/60,eta%60))+" left":"Left to download"},
-                {Core.formatFileSize(free),"Free space"}};
-            for(int i=0;i<3;i++){ LinearLayout b=vbox(); b.setPadding(dp(12),dp(10),dp(12),dp(10)); b.setBackground(round(SURF,dp(14),0,0));
-                b.addView(text(st[i][0],18,i==0?GOLD:TXT,true)); b.addView(text(st[i][1],11,MUT,false));
-                LinearLayout.LayoutParams l=new LinearLayout.LayoutParams(0,-2,1); if(i>0) l.leftMargin=dp(10); stats.addView(b,l); }
-            StringBuilder sig=new StringBuilder().append(dlSel.size()).append('|');
-            for(Downloads.Entry e:list) sig.append(e.id).append(e.status).append(dlSel.contains("d:"+e.id)).append(e.fileName).append(e.logo).append(';');
+            String sp=Downloads.formatSpeed(bps);
+            big.setText(act>0?(sp.isEmpty()?"Connecting…":sp):wait>0?"Waiting":Downloads.formatSizeLabel(free,false)+" free"); big.setTextColor(act>0?GOLD:TXT);
+            small.setText(act>0?act+" downloading"+(wait>0?" · "+wait+" waiting":"")+(left>0&&known&&bps>1?" · "+Core.formatFileSize(left)+" left · "+Downloads.clock((long)(left/bps)):"")
+                :wait>0?wait+" waiting to start":halt>0?halt+" stopped. Tap to go on":n[2]>0?n[2]+" saved in Download/ReXIPTV":"Nothing is downloading");
+            final boolean run=act+wait>0; all.setVisibility(run||halt>0?View.VISIBLE:View.GONE);
+            all.setImageResource(run?R.drawable.ic_pause:R.drawable.ic_play); all.setContentDescription(run?"Pause all":"Resume all"); all.setOnClickListener(v->{ if(run) dm.pauseAll(); else dm.resumeAll(); });
+            String[] names={"All","Downloading","Finished","Stopped"};
+            for(int f=0;f<4;f++){ final int k=f; boolean on=f==dlFilter;
+                if(chip[f]==null){ TextView t=text("",13,MUT,true); t.setPadding(dp(14),dp(8),dp(14),dp(8)); t.setSingleLine(); LinearLayout.LayoutParams cl=new LinearLayout.LayoutParams(-2,-2); cl.rightMargin=dp(8); chips.addView(t,cl); chip[f]=t;
+                    t.setOnClickListener(v->{ if(dlFilter==k) return; dlFilter=k; dlSig=""; dlRedraw.run(); }); }
+                chip[f].setText(names[f]+(n[f]>0?"  "+n[f]:"")); chip[f].setTextColor(on?0xFF111111:MUT); chip[f].setBackground(round(on?GOLD:SURF,dp(16),0,0)); }
+            chipBar.setVisibility(list.isEmpty()?View.GONE:View.VISIBLE);
+            List<Downloads.Entry> show=new ArrayList<>(); for(Downloads.Entry e:list) if(dlShows(e,dlFilter)) show.add(e);
+            StringBuilder sig=new StringBuilder().append(dlSel.size()).append('|').append(dlFilter);
+            for(Downloads.Entry e:show) sig.append(e.id).append(e.status).append(e.stage.isEmpty()).append(dlSel.contains("d:"+e.id)).append(e.fileName).append(e.logo).append(';');
             if(sig.toString().equals(dlSig)&&body.getChildCount()>0){ // same rows: only texts and bars move (no flicker while scrolling)
-                for(Downloads.Entry e:list){ View[] u=dlUi.get("d:"+e.id); if(u==null) continue;
-                    ((TextView)u[0]).setText(Downloads.statusLabel(e)); moveLine(u[1],"d"+e.id,Downloads.DONE.equals(e.status)?1:Downloads.MISSING.equals(e.status)?0:e.percent()/100.0); }
+                for(Downloads.Entry e:show){ View[] u=dlUi.get("d:"+e.id); if(u!=null) dlTexts(e,u); }
                 return;
             }
             dlSig=sig.toString(); dlUi.clear();
             int keepY=0; if(body.getChildCount()>0&&body.getChildAt(0) instanceof ScrollView) keepY=body.getChildAt(0).getScrollY();
-            body.removeAllViews();
             ScrollView sv=new ScrollView(this); LinearLayout l=vbox(); l.setPadding(dp(16),0,dp(16),dp(16)); sv.addView(l);
             final int ky=keepY; sv.post(()->sv.scrollTo(0,ky));
-            if(!dlSel.isEmpty()) l.addView(selectBar(list));
+            if(!dlSel.isEmpty()) l.addView(selectBar(show));
             try{ android.os.PowerManager pm=(android.os.PowerManager)getSystemService(POWER_SERVICE);
                 if(pm!=null&&!pm.isIgnoringBatteryOptimizations(getPackageName())&&!"1".equals(store.pref("dl_batt_hide","0"))&&!list.isEmpty()){
                     LinearLayout bt=hbox(); bt.setGravity(Gravity.CENTER_VERTICAL); bt.setPadding(dp(14),dp(10),dp(6),dp(10)); bt.setBackground(round(SURF,dp(14),0,0));
@@ -1039,79 +1072,124 @@ public class MainActivity extends Activity {
                     allow.setOnClickListener(v->{ try{ startActivity(new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,android.net.Uri.parse("package:"+getPackageName()))); }catch(Throwable t){ try{ startActivity(new Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); }catch(Throwable ignored){} } });
                     bt.addView(allow); bt.addView(iconBtn(R.drawable.ic_close,"Hide",v->{ store.setPref("dl_batt_hide","1"); bt.setVisibility(View.GONE); }));
                     LinearLayout.LayoutParams bl=new LinearLayout.LayoutParams(-1,-2); bl.bottomMargin=dp(10); l.addView(bt,bl); } }catch(Throwable ignored){}
-            if(list.isEmpty()){ TextView t=text("No downloads yet. Open a movie, an episode or a website video and tap download.",13,MUT,false); t.setPadding(0,dp(10),0,0); l.addView(t); }
-            for(Downloads.Entry e:list) l.addView(downloadRow(e));
-            TextView note=text("Saved in Download/ReXIPTV. Tap Watch to play while it is still downloading.",12,MUT,false); note.setPadding(0,dp(8),0,0); l.addView(note);
-            body.addView(sv);
+            if(show.isEmpty()){
+                LinearLayout em=vbox(); em.setGravity(Gravity.CENTER_HORIZONTAL); em.setPadding(dp(24),dp(48),dp(24),0);
+                ImageView iv=new ImageView(this); iv.setImageResource(R.drawable.ic_l_download); iv.setColorFilter(GOLD); iv.setPadding(dp(20),dp(20),dp(20),dp(20)); iv.setBackground(round((GOLD&0x00FFFFFF)|0x22000000,dp(40),0,0)); em.addView(iv,new LinearLayout.LayoutParams(dp(80),dp(80)));
+                TextView t=text(list.isEmpty()?"No downloads yet":"Nothing here",18,TXT,true); t.setPadding(0,dp(16),0,dp(8)); t.setGravity(Gravity.CENTER); em.addView(t);
+                if(list.isEmpty()){ TextView t2=text("Open a movie, an episode or a website video and tap download.",13,MUT,false); t2.setGravity(Gravity.CENTER); em.addView(t2); }
+                l.addView(em,new LinearLayout.LayoutParams(-1,-2)); }
+            for(Downloads.Entry e:show) l.addView(downloadRow(e));
+            int old=body.getChildCount(); body.addView(sv); if(old>0) body.removeViews(0,old);
         };
         drawRef[0]=draw;
         dlSig=""; draw.run();
         setScreen(col);
-        dlListener=()->ui.post(()->{ if(System.currentTimeMillis()-lastDraw[0]>900) draw.run(); else { ui.removeCallbacks(draw); ui.postDelayed(draw,900); } });
+        dlListener=()->ui.post(()->{ if(System.currentTimeMillis()-lastDraw[0]>450) draw.run(); else { ui.removeCallbacks(draw); ui.postDelayed(draw,450); } });
         dm.addListener(dlListener);
         io.execute(()->dm.recheck());
         if(!stack.isEmpty()) stack.get(stack.size()-1).keep=false;
     }
+    /** The three dots: the settings that matter while downloading, right here. */
+    void downloadsMenu(){
+        Downloads dm=Downloads.get(this);
+        new IconSheet(this,false).head("Downloads","Saved in "+dm.downloadDirPath(),"","")
+            .add(R.drawable.ic_play,"Resume all","",dm::resumeAll)
+            .add(R.drawable.ic_pause,"Pause all","",dm::pauseAll)
+            .add(R.drawable.ic_speed,"Speed limit",store.pref("dl_limit","Off"),()->pickDl("Speed limit","dl_limit","Off","Off","256 KB/s","512 KB/s","1 MB/s","2 MB/s","5 MB/s"))
+            .add(R.drawable.ic_grid,"Downloads at the same time",store.pref("dl_slots","3"),()->pickDl("Downloads at the same time","dl_slots","3","1","2","3","4","5"))
+            .add(R.drawable.ic_rocket,"Connections per download",store.pref("dl_threads","8")+" · more can be faster",()->pickDl("Connections per download","dl_threads","8","1","2","4","8","16"))
+            .add(R.drawable.ic_shield,"Wi-Fi only",store.pref("dl_wifi_only","Off"),()->pickDl("Downloads on Wi-Fi only","dl_wifi_only","Off","Off","On"))
+            .add(R.drawable.ic_movie,"Turn TS, FLV, AVI, MPEG into MP4",store.pref("dl_to_mp4","On"),()->pickDl("Turn TS, FLV, AVI, MPEG into MP4","dl_to_mp4","On","On","Off"))
+            .danger(R.drawable.ic_delete,"Clear finished from the list","The files stay on your phone",()->confirm("Take finished downloads off the list? The files stay in Download/ReXIPTV.","Clear",()->{
+                for(Downloads.Entry e:dm.list()) if((Downloads.DONE.equals(e.status)&&e.stage.isEmpty())||Downloads.MISSING.equals(e.status)) dm.forget(e.id); }))
+            .show();
+    }
+    void pickDl(String title,String key,String def,String... opts){ pick(title,opts,store.pref(key,def),x->{ store.setPref(key,x); Downloads.get(this).settingsChanged(); }); }
+    /** The moving texts of one download: 0 size and percent, 1 speed, 2 time left or state, 3 parts, 4 bar. */
+    void dlTexts(Downloads.Entry e,View[] u){
+        boolean done=Downloads.DONE.equals(e.status), missing=Downloads.MISSING.equals(e.status), bad=missing||Downloads.FAILED.equals(e.status), step=!e.stage.isEmpty();
+        String size=Downloads.sizeText(e), ext=FileNames.ext(e.fileName).toUpperCase(Locale.US);
+        ((TextView)u[0]).setText(done?size+(ext.isEmpty()?"":(size.isEmpty()?"":"  ·  ")+ext):size+(e.percent()>0?(size.isEmpty()?"":"  ·  ")+e.percent()+"%":""));
+        TextView sp=(TextView)u[1]; sp.setText(Downloads.DOWNLOADING.equals(e.status)&&!step?Downloads.formatSpeed(e.speedBps):"");
+        TextView st=(TextView)u[2]; String s=Downloads.stateText(e); st.setText(s); st.setTextColor(bad?0xFFF87171:step?GOLD:MUT); st.setVisibility(s.isEmpty()?View.GONE:View.VISIBLE);
+        TextView pt=(TextView)u[3]; pt.setText(step?"":Downloads.partsText(e));
+        boolean bar=!done&&!missing||step; u[4].setVisibility(bar?View.VISIBLE:View.GONE);
+        if(bar) moveLine(u[4],"d"+e.id,step?Math.max(0,e.stagePct)/100.0:e.percent()/100.0);
+    }
     View downloadRow(Downloads.Entry e){
         Downloads dm=Downloads.get(this);
-        LinearLayout r=hbox(); r.setGravity(Gravity.CENTER_VERTICAL); r.setPadding(dp(10),dp(10),dp(6),dp(10)); r.setBackground(round(SURF,dp(16),0,0));
+        LinearLayout r=vbox(); r.setPadding(dp(10),dp(10),dp(10),dp(10)); r.setBackground(round(SURF,dp(18),0,0));
         LinearLayout.LayoutParams rl=new LinearLayout.LayoutParams(-1,-2); rl.bottomMargin=dp(10); r.setLayoutParams(rl);
-        FrameLayout th=new FrameLayout(this); th.setBackground(round(SURF2,dp(10),0,0)); th.setClipToOutline(true); th.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
+        LinearLayout top=hbox(); top.setGravity(Gravity.CENTER_VERTICAL); r.addView(top);
+        FrameLayout th=new FrameLayout(this); th.setBackground(round(SURF2,dp(12),0,0)); th.setClipToOutline(true); th.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
         ImageView img=new ImageView(this); img.setScaleType(ImageView.ScaleType.CENTER_CROP); th.addView(img,new FrameLayout.LayoutParams(-1,-1));
         if(e.web()&&e.logo.startsWith("http")) IconSheet.picture(this,e.logo,e.page.isEmpty()?e.referer:e.page,img,0); // a website's picture wants its page as referer
         else loadImage(e.logo,img,200,R.drawable.ic_movie);
-        r.addView(th,e.web()?new LinearLayout.LayoutParams(dp(96),dp(56)):new LinearLayout.LayoutParams(dp(52),dp(72)));
-        LinearLayout tc=vbox(); tc.setPadding(dp(12),0,dp(6),0);
-        TextView t=text(e.title,14,TXT,true); t.setSingleLine(); t.setEllipsize(TextUtils.TruncateAt.END); tc.addView(t);
-        TextView s=text(Downloads.statusLabel(e),12,MUT,false); s.setPadding(0,dp(3),0,dp(6)); s.setMaxLines(2); tc.addView(s);
-        boolean done=Downloads.DONE.equals(e.status);
-        boolean missing=Downloads.MISSING.equals(e.status);
-        if(missing) s.setTextColor(0xFFF87171);
-        View pl=smoothLine("d"+e.id,done?1:missing?0:e.percent()/100.0); tc.addView(pl,new LinearLayout.LayoutParams(-1,dp(4)));
-        dlUi.put("d:"+e.id,new View[]{s,pl});
-        r.addView(tc,new LinearLayout.LayoutParams(0,-2,1));
-        String cat=Downloads.category(e.fileName); boolean media=cat.equals("Videos")||cat.equals("Music");
+        top.addView(th,e.web()?new LinearLayout.LayoutParams(dp(100),dp(58)):new LinearLayout.LayoutParams(dp(52),dp(72)));
+        final boolean done=Downloads.DONE.equals(e.status), missing=Downloads.MISSING.equals(e.status), step=!e.stage.isEmpty();
+        LinearLayout tc=vbox(); tc.setPadding(dp(12),0,dp(8),0);
+        TextView t=text(e.title,14,TXT,true); t.setMaxLines(2); t.setEllipsize(TextUtils.TruncateAt.END); t.setLineSpacing(dp(2),1f); tc.addView(t);
+        LinearLayout l1=hbox(); l1.setPadding(0,dp(6),0,0);
+        TextView size=text("",12,TXT,false); size.setSingleLine(); size.setEllipsize(TextUtils.TruncateAt.END); l1.addView(size,new LinearLayout.LayoutParams(0,-2,1)); tc.addView(l1);
+        top.addView(tc,new LinearLayout.LayoutParams(0,-2,1));
+        String cat=Downloads.category(e.fileName); boolean media=cat.equals("Videos")||cat.equals("Music"), video=cat.equals("Videos");
         boolean app=FileNames.ext(e.fileName).matches("apk|xapk|apks|apkm");
-        if(!media){ img.setImageResource(app?R.drawable.ic_download:R.drawable.ic_folder); img.setScaleType(ImageView.ScaleType.CENTER); img.setColorFilter(GOLD); }
-        if(missing){
-            TextView p=goldButton("Download again"); p.setTextSize(12); p.setPadding(dp(12),0,dp(12),0); p.setOnClickListener(v->dm.redownload(e.id));
-            r.addView(p,new LinearLayout.LayoutParams(-2,dp(36)));
-        } else if(done){
-            TextView p=goldButton(media?"Play":app?"Install":"Open"); p.setTextSize(13); p.setPadding(dp(14),0,dp(14),0); p.setOnClickListener(v->{ if(media) playDownloaded(e); else openDownloaded(e); });
-            r.addView(p,new LinearLayout.LayoutParams(-2,dp(36)));
-        } else if(Downloads.DOWNLOADING.equals(e.status)||Downloads.QUEUED.equals(e.status)){
-            LinearLayout b=vbox(); b.setGravity(Gravity.CENTER);
-            TextView w=goldButton("Watch"); w.setTextSize(12); w.setPadding(dp(12),0,dp(12),0); w.setOnClickListener(v->watchWhileDownloading(e));
-            b.addView(w,new LinearLayout.LayoutParams(-2,dp(34)));
-            b.addView(iconBtn(R.drawable.ic_pause,"Pause",v->dm.pause(e.id)));
-            r.addView(b);
-        } else {
-            r.addView(iconBtn(R.drawable.ic_play,"Resume",v->dm.resume(e.id)));
-        }
+        if(!media||(cat.equals("Music")&&e.logo.isEmpty())){ img.setImageResource(app?R.drawable.ic_download:cat.equals("Music")?R.drawable.ic_audio:R.drawable.ic_folder); img.setScaleType(ImageView.ScaleType.CENTER); img.setColorFilter(GOLD); }
+        boolean run=Downloads.DOWNLOADING.equals(e.status)||Downloads.QUEUED.equals(e.status)||Downloads.WAITING.equals(e.status);
+        if(missing){ TextView p=goldButton("Again"); p.setTextSize(13); p.setPadding(dp(14),0,dp(14),0); p.setOnClickListener(v->dm.redownload(e.id)); top.addView(p,new LinearLayout.LayoutParams(-2,dp(36))); }
+        else if(done){ TextView p=goldButton(media?"Play":app?"Install":"Open"); p.setTextSize(13); p.setPadding(dp(16),0,dp(16),0); p.setOnClickListener(v->{ if(media) playDownloaded(e); else openDownloaded(e); });
+            top.addView(p,new LinearLayout.LayoutParams(-2,dp(36))); }
+        else if(!step){
+            ImageView b=iconBtn(run?R.drawable.ic_pause:R.drawable.ic_play,run?"Pause":"Resume",v->{ if(run) dm.pause(e.id); else dm.resume(e.id); });
+            b.setColorFilter(run?GOLD:0xFF111111); b.setPadding(dp(11),dp(11),dp(11),dp(11)); b.setBackground(round(run?(GOLD&0x00FFFFFF)|0x22000000:GOLD,dp(21),0,0));
+            top.addView(b,new LinearLayout.LayoutParams(dp(42),dp(42))); }
+        View line=smoothLine("d"+e.id,step?Math.max(0,e.stagePct)/100.0:e.percent()/100.0); LinearLayout.LayoutParams ll=new LinearLayout.LayoutParams(-1,dp(5)); ll.setMargins(dp(2),dp(10),dp(2),0); r.addView(line,ll);
+        LinearLayout l2=hbox(); l2.setGravity(Gravity.CENTER_VERTICAL); l2.setPadding(dp(2),dp(7),dp(2),0);
+        TextView state=text("",12,MUT,false); state.setMaxLines(2); state.setEllipsize(TextUtils.TruncateAt.END); l2.addView(state,new LinearLayout.LayoutParams(0,-2,1));
+        TextView parts=text("",12,MUT,false); parts.setSingleLine(); parts.setPadding(dp(8),0,0,0); l2.addView(parts);
+        TextView speed=text("",12,GOLD,true); speed.setSingleLine(); speed.setPadding(dp(10),0,0,0); l2.addView(speed);
+        if(run&&media&&!step){ TextView w=text("Watch",12,GOLD,true); w.setPadding(dp(12),dp(5),dp(12),dp(5)); w.setBackground(round((GOLD&0x00FFFFFF)|0x22000000,dp(12),0,0)); w.setOnClickListener(v->watchWhileDownloading(e));
+            LinearLayout.LayoutParams wl=new LinearLayout.LayoutParams(-2,-2); wl.leftMargin=dp(10); l2.addView(w,wl); }
+        r.addView(l2);
+        View[] u={size,speed,state,parts,line}; dlUi.put("d:"+e.id,u); dlTexts(e,u);
+        if(done&&!step&&Downloads.stateText(e).isEmpty()) l2.setVisibility(View.GONE);
         r.setOnLongClickListener(v->{
             if(!dlSel.isEmpty()){ toggleSel("d:"+e.id); return true; }
             IconSheet sh=new IconSheet(this,false).head(e.title,Downloads.statusLabel(e),e.web()?e.logo:"",e.page.isEmpty()?e.referer:e.page);
             if(done){ sh.add(media?R.drawable.ic_play:R.drawable.ic_folder,media?"Play":app?"Install":"Open","",()->{ if(media) playDownloaded(e); else openDownloaded(e); });
-                sh.add(R.drawable.ic_external,"Open with another app","",()->openDownloaded(e)); }
+                sh.add(R.drawable.ic_external,"Open with another app","",()->openDownloaded(e));
+                if(video&&!step){ if(!FileNames.ext(e.fileName).equalsIgnoreCase("mp4")) sh.add(R.drawable.ic_movie,"Turn into MP4","Plays on every phone and TV",()->dm.convertToMp4(e));
+                    sh.add(R.drawable.ic_audio,"Save the sound (MP3)","A new file, the video stays",()->{ toast("Saving the sound. It will show in this list."); dm.saveSound(e.id); }); } }
             else if(!missing&&media) sh.add(R.drawable.ic_play,"Watch now","It keeps downloading",()->watchWhileDownloading(e));
             if(e.active()) sh.add(R.drawable.ic_pause,"Pause","",()->dm.pause(e.id));
             else if(!done&&!missing) sh.add(R.drawable.ic_l_download,"Resume","",()->dm.resume(e.id));
+            sh.add(R.drawable.ic_info,"Details","",()->downloadDetails(e));
             sh.add(R.drawable.ic_check,"Select","Choose several downloads",()->toggleSel("d:"+e.id));
             if(e.web()&&e.page.startsWith("http")) sh.add(R.drawable.ic_l_globe,"Open page in browser","",()->startActivity(new Intent(this,com.rex.iptv.web.BrowserActivity.class).putExtra("url",e.page).putExtra("watch",true)));
-            if(!e.url.isEmpty()){ sh.add(R.drawable.ic_refresh,"Download again","",()->confirm(done?"Download "+e.title+" again? The saved file is replaced.":"Download "+e.title+" again from the start?","Download again",()->dm.redownload(e.id)));
+            if(!e.url.isEmpty()&&!step){ sh.add(R.drawable.ic_refresh,"Download again","",()->confirm(done?"Download "+e.title+" again? The saved file is replaced.":"Download "+e.title+" again from the start?","Download again",()->dm.redownload(e.id)));
                 sh.add(R.drawable.ic_l_link,"Copy link","",()->IconSheet.copy(this,Downloads.plainUrl(e.url))); }
             sh.danger(R.drawable.ic_delete,"Delete",done?"The file is removed from your phone too":"",()->confirm("Delete "+e.title+"?"+(done?" The file is removed from your phone too.":""),()->dm.delete(e.id)));
             sh.show(); return true; });
-        r.setOnClickListener(v->{ if(!dlSel.isEmpty()){ toggleSel("d:"+e.id); return; } if(missing) dm.redownload(e.id); else if(done){ if(media) playDownloaded(e); else openDownloaded(e); } else if(media) watchWhileDownloading(e); });
-        if(dlSel.contains("d:"+e.id)) r.setBackground(round(0x26F5B800,dp(16),GOLD,2));
+        r.setOnClickListener(v->{ if(!dlSel.isEmpty()){ toggleSel("d:"+e.id); return; } if(missing) dm.redownload(e.id); else if(done){ if(media) playDownloaded(e); else openDownloaded(e); } else if(media&&!step) watchWhileDownloading(e); });
+        if(dlSel.contains("d:"+e.id)) r.setBackground(round(0x26F5B800,dp(18),GOLD,2));
         return r;
+    }
+    void downloadDetails(Downloads.Entry e){
+        StringBuilder b=new StringBuilder();
+        b.append("File\n").append(e.fileName).append("\n\nFolder\n").append(Downloads.get(this).downloadDirPath());
+        String sz=Downloads.sizeText(e); if(!sz.isEmpty()) b.append("\n\nSize\n").append(sz);
+        b.append("\n\nState\n").append(Downloads.statusLabel(e));
+        String pt=Downloads.partsText(e); if(!pt.isEmpty()) b.append("\n").append(pt);
+        if(e.createdAt>0) b.append("\n\nStarted\n").append(new java.text.SimpleDateFormat("d MMM yyyy, HH:mm",Locale.US).format(new java.util.Date(e.createdAt)));
+        String from=e.web()?(e.page.isEmpty()?e.referer:e.page):e.playlistName; if(from!=null&&!from.isEmpty()) b.append("\n\nFrom\n").append(from);
+        dialog().setTitle(e.title).setMessage(b.toString()).setPositiveButton("OK",null).show();
     }
     // ---- downloads from any link (yt-dlp) ----
     void watchWhileDownloading(Downloads.Entry e){
         Downloads dm=Downloads.get(this);
-        boolean windowed=e.partProgress!=null&&e.partProgress.startsWith("w:");
-        long saved=windowed?(e.contig>=0?e.contig:GrowServer.parseW(e.partProgress)):dm.fileLength(e);
-        boolean fromFile=(windowed||e.partProgress==null||e.partProgress.isEmpty())&&saved>256*1024;
+        boolean pieces=e.partProgress!=null&&!e.partProgress.isEmpty();
+        long saved=pieces?(e.contig>=0?e.contig:MultiPart.contigOf(e.partProgress)):dm.fileLength(e);
+        boolean fromFile=saved>256*1024;
         String u=fromFile?GrowServer.get(this).urlFor(e):null;
         if(u==null&&e.web()&&e.page.startsWith("http")){ // a website's link may have expired: found again from its page
             startActivity(new Intent(this,com.rex.iptv.web.FindActivity.class).putExtra("page",e.page).putExtra("title",e.title).putExtra("thumb",e.logo).putExtra("referer",e.referer)); return; }
@@ -1218,6 +1296,7 @@ public class MainActivity extends Activity {
     }
     void prefRow(LinearLayout g,String title,String key,String def,String[] opts){
         View r=setRow(0,title,store.pref(key,def),v->pick(title,opts,store.pref(key,def),x->{ store.setPref(key,x);
+            if(key.startsWith("dl_")) Downloads.get(this).settingsChanged();
             if(key.equals("text_size")) uiTextScale=Core.textScale(x); showAdditional(); }));
         r.setTag("pref:"+key); g.addView(r);
     }
@@ -1269,6 +1348,8 @@ public class MainActivity extends Activity {
         prefRow(g,"Downloads on Wi-Fi only","dl_wifi_only","Off",new String[]{"Off","On"});
         prefRow(g,"Turn TS, FLV, AVI, MPEG into MP4","dl_to_mp4","On",new String[]{"On","Off"});
         prefRow(g,"Connections per download","dl_threads","8",new String[]{"1","2","4","8","16"});
+        prefRow(g,"Downloads at the same time","dl_slots","3",new String[]{"1","2","3","4","5"});
+        prefRow(g,"Download speed limit","dl_limit","Off",new String[]{"Off","256 KB/s","512 KB/s","1 MB/s","2 MB/s","5 MB/s"});
         l.addView(g);
         l.addView(section("PICTURES")); g=group();
         prefRow(g,"Pictures from the video","frames","Off",new String[]{"On","Off"});
@@ -1454,18 +1535,18 @@ public class MainActivity extends Activity {
             else if(w==2) push(()->showAddPlaylist(p,p.type));
             else dialog().setTitle("Delete "+p.name+"?").setMessage("Its list is removed from this phone. Downloads stay.")
                 .setPositiveButton("Delete",(d2,w2)->{ playlists.remove(p); store.savePlaylists(playlists); store.deleteCache(p.id); listFile(p).delete();
-                    if(active!=null&&active.id.equals(p.id)){ active=null; data.clear(); cats.clear(); if(!playlists.isEmpty()) switchTo(playlists.get(0)); else store.setActiveId(""); }
+                    if(active!=null&&active.id.equals(p.id)){ synchronized(listLock){ active=null; data.clear(); cats.clear(); loadGen++; } if(!playlists.isEmpty()) switchTo(playlists.get(0)); else store.setActiveId(""); }
                     refreshTop(); }).setNegativeButton("Cancel",null).show();
         }).show();
     }
     void refreshTop(){ if(!stack.isEmpty()) stack.get(stack.size()-1).build.run(); }
     void switchTo(Core.Playlist p){
         if(active!=null&&active.id.equals(p.id)) return;
-        active=p; store.setActiveId(p.id); data.clear(); cats.clear(); loadGen++; loading=false; refreshing=false;
+        store.setActiveId(p.id); synchronized(listLock){ active=p; data.clear(); cats.clear(); loadGen++; } loading=false; refreshing=false;
         homeSlides=new ArrayList<>(); homeMovies=new ArrayList<>(); homeSeries=new ArrayList<>(); homeRecent=new ArrayList<>();
         loading=!loadHomeSnap(p); final int g=loadGen;
         cacheLoading=true;
-        io.execute(()->{ cacheLoading=true; loadCache(p); computeHome(); cacheLoading=false; ui.post(()->{ if(g!=loadGen) return; loading=false; changed(); if(data.isEmpty()||needsRefresh()) loadActive(false); }); });
+        io.execute(()->{ cacheLoading=true; loadCache(p); if(g==loadGen) computeHome(); cacheLoading=false; ui.post(()->{ if(g!=loadGen) return; loading=false; changed(); if(data.isEmpty()||needsRefresh()) loadActive(false); }); });
     }
 
     // ================= ADD PLAYLIST =================
@@ -1591,7 +1672,7 @@ public class MainActivity extends Activity {
             LinearLayout.LayoutParams rml=new LinearLayout.LayoutParams(-1,dp(56)); rml.topMargin=dp(28); l.addView(rm,rml);
             rm.setOnClickListener(v->dialog().setTitle("Remove "+edit.name+"?").setMessage("Its list is removed from this phone. Downloads stay.")
                 .setPositiveButton("Remove",(d2,w2)->{ playlists.remove(edit); store.savePlaylists(playlists); store.deleteCache(edit.id); listFile(edit).delete(); homeSnapFile(edit).delete();
-                    if(active!=null&&active.id.equals(edit.id)){ active=null; data.clear(); cats.clear(); if(!playlists.isEmpty()) switchTo(playlists.get(0)); else store.setActiveId(""); }
+                    if(active!=null&&active.id.equals(edit.id)){ synchronized(listLock){ active=null; data.clear(); cats.clear(); loadGen++; } if(!playlists.isEmpty()) switchTo(playlists.get(0)); else store.setActiveId(""); }
                     onBackPressed(); }).setNegativeButton("Cancel",null).show()); }
         final EditText fUrl=url,fUser=user,fPass=pass,fServer=server;
         ok.setOnClickListener(v->{
@@ -1715,7 +1796,14 @@ public class MainActivity extends Activity {
             int k=Math.min(len,cur.length-pos); System.arraycopy(cur,pos,b,off,k); pos+=k; return k; }
         @Override public void close() throws java.io.IOException { in.close(); }
     }
-    void saveList(Core.Playlist p){
+    final Object saveLock=new Object();
+    void saveList(Core.Playlist p,int gen){
+        Map<String,List<Core.Category>> cats; Map<String,List<Core.Item>> data;
+        // what is written is this playlist's own lists, whatever is opened meanwhile
+        synchronized(listLock){ if(gen!=loadGen) return; cats=new HashMap<>(this.cats); data=new HashMap<>(this.data); }
+        synchronized(saveLock){ writeList(p,cats,data); }
+    }
+    void writeList(Core.Playlist p,Map<String,List<Core.Category>> cats,Map<String,List<Core.Item>> data){
         File f=listFile(p), tmp=new File(f.getPath()+".tmp");
         try{
             try(FileOutputStream fo=new FileOutputStream(tmp)){
@@ -1756,8 +1844,8 @@ public class MainActivity extends Activity {
                     else r.skipValue(); }
                 r.endObject();
             }
-            cats.putAll(cc); data.putAll(dd);
-        }catch(Throwable t){ data.clear(); cats.clear(); }
+            synchronized(listLock){ if(active!=p) return; for(String k:dd.keySet()) if(!data.containsKey(k)){ data.put(k,dd.get(k)); if(cc.containsKey(k)) cats.put(k,cc.get(k)); } }
+        }catch(Throwable t){ /* an unreadable saved list: a fresh one loads */ }
     }
     /** "Updating 45%" next to the playlist capsule while a list loads (−1 = not updating). */
     volatile int updPct=-1; TextView capStatus;
@@ -1781,7 +1869,7 @@ public class MainActivity extends Activity {
         if(active==null) return;
         if(refreshing&&!manual) return;
         final Core.Playlist p=active; final int gen=++loadGen;
-        loading=data.isEmpty(); refreshing=true; // with a list on screen the update is silent
+        halfList=false; loading=data.isEmpty(); refreshing=true; // with a list on screen the update is silent
         updPct=0;
         for(String k:new String[]{"movie","series","live"}) loadState.put(k,p.kindEnabled(k)?"Waiting…":"Off");
         if(manual) ui.post(()->toast("Updating in the background…")); // never in front: lists fill in as they arrive
@@ -1805,7 +1893,7 @@ public class MainActivity extends Activity {
                 if(gen==loadGen){
                     computeHome(); loading=false; refreshing=false; updPct=-1; changed(); ui.post(this::hideUpdating);
                     if(manual) ui.post(()->toast("Playlist updated"));
-                    saveList(p); // after the screen is free: a big list takes a while to write
+                    if(!halfList) saveList(p,gen); // after the screen is free: a big list takes a while to write
                 }
             }catch(Throwable e){
                 if(gen!=loadGen) return;
@@ -1816,7 +1904,9 @@ public class MainActivity extends Activity {
             }
         });
     }
+    volatile boolean halfList=false;
     boolean loadXtream(Core.Playlist p,int gen) throws Exception {
+        halfList=false;
         Core.Xtream x=new Core.Xtream(p);
         JSONObject auth=x.auth();
         JSONObject u=auth.optJSONObject("user_info");
@@ -1829,20 +1919,32 @@ public class MainActivity extends Activity {
         setPct(5);
         List<String> kinds=new ArrayList<>();
         for(String kind:new String[]{"movie","series","live"}) if(p.kindEnabled(kind)) kinds.add(kind);
-        int n=Math.max(1,kinds.size());
+        int n=Math.max(1,kinds.size()); boolean answered=false;
         for(int i=0;i<kinds.size();i++){
             String kind=kinds.get(i);
             final double base=5+90.0*i/n, share=90.0/n;
             loadState.put(kind,"Updating…"); changed();
-            List<Core.Category> c=x.categories(kind);
+            List<Core.Category> c; boolean noCats=false;
+            try{ c=x.categories(kind); }catch(Core.NotListException e){ c=new ArrayList<>(); noCats=true; }
             setPct(base+share*0.1);
             Map<String,String> names=new HashMap<>(); for(Core.Category cc:c) names.put(cc.id,cc.name);
             x.progress=(r,t)->setPct(base+share*(0.1+0.85*frac(r,t)));
-            List<Core.Item> items=x.streams(kind,names);
+            List<Core.Item> items;
+            try{ items=x.streams(kind,names); answered=true; }catch(Core.NotListException e){ items=null; }
             x.progress=null;
-            if(gen!=loadGen) return false;
-            cats.put(kind,c); data.put(kind,items); loadState.put(kind,fmtN(items.size())); setPct(base+share); changed();
+            int shown;
+            synchronized(listLock){
+                if(gen!=loadGen) return false;
+                List<Core.Item> had=data.get(kind);
+                // an error or an empty answer never takes away a list that is already here
+                if(items==null&&cacheLoading) halfList=true; // its saved list is still being read: don't write over it
+                boolean keep=had!=null&&!had.isEmpty()&&(items==null||items.isEmpty());
+                if(!keep){ if(items==null) items=new ArrayList<>(); data.put(kind,items); if(!noCats||!cats.containsKey(kind)) cats.put(kind,c); }
+                shown=data(kind).size();
+            }
+            loadState.put(kind,fmtN(shown)); setPct(base+share); changed();
         }
+        if(!answered&&!kinds.isEmpty()) throw new Exception("The server sent no list");
         return true;
     }
     boolean loadM3u(Core.Playlist p,int gen,String link) throws Exception {
@@ -1850,12 +1952,15 @@ public class MainActivity extends Activity {
         setPct(3);
         List<Core.Item> all=link==null&&!p.m3uFile.isEmpty()?Core.fetchM3uFile(p.m3uFile)
             :Core.fetchM3u(link!=null?link:p.m3u,p.ua(),(r,t)->setPct(3+92*frac(r,t)));
-        if(gen!=loadGen) return false;
+        if(all.isEmpty()) throw new Exception("No channels or videos in this list");
+        Map<String,List<Core.Item>> nd=new HashMap<>(); Map<String,List<Core.Category>> nc=new HashMap<>();
         for(String kind:new String[]{"live","movie","series"}){
             List<Core.Item> items=new ArrayList<>(); Map<String,Core.Category> cm=new LinkedHashMap<>();
             for(Core.Item it:all) if(kind.equals(it.kind)){ items.add(it); if(!cm.containsKey(it.categoryId)) cm.put(it.categoryId,new Core.Category(it.categoryId,it.category)); }
-            data.put(kind,items); cats.put(kind,new ArrayList<>(cm.values())); loadState.put(kind,fmtN(items.size()));
+            nd.put(kind,items); nc.put(kind,new ArrayList<>(cm.values()));
         }
+        synchronized(listLock){ if(gen!=loadGen) return false; data.putAll(nd); cats.putAll(nc); }
+        for(Map.Entry<String,List<Core.Item>> e:nd.entrySet()) loadState.put(e.getKey(),fmtN(e.getValue().size()));
         return true;
     }
     void changed(){ ui.post(()->{ updateCapStatus(); dataVer++; if(!stack.isEmpty()) stack.get(stack.size()-1).ver=dataVer; if(overlayOn) drawUpdating(); if(onDataChanged!=null&&!overlayOn) onDataChanged.run(); }); }

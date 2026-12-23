@@ -23,6 +23,7 @@ import com.rex.iptv.web.core.Stream
 import com.rex.iptv.web.core.StreamFinder
 import com.rex.iptv.PlayerActivity
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -43,6 +44,8 @@ class FindActivity : AppCompatActivity() {
     private var fresh = false
     /** Opened from "Download": asks for the quality and saves it instead of playing. */
     private var save = false
+    /** [direct] is a link the user pasted. */
+    private var pasted = false
     private var stopSniff: (() -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -57,6 +60,7 @@ class FindActivity : AppCompatActivity() {
         direct = intent.getStringExtra("stream").orEmpty()
         fresh = intent.getBooleanExtra("fresh", false)
         save = intent.getBooleanExtra("download", false)
+        pasted = intent.getBooleanExtra("pasted", false)
         if (save) Saver.ask(this)
         status = findViewById(R.id.status)
         action = findViewById(R.id.action)
@@ -93,6 +97,19 @@ class FindActivity : AppCompatActivity() {
                 }
                 if (s != null) { Related.cards = Related.build(pageUrl, title, null); done(listOf(s)); return@launch }
             }
+            // a stream link you pasted: played when it still answers, else a fresh one from its page
+            if (pasted && direct.isNotEmpty()) {
+                val s = withContext(Dispatchers.IO) { Probe.check(net, Stream(direct, pageUrl, "Link")) }
+                if (s.checked && (s.durationSec > 0 || s.live)) { Related.cards = Related.build(pageUrl, title, null); done(listOf(s)); return@launch }
+            }
+            // sites that give their link only to their own player: straight there
+            var sniffedBefore = false
+            if (SiteMemory.byPlayer(this@FindActivity, pageUrl)) {
+                sniffedBefore = true
+                val s = Resolver.pick(sniff(), 60)
+                if (s.isNotEmpty() && (s[0].durationSec >= 60 || s[0].live)) { Related.cards = Related.build(pageUrl, title, null); done(s); return@launch }
+                SiteMemory.setByPlayer(this@FindActivity, pageUrl, false)
+            }
             // 2. sites yt-dlp knows best (VK and numbered ids, OK, social sites…)
             var deepTried = false
             if (YtDlp.first(pageUrl)) {
@@ -108,15 +125,25 @@ class FindActivity : AppCompatActivity() {
             val html = resolver.mainPage?.body
             Related.cards = withContext(Dispatchers.Default) { Related.build(resolver.mainPage?.url ?: pageUrl, title, html) }
             if (found.isNotEmpty() && (found[0].durationSec >= 60 || found[0].live)) { done(found); return@launch }
-            // 4. yt-dlp for everything else (its generic reader and thousands of site extractors)
-            if (!deepTried) {
-                say("Finding the full video (deep finder)…")
-                val y = withContext(Dispatchers.IO) { try { YtDlp.streams(this@FindActivity, pageUrl, referer) } catch (_: Throwable) { emptyList() } }
-                val longY = y.filter { it.durationSec >= 60 || it.live || it.durationSec == 0 }
-                if (longY.isNotEmpty()) { done(longY + found); return@launch }
-            }
+            // 4. the site's own player in a hidden browser and yt-dlp, side by side: whichever has the full video first
             say("Opening the site's player…")
-            val sniffed = sniff()
+            val deep: kotlinx.coroutines.Deferred<List<Stream>>? = if (deepTried) null else async(Dispatchers.IO) { try { YtDlp.streams(this@FindActivity, pageUrl, referer) } catch (_: Throwable) { emptyList<Stream>() } }
+            val watch: kotlinx.coroutines.Deferred<List<Stream>>? = if (sniffedBefore) null else async { sniff() }
+            fun full(l: List<Stream>) = l.any { it.durationSec >= 60 || it.live }
+            var sniffed: List<Stream> = emptyList()
+            while (true) {
+                if (watch != null && watch.isCompleted) {
+                    sniffed = watch.await()
+                    if (full(sniffed.filter { it.checked })) { SiteMemory.setByPlayer(this@FindActivity, pageUrl, true); YtDlp.stopReading(); break }
+                }
+                if (deep != null && deep.isCompleted) {
+                    val y = deep.await().filter { it.durationSec >= 60 || it.live || it.durationSec == 0 }
+                    if (y.isNotEmpty()) { stopSniff?.invoke(); stopSniff = null; done(y + found); return@launch }
+                }
+                if ((watch == null || watch.isCompleted) && (deep == null || deep.isCompleted)) break
+                if (watch == null || watch.isCompleted) say("Finding the full video (deep finder)…")
+                delay(250)
+            }
             val merged = Resolver.pick((found + sniffed).distinctBy { it.url }, 60)
             if (merged.isEmpty()) say("No video found on this page.", busy = false, showAction = true) else done(merged)
         }

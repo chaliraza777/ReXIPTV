@@ -114,6 +114,13 @@ final class WebTabs {
         Runnable save=()->{
             String u=Sites.normalize(url.getText().toString()), host=Scraper.INSTANCE.host(u);
             if(u.isEmpty()||!host.contains(".")){ url.setError("Type a website address"); return; }
+            // a video's stream link, not a website: play it (with its page, for a fresh link when this one is old)
+            if(index<0&&u.toLowerCase(java.util.Locale.ROOT).matches("(?s).*\\.(m3u8|mpd|mp4|webm)([?#].*)?")){
+                String page=com.rex.iptv.web.core.NumberTool.INSTANCE.pageForStream(u,com.rex.iptv.web.SiteMemory.numPrefix(a,u));
+                d.dismiss(); String t=name.getText().toString().trim();
+                a.startActivity(new Intent(a,com.rex.iptv.web.FindActivity.class).putExtra("page",page.isEmpty()?u:page).putExtra("stream",u).putExtra("pasted",true)
+                    .putExtra("title",t.isEmpty()?host:t).putExtra("thumb","").putExtra("referer",page.isEmpty()?Probe.INSTANCE.origin(u)+"/":page));
+                return; }
             String n=name.getText().toString().trim();
             if(n.isEmpty()){ n=host.substring(0,host.lastIndexOf('.')); if(!n.isEmpty()) n=Character.toUpperCase(n.charAt(0))+n.substring(1); }
             Site s=new Site(n,u); if(index<0) sites.add(s); else sites.set(index,s);
@@ -132,7 +139,7 @@ final class WebTabs {
                 new Thread(()->{ boolean ok=com.rex.iptv.web.YtDlp.updateNow(app); a.ui.post(()->android.widget.Toast.makeText(app,ok?"The video finder is up to date":"Couldn't update now. Check your connection.",android.widget.Toast.LENGTH_SHORT).show()); }).start(); })
             .add(R.drawable.ic_history,"Clear saved lists and pictures","Sites load fresh the next time. Logins stay.",()->{
                 java.io.File[] f=a.getCacheDir().listFiles((d,n)->n.startsWith("site_")); if(f!=null) for(java.io.File x:f) x.delete();
-                com.rex.iptv.web.SiteMemory.clear(a);
+                com.rex.iptv.web.SiteMemory.clear(a); com.rex.iptv.web.SiteIcon.INSTANCE.clear(a);
                 try{ coil.ImageLoader il=coil.Coil.imageLoader(a); if(il.getMemoryCache()!=null) il.getMemoryCache().clear(); if(il.getDiskCache()!=null) il.getDiskCache().clear(); }catch(Throwable ignored){}
                 a.toast("Cleared"); })
             .danger(R.drawable.ic_exit,"Sign out of all websites","Removes the cookies and logins of the browser",()->a.confirm("Sign out of all websites?","Sign out",()->{
@@ -172,7 +179,7 @@ final class WebTabs {
             RecyclerView.LayoutParams lp=new RecyclerView.LayoutParams(-1,-2); lp.setMargins(a.dp(5),a.dp(5),a.dp(5),a.dp(5)); box.setLayoutParams(lp);
             if(which==SITES){
                 box.setGravity(Gravity.CENTER_HORIZONTAL); box.setPadding(a.dp(8),a.dp(14),a.dp(8),a.dp(14)); box.setBackground(a.round(MainActivity.SURF,a.dp(16),0,0));
-                h.img=new ImageView(a); h.img.setPadding(a.dp(11),a.dp(11),a.dp(11),a.dp(11)); h.img.setBackground(a.round(MainActivity.SURF2,a.dp(14),0,0)); box.addView(h.img,new LinearLayout.LayoutParams(a.dp(50),a.dp(50)));
+                h.img=new ImageView(a); h.img.setPadding(a.dp(8),a.dp(8),a.dp(8),a.dp(8)); h.img.setBackground(a.round(MainActivity.SURF2,a.dp(14),0,0)); box.addView(h.img,new LinearLayout.LayoutParams(a.dp(50),a.dp(50)));
                 h.title=a.text("",13,MainActivity.TXT,true); h.title.setGravity(Gravity.CENTER); h.title.setSingleLine(); h.title.setEllipsize(TextUtils.TruncateAt.END); h.title.setPadding(0,a.dp(10),0,0); box.addView(h.title,new LinearLayout.LayoutParams(-1,-2));
                 h.sub=a.text("",10,MainActivity.MUT,false); h.sub.setGravity(Gravity.CENTER); h.sub.setSingleLine(); h.sub.setEllipsize(TextUtils.TruncateAt.END); h.sub.setPadding(0,a.dp(4),0,0); box.addView(h.sub,new LinearLayout.LayoutParams(-1,-2));
             } else {
@@ -191,7 +198,7 @@ final class WebTabs {
             h.img.setImageDrawable(null);
             if(which==SITES){ Site s=sites.get(i);
                 h.title.setText(s.getName()); h.sub.setText(Scraper.INSTANCE.host(s.getUrl()));
-                IconSheet.picture(a,Probe.INSTANCE.origin(s.getUrl())+"/favicon.ico",s.getUrl(),h.img,R.drawable.ic_l_globe);
+                com.rex.iptv.web.SiteIcon.load(h.img,s.getUrl(),s.getName());
                 h.itemView.setOnClickListener(v->open(s)); h.itemView.setOnLongClickListener(v->{ siteMenu(h.getBindingAdapterPosition()); return true; });
             } else { Card c=cards.get(i);
                 h.title.setText(name(c)); h.sub.setVisibility(c.getDurationSec()>0?View.VISIBLE:View.GONE); h.sub.setText(Stream.Companion.clock(c.getDurationSec()));

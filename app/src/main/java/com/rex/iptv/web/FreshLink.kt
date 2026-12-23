@@ -18,9 +18,12 @@ object FreshLink {
     fun find(c: Context, page: String, wantHls: Boolean): String? {
         if (!isPage(page)) return null
         val net = App.net(c)
+        if (SiteMemory.byPlayer(c, page)) try { Web.sniffQuiet(c, page, 20_000)?.let { return it.url } } catch (_: Throwable) { }
         val found = try { Resolver(net).resolve(page) } catch (_: Exception) { emptyList() }
         (found.firstOrNull { (it.kind == "hls") == wantHls } ?: found.firstOrNull())?.let { return it.url }
         val y = try { YtDlp.streams(c, page, page) } catch (_: Throwable) { emptyList() }
-        return (y.firstOrNull { (it.kind == "hls") == wantHls } ?: y.firstOrNull())?.url
+        (y.firstOrNull { (it.kind == "hls") == wantHls } ?: y.firstOrNull())?.let { return it.url }
+        // the site gives its links only to its own player: let it ask for one, out of sight
+        return try { Web.sniffQuiet(c, page, 25_000)?.url } catch (_: Throwable) { null }
     }
 }

@@ -9,6 +9,7 @@ import com.rex.iptv.web.core.Stream
 import com.rex.iptv.web.core.StreamFinder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -234,6 +235,36 @@ class ThinListingTest {
 
 class NumberToolTest {
     private val T = com.rex.iptv.web.core.NumberTool
+
+    private val home = (1..5).joinToString("") { """<a href="/-087228719704164$it"><img src="https://thumbs.abcd.com/t/87228719704164$it/1.jpg" alt="Clip number $it"><span class="duration">1$it:00</span></a>""" }
+    @Test fun anyNumberedSite() {
+        assertTrue(T.looksNumbered(home, "https://longname.net/")); assertFalse(T.looksNumbered("<a href='/-0872287197041641'>x</a>", "https://longname.net/"))
+        assertEquals("-0872287197041641", T.seedId("https://longname.net/-0872287197041641/some-title"))
+        assertEquals("-0872287197041641", com.rex.iptv.web.core.Scraper.numericIdOf("https://longname.net/-0872287197041641/some-title"))
+    }
+    @Test fun listAnswersOfNumberedSites() {
+        val known = com.rex.iptv.web.core.Scraper.parseListing("<html><body>$home</body></html>", "https://abcd.com/")
+        assertEquals(5, known.size); assertEquals("-0", T.prefixOf(known))
+        fun item(id: Long, n: String) = """{"file":{"id":$id,"fl_duration":725,"stuff":{"sf_name":"$n"}},"fact":[{"id":55,"owner_id":998877665544}],"tags":[{"name":"T"}]}"""
+        val j = org.json.JSONTokener("[" + item(872287197041641, "One") + "," + item(872287197041642, "Two") + "," + item(872287197049999, "New one") + "]").nextValue()
+        val s = T.learn(j, known)!!
+        assertEquals("id", s.key)
+        val c = T.cardsFromJson(j, s)
+        assertEquals(3, c.size); assertEquals("https://abcd.com/-0872287197049999", c[2].page); assertEquals("New one", c[2].title); assertEquals(725, c[2].durationSec)
+        assertEquals("https://thumbs.abcd.com/t/872287197049999/1.jpg", c[2].thumb)
+        assertNull(T.learn(org.json.JSONTokener("""{"a":[{"id":1},{"id":872287197041641}]}""").nextValue(), known))
+    }
+    @Test fun streamToPage() {
+        assertEquals("https://abcd.com/-0872287197041644", T.pageForStream("https://video.abcd.com/key=FsCpKmJlJyOTfS+eAgIB2A,end=1797936133,limit=10/data=9e3e77c207/media=hls4A/1080p/872287197041644.mp4.m3u8"))
+        assertEquals("", T.pageForStream("https://video.abcd.com/movie.mp4"))
+        val f = com.rex.iptv.web.core.StreamFinder.find("""<script>var p={"src":"https:\/\/video.abcd.com\/key=FsCp+e,end=17,limit=10\/media=hls4A\/1080p\/872287197041644.mp4.m3u8"}</script>""", "https://abcd.com/-0872287197041644").streams
+        assertEquals(1, f.size); assertEquals("hls", f[0].kind); assertEquals(1080, f[0].height)
+    }
+    @Test fun otherApiHosts() {
+        val D = com.rex.iptv.web.core.Deep
+        assertTrue(D.looksOtherApi("https://api.example.org/facts/tag?slug=index&limit=48&offset=48", "https://abcd.com/"))
+        assertFalse(D.looksOtherApi("https://x.com/app.js?offset=1", "https://abcd.com/")); assertFalse(D.looksOtherApi("https://x.com/list", "https://abcd.com/"))
+    }
     @org.junit.Test fun fourLetterSites() {
         org.junit.Assert.assertTrue(T.isFourLetterSite("https://abcd.com/-0872287197041644"))
         org.junit.Assert.assertTrue(T.isFourLetterSite("https://www.bccd.onl/-0872287197041644"))

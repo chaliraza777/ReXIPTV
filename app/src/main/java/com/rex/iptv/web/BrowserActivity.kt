@@ -159,6 +159,7 @@ class BrowserActivity : AppCompatActivity() {
                 bar.progress = p
                 bar.visibility = if (p >= 100) View.INVISIBLE else View.VISIBLE
             }
+            override fun onReceivedIcon(view: WebView, icon: Bitmap?) { SiteIcon.keep(this@BrowserActivity, view.url, icon) }
         }
         web.webViewClient = object : WebViewClient() {
             // the page's process was stopped (little memory): open the page again instead of closing the app

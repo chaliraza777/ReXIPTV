@@ -1765,6 +1765,10 @@ public class PlayerActivity extends Activity {
                     errorBox.setVisibility(View.GONE); saveResumeNow();
                     if(reconnectTries>0){ reconnectTries=0; showOverlay("Connected"); } }
                 else if(state==Player.STATE_BUFFERING&&!ready) spinner.setVisibility(View.VISIBLE);
+                else if(state==Player.STATE_BUFFERING&&isVod()){ // waiting for data in the middle (slow net, after a seek): say so
+                    final int gen=playGen;
+                    ui.postDelayed(()->{ if(gen==playGen&&player!=null&&!isFinishing()&&!isDestroyed()&&player.getPlaybackState()==Player.STATE_BUFFERING) spinner.setVisibility(View.VISIBLE); },500);
+                }
                 else if(state==Player.STATE_BUFFERING&&isLiveNow()&&player.getPlayWhenReady()){
                     final int gen=playGen;
                     ui.postDelayed(()->{ // still stuck after 6 s: reconnect at the live point instead of playing late
@@ -1794,7 +1798,10 @@ public class PlayerActivity extends Activity {
                     try{ player.seekToDefaultPosition(); player.prepare(); player.setPlayWhenReady(true); return; }catch(Throwable ignored){}
                 }
                 // it was playing and the net blinked: reconnect by itself
-                if(ready&&reconnectTries<MAX_RECONNECT&&isNetError(e)){
+                int http0=httpCode(e);
+                boolean expired=isWeb()&&(http0==401||http0==403||http0==410);
+                if(expired&&freshLink()) return; // a website's link ran out: a new one, at the same place
+                if(!expired&&ready&&reconnectTries<MAX_RECONNECT&&isNetError(e)){
                     reconnectTries++;
                     final int gen=playGen; final int n=reconnectTries;
                     spinner.setVisibility(View.VISIBLE);
@@ -1840,6 +1847,29 @@ public class PlayerActivity extends Activity {
                     +"\nThe channel may be offline or the server may be slow. Retry, switch TS/HLS, or play the next channel.");
             }
         });
+    }
+    long freshAt=-60_000;
+    /** Reads a new link from the video's own page and goes on where it stopped. false = tried just now, it did not help. */
+    boolean freshLink(){
+        final String page=webPage(); long now=android.os.SystemClock.elapsedRealtime();
+        if(page.isEmpty()||player==null||now-freshAt<45_000||url==null||url.startsWith("content:")||isLocalFile()) return false;
+        freshAt=now;
+        final long at=Math.max(0,player.getCurrentPosition()); final int gen=playGen; final boolean hls=url.contains("m3u8")||"hls".equals(getIntent().getStringExtra("mime"));
+        spinner.setVisibility(View.VISIBLE); showOverlay("The link ran out: getting a new one…");
+        final android.content.Context app=getApplicationContext();
+        new Thread(()->{
+            String u=null; try{ u=com.rex.iptv.web.FreshLink.find(app,page,hls); }catch(Throwable ignored){}
+            final String nu=u;
+            ui.post(()->{
+                if(gen!=playGen||player==null||isFinishing()||isDestroyed()) return;
+                if(nu==null||nu.isEmpty()){ showError("The video's link ran out. Go back and open it again"); return; }
+                String kd=com.rex.iptv.web.core.Stream.Companion.kindOf(nu);
+                getIntent().putExtra("mime",kd.equals("hls")||kd.equals("dash")?kd:null); getIntent().putExtra("url",nu); url=nu;
+                try{ if(at>3000) player.setMediaItem(mediaItem(nu),at); else player.setMediaItem(mediaItem(nu)); applyQuality(); player.prepare(); player.setPlayWhenReady(true); }
+                catch(Throwable t){ showError("The video's link ran out. Go back and open it again"); }
+            });
+        },"rex-fresh").start();
+        return true;
     }
     /**
      * Each request (playlist, parts, AES-128 key) also carries the cookies the site set in the app's browser

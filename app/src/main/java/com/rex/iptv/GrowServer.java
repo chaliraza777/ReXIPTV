@@ -78,7 +78,7 @@ final class GrowServer {
             out.write(h.toString().getBytes(StandardCharsets.US_ASCII));
             long pos=from; byte[] buf=new byte[256*1024]; int idle=0;
             while(to<0||pos<=to){
-                long have=e.contig>=0?e.contig:(e.partProgress!=null&&e.partProgress.startsWith("w:")?parseW(e.partProgress):dm.fileLength(e));
+                long have=e.contig>=0?e.contig:(e.partProgress!=null&&!e.partProgress.isEmpty()?MultiPart.contigOf(e.partProgress):dm.fileLength(e));
                 if(have>pos){
                     long want=Math.min(buf.length,have-pos); if(to>=0) want=Math.min(want,to-pos+1);
                     int n=read(e,pos,buf,(int)want);
@@ -95,7 +95,6 @@ final class GrowServer {
         }catch(Exception ignored){}
     }
 
-    static long parseW(String p){ try{ return Long.parseLong(p.substring(2)); }catch(Exception x){ return 0; } }
     private int read(Downloads.Entry e,long pos,byte[] buf,int len){
         try{
             if(e.uri!=null&&e.uri.startsWith("content://")){

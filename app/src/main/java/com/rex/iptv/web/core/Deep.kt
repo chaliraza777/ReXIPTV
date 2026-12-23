@@ -210,6 +210,15 @@ object Deep {
         return hasPage && (apiish || l != pageUrl.lowercase())
     }
 
+    /** A list request to another host than the page's own (many sites keep their lists on an API host). */
+    fun looksOtherApi(u: String, pageUrl: String): Boolean {
+        if (!u.startsWith("http") || Scraper.sameSite(u, pageUrl)) return false
+        val l = u.lowercase().substringBefore('#'); val path = l.substringBefore('?')
+        if (Regex("""\.(css|js|mjs|png|jpe?g|gif|webp|svg|ico|woff2?|ttf|otf|mp4|m3u8|ts|m4s|mpd|webm|mp3|vtt|map)$""").containsMatchIn(path)) return false
+        if (listOf("analytics", "/collect", "beacon", "pixel", "/log", "track", "banner", "/ads").any { l.contains(it) }) return false
+        return PAGE_Q.containsMatchIn(l) || OFFSET_Q.containsMatchIn(l)
+    }
+
     /** The next address of a paged API: page=3 → 4, offset=24 → 48 (by [step] items), /page/3 → /page/4. */
     fun nextApi(u: String, step: Int): String? {
         PAGE_Q.find(u)?.let { m -> return u.replaceRange(m.range, m.groupValues[1] + (m.groupValues[2].toLong() + 1)) }

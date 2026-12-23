@@ -177,6 +177,7 @@ object Scraper {
         Regex("""/(-?\d{5,}(?:_\d+)?)(?:/|\.[a-z0-9]+)?$"""),
         Regex("""/(?:video|watch|v|embed|player)/(-?\d{5,}(?:_\d+)?)(?:/|$)"""),
         Regex("""/video(-?\d{3,}_\d+)(?:/|$)"""),
+        Regex("""^/(-\d{8,}(?:_\d+)?)/[^/]+/?$"""),
     )
     private val VIDEO_WORDS = setOf("video", "videos", "watch", "v", "embed", "movie", "movies", "clip", "clips", "film", "play", "vid")
 

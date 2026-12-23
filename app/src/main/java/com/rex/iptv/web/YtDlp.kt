@@ -68,7 +68,7 @@ object YtDlp {
         } catch (_: Throwable) { false }
     }
 
-    fun interface Progress { fun on(percent: Float, etaSec: Long) }
+    fun interface Progress { fun on(percent: Float, etaSec: Long, line: String) }
     fun interface Stop { fun now(): Boolean }
 
     /**
@@ -76,7 +76,7 @@ object YtDlp {
      * joined by ffmpeg. Protected (DRM) streams are refused, never opened. Returns the saved file.
      */
     @JvmStatic @Throws(Exception::class)
-    fun save(c: Context, url: String, referer: String?, ua: String?, outDir: java.io.File, stop: Stop, progress: Progress): java.io.File {
+    fun save(c: Context, url: String, referer: String?, ua: String?, outDir: java.io.File, parts: Int, limitBps: Long, stop: Stop, progress: Progress): java.io.File {
         if (!init(c)) throw Exception("The stream saver could not start")
         // ffmpeg (shipped with the downloader) joins picture and sound
         try { val f = Class.forName("com.yausername.ffmpeg.FFmpeg"); val inst = try { f.getField("INSTANCE").get(null) } catch (_: Throwable) { f.getMethod("getInstance").invoke(null) }
@@ -88,12 +88,13 @@ object YtDlp {
         req.addOption("-f", "bv*+ba/b")
         req.addOption("--merge-output-format", "mp4")
         req.addOption("--no-playlist"); req.addOption("--no-warnings"); req.addOption("--no-check-certificates"); req.addOption("--newline")
-        req.addOption("--retries", "10"); req.addOption("--fragment-retries", "10"); req.addOption("-N", "4")
+        req.addOption("--retries", "10"); req.addOption("--fragment-retries", "10"); req.addOption("-N", parts.toString())
+        if (limitBps > 0) req.addOption("-r", limitBps.toString())
         req.addOption("--user-agent", ua?.takeIf { it.isNotBlank() } ?: App.net(c).userAgent)
         if (!referer.isNullOrEmpty()) { req.addOption("--referer", referer); req.addOption("--add-header", "Origin:" + com.rex.iptv.web.core.Probe.origin(referer)) }
         val ck = try { CookieManager.getInstance().getCookie(url) } catch (_: Exception) { null }
         if (!ck.isNullOrEmpty()) req.addOption("--add-header", "Cookie:$ck")
-        val f = pool.submit(Callable { YoutubeDL.getInstance().execute(req, id) { p: Float, eta: Long, _: String -> progress.on(p, eta) } })
+        val f = pool.submit(Callable { YoutubeDL.getInstance().execute(req, id) { p: Float, eta: Long, l: String -> progress.on(p, eta, l) } })
         try {
             while (true) {
                 try { f.get(700, TimeUnit.MILLISECONDS); break } catch (_: java.util.concurrent.TimeoutException) { }
@@ -109,9 +110,14 @@ object YtDlp {
             ?.maxByOrNull { it.length() } ?: throw Exception("This stream could not be saved")
     }
 
+    private val reading = java.util.Collections.synchronizedSet(HashSet<String>())
+    /** Ends the page readings still running (the video was found another way); downloads go on. */
+    fun stopReading() { Thread { synchronized(reading) { reading.toList() }.forEach { try { YoutubeDL.getInstance().destroyProcessById(it) } catch (_: Throwable) { } } }.start() }
+
     private fun run(c: Context, url: String, args: List<String>, timeoutSec: Long): JSONObject? {
         if (!init(c)) return null
         val id = "rex" + System.nanoTime()
+        reading.add(id)
         val req = YoutubeDLRequest(url)
         args.forEach { req.addOption(it) }
         req.addOption("--no-warnings")
@@ -128,7 +134,7 @@ object YtDlp {
             try { YoutubeDL.getInstance().destroyProcessById(id) } catch (_: Throwable) { }
             f.cancel(true)
             null
-        }
+        } finally { reading.remove(id) }
     }
 
     /** The video's streams, best first (with the headers the site wants). */

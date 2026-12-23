@@ -29,8 +29,8 @@ import java.util.regex.Pattern;
  *  into Android's installer (no file is left on the phone). */
 public class Updater {
     // the app's own (public) repo first; the old updates repo stays as a fallback
-    static final String[] APIS={"https://api.github.com/repos/chaliraza777/ReXIPTV/releases?per_page=20",
-        "https://api.github.com/repos/chaliraza777/ReXIPTV-Updates/releases?per_page=15"};
+    static final String[] REPOS={"https://api.github.com/repos/chaliraza777/ReXIPTV/releases",
+        "https://api.github.com/repos/chaliraza777/ReXIPTV-Updates/releases"};
 
     public static class Release {
         public String tag="", name="", notes="", date="", apkUrl="";
@@ -61,8 +61,16 @@ public class Updater {
     /** Newest release this phone may take (null = none or no answer). Network: call off the UI thread. */
     public static Release newest(boolean includeTest) throws Exception {
         Exception last=null;
-        for(String api:APIS){
-            try{ Release r=newestFrom(api,includeTest); if(r!=null) return r; }catch(Exception e){ last=e; }
+        for(String repo:REPOS){
+            try{
+                // the public version by itself: however many test builds came after it, it is always found
+                Release pub=null;
+                try{ pub=newestFrom(repo+"/latest",false); }catch(Exception e){ if(!includeTest) throw e; }
+                if(!includeTest){ if(pub!=null) return pub; continue; }
+                Release r=newestFrom(repo+"?per_page=30",true);
+                if(r==null||(pub!=null&&pub.code>r.code)) r=pub;
+                if(r!=null) return r;
+            }catch(Exception e){ last=e; }
         }
         if(last!=null) throw last;
         return null;
@@ -76,7 +84,11 @@ public class Updater {
             byte[] b=new byte[16384]; int n; while((n=in.read(b))!=-1) bo.write(b,0,n);
             body=bo.toString("UTF-8");
         }
-        JSONArray a=new JSONArray(body);
+        return pick(body,includeTest);
+    }
+    /** The newest usable release in GitHub's answer: a list, or one release. */
+    static Release pick(String body,boolean includeTest) throws Exception {
+        JSONArray a=body.trim().startsWith("[")?new JSONArray(body):new JSONArray().put(new JSONObject(body));
         Release best=null;
         for(int i=0;i<a.length();i++){
             JSONObject r=a.getJSONObject(i);

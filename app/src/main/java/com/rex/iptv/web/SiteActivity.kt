@@ -79,6 +79,8 @@ class SiteActivity : AppCompatActivity() {
     private var provider: com.rex.iptv.web.core.Provider? = null
     private var cursor = ""
     private var searchQuery: String? = null
+    /** Numbered sites: how the numbers in the site's list answers become pages. */
+    @Volatile private var numSpec: NumberTool.Spec? = null
 
     private val browse = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         r.data?.getStringExtra("url")?.let { start(it) }
@@ -90,7 +92,7 @@ class SiteActivity : AppCompatActivity() {
         setContentView(R.layout.activity_site)
         Ui.setup(this, findViewById(R.id.root))
         siteUrl = intent.getStringExtra("url").orEmpty()
-        findViewById<ImageView>(R.id.favicon).load(com.rex.iptv.web.core.Probe.origin(siteUrl) + "/favicon.ico") { error(R.drawable.ic_l_globe) }
+        SiteIcon.load(findViewById(R.id.favicon), siteUrl, intent.getStringExtra("name").orEmpty())
         grid = findViewById(R.id.grid)
         refresh = findViewById(R.id.refresh)
         statusBox = findViewById(R.id.statusBox)
@@ -276,7 +278,7 @@ class SiteActivity : AppCompatActivity() {
         for (c in a + b) {
             val k = Related.key(c.page); val old = out[k]
             out[k] = if (old == null) c else old.copy(
-                title = if (old.title.length >= c.title.length) old.title else c.title,
+                title = if (!NumberTool.isBare(old.title) && (NumberTool.isBare(c.title) || old.title.length >= c.title.length)) old.title else c.title,
                 thumb = old.thumb.ifEmpty { c.thumb }, durationSec = maxOf(old.durationSec, c.durationSec),
                 stream = old.stream.ifEmpty { c.stream })
         }
@@ -376,9 +378,8 @@ class SiteActivity : AppCompatActivity() {
             collections = withContext(Dispatchers.Default) { try { Scraper.analyze(page.body, page.url).second } catch (_: Exception) { emptyList() } }
             // Four-letter number sites: the same website, only the number after '-' changes.
             // Pull every number off this first page and show those videos at the front at once.
-            val numberCards = if (NumberTool.isFourLetterSite(page.url))
-                withContext(Dispatchers.Default) { try { NumberTool.cards(page.body, page.url) } catch (_: Exception) { emptyList() } }
-            else emptyList()
+            val numberCards = withContext(Dispatchers.Default) {
+                try { if (NumberTool.looksNumbered(page.body, page.url)) NumberTool.cards(page.body, page.url) else emptyList() } catch (_: Exception) { emptyList() } }
             add(mergeCards(cards, numberCards)); if (cachedCards.isNotEmpty()) add(cachedCards)
             saveCache(url)
             nextUrl = withContext(Dispatchers.Default) { Scraper.nextPage(page.body, page.url, 1) }
@@ -499,8 +500,9 @@ class SiteActivity : AppCompatActivity() {
                 if (list.isNotEmpty()) { add(list); showStatus(null, false); showFinding(true) }
             }
             // Number tool first on four-letter sites: same website, changing '-' numbers.
-            if (isActive && (forceNumber || NumberTool.isNumberSite(target) ||
-                    (NumberTool.isFourLetterSite(target) && all.count { NumberTool.seedId(it.page).isNotEmpty() } >= 3))) {
+            val numbered = NumberTool.prefixOf(all)
+            if (numbered.isNotEmpty()) SiteMemory.setNumPrefix(this@SiteActivity, siteUrl, numbered)
+            if (isActive && (forceNumber || NumberTool.isNumberSite(target) || all.count { NumberTool.seedId(it.page).isNotEmpty() } >= 3)) {
                 numberHarvest(target)
             }
             // 0. the site's "load more" address from the last visit: page it straight away
@@ -536,7 +538,7 @@ class SiteActivity : AppCompatActivity() {
             // 2b. the "load more" requests the page made while scrolling: ask for their next pages ourselves
             if (isActive && apis.isNotEmpty()) {
                 val list = synchronized(apis) { apis.toList() }.reversed()
-                for (a in list.take(8)) {
+                for (a in list.take(12)) {
                     if (!isActive) break
                     if (pageApi(a, target) > 0) { SiteMemory.setApi(this@SiteActivity, target, a); break }
                 }
@@ -695,7 +697,17 @@ class SiteActivity : AppCompatActivity() {
             if (!visited.add("api:$u")) break
             val p = withContext(Dispatchers.IO) { try { net.get(u, list, hdr) } catch (_: Exception) { null } } ?: break
             if (p.code >= 400) break
-            val cards = withContext(Dispatchers.Default) { try { com.rex.iptv.web.core.Deep.cardsFromAnswer(p.body, list) } catch (_: Exception) { emptyList() } }
+            val known = ArrayList(all)
+            val cards = withContext(Dispatchers.Default) {
+                var l = try { com.rex.iptv.web.core.Deep.cardsFromAnswer(p.body, list) } catch (_: Exception) { emptyList() }
+                // answers that only carry each video's number: its page is made the way the site's own links are
+                if (l.isEmpty() && !p.body.trimStart().startsWith("<")) try {
+                    val j = org.json.JSONTokener(p.body).nextValue()
+                    val s = numSpec ?: NumberTool.learn(j, known)
+                    if (s != null) { l = NumberTool.cardsFromJson(j, s); if (l.isNotEmpty()) numSpec = s }
+                } catch (_: Exception) { }
+                l
+            }
             if (cards.isEmpty()) break
             val a = add(cards); total += a; n++
             showFinding(true)
@@ -791,8 +803,15 @@ class SiteActivity : AppCompatActivity() {
 
     private fun add(cards: List<Card>): Int {
         var n = 0
+        var better = false
         for (c in cards) if (seen.add(Related.key(c.page))) { all.add(c); n++ }
-        refilter()
+            else if (!NumberTool.isBare(c.title)) { // known only by its number or without a picture: now it has a name
+                val k = Related.key(c.page)
+                val i = all.indexOfFirst { (NumberTool.isBare(it.title) || it.thumb.isEmpty() && c.thumb.isNotEmpty()) && Related.key(it.page) == k }
+                if (i >= 0) { val o = all[i]; val m = o.copy(title = if (NumberTool.isBare(o.title)) c.title else o.title, thumb = o.thumb.ifEmpty { c.thumb }, durationSec = maxOf(o.durationSec, c.durationSec)); all[i] = m
+                    val at = shown.indexOf(o); if (at >= 0) { shown[at] = m; grid.adapter?.notifyItemChanged(at) } else better = true }
+            }
+        if (n > 0 || better) refilter()
         return n
     }
 

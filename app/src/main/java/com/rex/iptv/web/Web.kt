@@ -38,6 +38,9 @@ object Web {
         w.settings.loadsImagesAutomatically = true
         w.settings.userAgentString = App.net(host.context).userAgent
         CookieManager.getInstance().setAcceptThirdPartyCookies(w, true)
+        w.webChromeClient = object : android.webkit.WebChromeClient() {
+            override fun onReceivedIcon(v: WebView, icon: Bitmap?) { SiteIcon.keep(v.context, v.url, icon) }
+        }
         // Sits under the app's own screen (covered, not hidden), so players run as if on screen.
         host.addView(w, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         return w
@@ -173,6 +176,35 @@ object Web {
         }
     }
 
+    /** The same without a screen (a download that needs a fresh link while the app is in the background). Not on the main thread. */
+    fun sniffQuiet(c: android.content.Context, url: String, maxMs: Long): com.rex.iptv.web.core.Stream? {
+        val app = c.applicationContext; val net = App.net(app)
+        val got = java.util.concurrent.LinkedBlockingQueue<Pair<String, String>>()
+        var stop: (() -> Unit)? = null
+        val ready = java.util.concurrent.CountDownLatch(1)
+        main.post {
+            try {
+                val host = FrameLayout(app)
+                stop = sniff(host, url, url) { u, ref -> got.offer(u to ref) }
+                main.post { try {
+                    host.measure(android.view.View.MeasureSpec.makeMeasureSpec(720, android.view.View.MeasureSpec.EXACTLY), android.view.View.MeasureSpec.makeMeasureSpec(1280, android.view.View.MeasureSpec.EXACTLY))
+                    host.layout(0, 0, 720, 1280) } catch (_: Throwable) { } }
+            } catch (_: Throwable) { } finally { ready.countDown() }
+        }
+        val seen = HashSet<String>(); val end = System.currentTimeMillis() + maxMs
+        val ok = ArrayList<com.rex.iptv.web.core.Stream>(); var first = 0L
+        try {
+            ready.await(5, java.util.concurrent.TimeUnit.SECONDS)
+            while (System.currentTimeMillis() < end && !(first > 0 && System.currentTimeMillis() - first > 2500)) {
+                val (u, ref) = got.poll(500, java.util.concurrent.TimeUnit.MILLISECONDS) ?: continue
+                if (StreamFinder.looksPreview(u) || StreamFinder.isAd(u) || !seen.add(u)) continue
+                val s = com.rex.iptv.web.core.Probe.check(net, com.rex.iptv.web.core.Stream(u, ref, "Player"))
+                if (s.checked && (s.durationSec >= 60 || s.live)) { ok.add(s); if (first == 0L) first = System.currentTimeMillis() }
+            }
+        } finally { stop?.invoke() }
+        return com.rex.iptv.web.core.Resolver.pick(ok, 60).firstOrNull()
+    }
+
     /**
      * Keeps a list page open in a hidden browser and scrolls it, pressing "load more" style buttons,
      * so pages that add videos with JavaScript give them all. Every round hands the page's HTML to
@@ -242,7 +274,7 @@ object Web {
                     val u = req.url.toString()
                     if (StreamFinder.isAd(u)) return blank()
                     // the page's own "load more" requests: the finder can then ask for the next pages itself
-                    if (onRequest != null && !req.isForMainFrame && com.rex.iptv.web.core.Deep.looksApi(u, url)) try { onRequest(u) } catch (_: Exception) { }
+                    if (onRequest != null && !req.isForMainFrame && (com.rex.iptv.web.core.Deep.looksApi(u, url) || com.rex.iptv.web.core.Deep.looksOtherApi(u, url))) try { onRequest(u) } catch (_: Exception) { }
                     return null
                 }
                 override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean =

@@ -4,6 +4,8 @@
  */
 package com.rex.iptv.web.core
 
+import org.json.JSONArray
+import org.json.JSONObject
 import java.net.URI
 
 /**
@@ -32,6 +34,9 @@ object NumberTool {
 
     private data class Hit(val id: String, val at: Int, val page: String, val enrich: Boolean)
 
+    /** No name yet, only the number ("Video …041644"). */
+    fun isBare(title: String): Boolean = title.isBlank() || title.startsWith("Video …")
+
     /** abcd.com / bccd.onl style: a four-letter name, .com or .onl (www/m/sub allowed). */
     fun isFourLetterSite(url: String): Boolean {
         val host = Scraper.host(url)
@@ -42,10 +47,15 @@ object NumberTool {
         return (tld == "com" || tld == "onl") && name.length == 4 && name.all { it.isLetter() }
     }
 
+    /** Any site whose page links three or more long signed numbers works the same way as the four-letter ones. */
+    fun looksNumbered(html: String, baseUrl: String): Boolean =
+        isFourLetterSite(baseUrl) || PATH_ID.findAll(unescape(html)).filter { val h = it.groupValues[1]; h.isEmpty() || Scraper.sameSite("$h/", baseUrl) }
+            .map { it.groupValues[2] }.distinct().take(3).count() >= 3
+
     /** The changing number in an address like /-0872287197041644 (empty when there is none). */
     fun seedId(url: String): String {
         val path = try { URI(url).rawPath ?: "" } catch (_: Exception) { "" }
-        Regex("""^/($NUM)/?$""").find(path)?.let { return it.groupValues[1] }
+        Regex("""^/($NUM)(?:/[^/]*)?/?$""").find(path)?.let { return it.groupValues[1] }
         Regex("""(?i)^/video($NUM)/?$""").find(path)?.let { return it.groupValues[1] }
         return ""
     }
@@ -135,6 +145,124 @@ object NumberTool {
         // Front order is the page's own order, each changing number once.
         for (h in hits.sortedBy { it.at }) put(h.id, h.at, h.page, h.enrich)
         return found.values.toList()
+    }
+
+    // ---- numbers in the site's own list answers ----
+
+    /**
+     * How a site turns the number in its list answers into a page: "id": 872287197041644 → /-0872287197041644.
+     * Learned from videos the page itself linked, so nothing about any site is built in.
+     */
+    class Spec(val key: String, val origin: String, val prefix: String, val pad: Int, val thumbBefore: String, val thumbAfter: String) {
+        fun page(digits: String): String = origin + "/" + prefix + (if (pad > 0) digits.padStart(pad, '0') else digits)
+    }
+
+    private val PAGE_PARTS = Regex("""^/(-?)(0*)([1-9]\d{7,})(?:/[^/]*)?/?$""")
+    private fun digitsOf(v: Any?): String = when (v) {
+        is Number -> v.toString().takeIf { it.matches(Regex("""-?\d{8,}""")) }?.removePrefix("-").orEmpty()
+        is String -> v.takeIf { it.length < 30 && it.matches(Regex("""-?0*[1-9]\d{7,}""")) }?.removePrefix("-")?.trimStart('0').orEmpty()
+        else -> ""
+    }
+
+    /** Which key of [json] holds the numbers of the videos already known ([known] from the page's links). */
+    fun learn(json: Any?, known: List<Card>): Spec? {
+        class P(val sign: String, val zeros: String, val digits: String, val card: Card)
+        val parts = known.mapNotNull { c ->
+            val u = try { URI(c.page) } catch (_: Exception) { return@mapNotNull null }
+            PAGE_PARTS.find(u.rawPath ?: "")?.let { P(it.groupValues[1], it.groupValues[2], it.groupValues[3], c) }
+        }
+        if (parts.size < 2) return null
+        val byDigits = parts.associateBy { it.digits }
+        val hits = HashMap<String, HashSet<String>>()
+        fun walk(x: Any?, depth: Int) {
+            if (depth > 10) return
+            when (x) {
+                is JSONArray -> for (i in 0 until x.length()) walk(x.opt(i), depth + 1)
+                is JSONObject -> for (k in x.keys()) { val v = x.opt(k)
+                    if (v is JSONObject || v is JSONArray) walk(v, depth + 1)
+                    else { val d = digitsOf(v); if (d.isNotEmpty() && d in byDigits) hits.getOrPut(k) { HashSet() }.add(d) } }
+            }
+        }
+        walk(json, 0)
+        val key = hits.maxByOrNull { it.value.size }?.takeIf { it.value.size >= 2 }?.key ?: return null
+        val fronts = parts.map { it.sign + it.zeros }.toSet()
+        val lens = parts.map { it.zeros.length + it.digits.length }.toSet()
+        val (prefix, pad) = if (fronts.size == 1) fronts.first() to 0 else if (lens.size == 1) parts[0].sign to lens.first() else return null
+        // pictures whose address carries the number too
+        var before = ""; var after = ""
+        val th = parts.mapNotNull { p -> p.card.thumb.indexOf(p.digits).takeIf { it > 0 }?.let { p.card.thumb.substring(0, it) to p.card.thumb.substring(it + p.digits.length) } }
+        th.groupingBy { it }.eachCount().maxByOrNull { it.value }?.takeIf { it.value >= 2 }?.key?.let { before = it.first; after = it.second }
+        return Spec(key, origin(parts[0].card.page), prefix, pad, before, after)
+    }
+
+    private val T_KEY = Regex("""(?i)(^|_|[a-z])(title|name|caption|headline)$""")
+    private val D_KEY = Regex("""(?i)(^|_|[a-z])(duration|length|runtime)(_?(sec|seconds|s))?$""")
+    private val I_KEY = Regex("""(?i)thumb|poster|preview|image|cover|picture|screenshot""")
+    private val I_URL = Regex("""(?i)^(https?:)?//?[^\s]+\.(jpe?g|png|webp|avif)(\?|$)""")
+
+    /** Cards from a list answer, using what [learn] found. One card per list entry that holds one number. */
+    fun cardsFromJson(json: Any?, s: Spec): List<Card> {
+        val out = LinkedHashMap<String, Card>()
+        fun ids(x: Any?, depth: Int, into: MutableSet<String>) {
+            if (depth > 8 || into.size > 1) return
+            when (x) {
+                is JSONArray -> for (i in 0 until x.length()) ids(x.opt(i), depth + 1, into)
+                is JSONObject -> { digitsOf(x.opt(s.key)).takeIf { it.isNotEmpty() }?.let { into.add(it) }; for (k in x.keys()) ids(x.opt(k), depth + 1, into) }
+            }
+        }
+        fun card(o: JSONObject, id: String) {
+            var title = ""; var dur = 0; var thumb = ""
+            var level: List<Any> = listOf(o)
+            for (d in 0 until 7) {
+                val next = ArrayList<Any>()
+                for (x in level) when (x) {
+                    is JSONArray -> for (i in 0 until minOf(x.length(), 40)) x.opt(i)?.let { if (it is JSONObject || it is JSONArray) next.add(it) }
+                    is JSONObject -> for (k in x.keys()) { val v = x.opt(k)
+                        if (v is JSONObject || v is JSONArray) { next.add(v)
+                            if (v is JSONArray && thumb.isEmpty() && I_KEY.containsMatchIn(k)) (v.opt(0) as? String)?.takeIf { I_URL.containsMatchIn(it) }?.let { thumb = it }
+                            continue }
+                        if (title.isEmpty() && v is String && v.length in 3..300 && !v.startsWith("http") && T_KEY.containsMatchIn(k)) title = v
+                        if (dur == 0 && D_KEY.containsMatchIn(k)) dur = when (v) { is Number -> v.toInt(); is String -> v.toIntOrNull() ?: Scraper.parseDuration(v); else -> 0 }
+                        if (thumb.isEmpty() && v is String && I_KEY.containsMatchIn(k) && I_URL.containsMatchIn(v)) thumb = v }
+                }
+                level = next
+            }
+            if (dur > 172_800) dur /= 1000
+            if (thumb.isEmpty() && s.thumbBefore.isNotEmpty()) thumb = s.thumbBefore + id + s.thumbAfter
+            val page = s.page(id)
+            out.putIfAbsent(page, Card(page, org.jsoup.Jsoup.parse(title).text().trim().ifEmpty { "Video …" + id.takeLast(6) }, if (thumb.isEmpty()) "" else Scraper.abs(s.origin + "/", thumb), maxOf(0, dur)))
+        }
+        fun walk(x: Any?, depth: Int) {
+            if (depth > 10) return
+            when (x) {
+                is JSONArray -> for (i in 0 until x.length()) walk(x.opt(i), depth + 1)
+                is JSONObject -> {
+                    val f = LinkedHashSet<String>(); ids(x, 0, f)
+                    if (f.size == 1) card(x, f.first()) else if (f.size > 1) for (k in x.keys()) walk(x.opt(k), depth + 1)
+                }
+            }
+        }
+        walk(json, 0)
+        return out.values.toList()
+    }
+
+    /**
+     * A stream address of such a site names its video: …/872287197041644.mp4.m3u8 → its page /-0872287197041644
+     * ([prefix] as learned from the site's links). The page gives a fresh link when this one has expired.
+     */
+    fun pageForStream(stream: String, prefix: String = "-0"): String {
+        val u = try { URI(stream.substringBefore('#')) } catch (_: Exception) { return "" }
+        val d = Regex("""/(\d{10,})\.(?:mp4|m3u8|webm|mpd)[^/]*$""").find(u.rawPath ?: "")?.groupValues?.get(1) ?: return ""
+        val p = Scraper.host(stream).split('.')
+        if (p.size < 2) return ""
+        val root = if (p.size > 2 && p[p.size - 2].length <= 3 && p.last().length == 2) p.takeLast(3) else p.takeLast(2)
+        return "${u.scheme}://${root.joinToString(".")}/$prefix$d"
+    }
+
+    /** "-0" for a site whose pages look like /-0872287197041644 (empty when the cards are not numbered). */
+    fun prefixOf(cards: List<Card>): String {
+        val f = cards.mapNotNull { c -> PAGE_PARTS.find(try { URI(c.page).rawPath ?: "" } catch (_: Exception) { "" })?.let { it.groupValues[1] + it.groupValues[2] } }
+        return f.groupingBy { it }.eachCount().maxByOrNull { it.value }?.takeIf { it.value >= 2 }?.key.orEmpty()
     }
 
     /** Just the numbers, in the order the page shows them. */
