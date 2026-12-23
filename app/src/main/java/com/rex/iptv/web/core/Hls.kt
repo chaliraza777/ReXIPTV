@@ -201,6 +201,8 @@ object Hls {
 
         private val locks = ConcurrentHashMap<String, Any>()
         val missing = AtomicInteger()
+        /** A new link brought nothing more: up to a tenth of the pieces may be left out, whatever the server answers. */
+        @JvmField var lenient = false
         private val retried: MutableSet<Int> = ConcurrentHashMap.newKeySet()
 
         /** Each key is read once, even when many pieces ask for it at the same moment. */
@@ -233,7 +235,7 @@ object Hls {
                     val code = fetcher.fetch(url, range, tmp)
                     if (code == 401 || code == 403 || code == 410) throw ExpiredException(code)
                     if (code !in 200..299) throw RefusedException(code)
-                    if (tmp.length() == 0L) throw Exception("Empty piece")
+                    if (tmp.length() == 0L) throw RefusedException(404)
                     if (looksPage(tmp)) throw ExpiredException(0)
                     // the server sent the whole file instead of the asked part: keep only that part
                     if (range != null && code == 200) cut(tmp, range)
@@ -246,6 +248,7 @@ object Hls {
                     return
                 } catch (e: ExpiredException) { throw e } catch (e: Exception) {
                     last = e; tmp.delete()
+                    if (e is RefusedException && (lenient || e.code == 404) && t >= 1) throw e // asked twice: it is not there
                     val busy = e is RefusedException && (e.code == 429 || e.code >= 500)
                     try { Thread.sleep(pauseMs * (t + 1) * (if (busy) 3 else 1)) } catch (_: InterruptedException) { return }
                 }
@@ -277,7 +280,7 @@ object Hls {
             }
             val failure = AtomicReference<Throwable?>(null)
             val lock = Any(); var alive = minOf(maxOf(1, parallel), maxOf(1, queue.size))
-            val allowed = maxOf(1, m.segs.size / 50) // pieces the site does not have
+            val allowed = if (lenient) maxOf(1, m.segs.size / 10) else maxOf(1, m.segs.size / 50) // pieces the site does not have
             val pool = Executors.newFixedThreadPool(alive)
             fun work() {
                 while (true) {
@@ -286,7 +289,7 @@ object Hls {
                     val last = synchronized(lock) { alive <= 1 }
                     try { piece(x.url, x.range, f, x.keyUrl, x.iv, tries = if (last) tries else minOf(tries, 3)); if (f.exists()) done.incrementAndGet() }
                     catch (t: Throwable) {
-                        if (t is RefusedException && t.code == 404) {
+                        if (t is RefusedException && t.code == 404 || lenient && (t is RefusedException || t is ExpiredException)) {
                             if (missing.incrementAndGet() > allowed) failure.compareAndSet(null, ExpiredException(404))
                             continue
                         }
@@ -294,7 +297,7 @@ object Hls {
                         val left = synchronized(lock) { if ((t is ExpiredException || t is RefusedException) && alive > 1) { alive--; queue.addFirst(i); true } else false }
                         if (left) return
                         if (!last && failure.get() == null && !cancelled()) { synchronized(lock) { queue.addFirst(i) }; if (retried.add(i)) continue }
-                        failure.compareAndSet(null, t)
+                        failure.compareAndSet(null, if (t is RefusedException) ExpiredException(t.code) else t)
                     }
                 }
             }

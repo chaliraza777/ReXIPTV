@@ -1525,7 +1525,7 @@ public class PlayerActivity extends Activity {
     // a video that waits and gets no data at all: the connection is opened again
     long stuckBuf=-1; int stuckTicks=0;
     void watchStall(){
-        if(player.getPlaybackState()!=Player.STATE_BUFFERING||!player.getPlayWhenReady()||!ready||isLocalFile()){ stuckTicks=0; stuckBuf=-1; return; }
+        if(player.getPlaybackState()!=Player.STATE_BUFFERING||!player.getPlayWhenReady()||!ready||localSrc||isLocalFile()){ stuckTicks=0; stuckBuf=-1; return; }
         long b=player.getBufferedPosition();
         if(b>stuckBuf+200||b<stuckBuf){ stuckBuf=b; stuckTicks=0; return; }
         if(++stuckTicks<25) return;
@@ -1560,6 +1560,27 @@ public class PlayerActivity extends Activity {
         },failCount<=1?300:Math.min(5000,1200L*failCount));
         return true;
     }
+    // the video is in Downloads: it plays from the phone, without the net
+    boolean localSrc=false, localBad=false; int savedPart=0;
+    String savedFile(String u){
+        if(localBad||catchup||!isVod()||key==null||u==null||!u.startsWith("http")||u.startsWith("http://127.")) return null;
+        Downloads dm=Downloads.get(this); Downloads.Entry e=dm.byKey(key);
+        return e!=null&&Downloads.DONE.equals(e.status)?dm.playUri(e):null;
+    }
+    /** How much of this video is saved (of 1000). A download that ends while the video plays: it goes on from the file. */
+    int savedPart(){
+        if(localSrc) return 1000;
+        if(catchup||key==null||url==null||!url.startsWith("http")) return 0;
+        Downloads.Entry e=Downloads.get(this).byKey(key); if(e==null) return 0;
+        if(Downloads.DONE.equals(e.status)){
+            String f=savedFile(url); if(f==null) return 0;
+            localSrc=true; playGen++;
+            try{ player.setMediaItem(mediaItem(f),Math.max(0,player.getCurrentPosition())); player.prepare(); }catch(Throwable t){ localSrc=false; localBad=true; return 0; }
+            return 1000;
+        }
+        if(e.segmentsTotal>0) return (int)Math.min(1000,e.segmentsDone*1000L/e.segmentsTotal);
+        return e.total>0?(int)Math.min(1000,e.downloaded*1000/e.total):0;
+    }
     void startProgressTick(){
         if(progressTick!=null) ui.removeCallbacks(progressTick);
         progressTick=new Runnable(){ public void run(){
@@ -1568,7 +1589,9 @@ public class PlayerActivity extends Activity {
                 long pos=player.getCurrentPosition(), dur=player.getDuration();
                 watchStall();
                 if(dur>0){
-                    seekBar.setSecondaryProgress((int)Math.min(1000,player.getBufferedPosition()*1000/dur));
+                    int white=(int)Math.min(1000,player.getBufferedPosition()*1000/dur);
+                    if(tickCount%2==0||localSrc) savedPart=savedPart();
+                    seekBar.setSecondaryProgress(Math.max(white,savedPart)); // loaded, or already in Downloads
                     if(abB>0&&pos>=abB&&abA>=0){ player.seekTo(abA); pos=abA; }
                     if(stopAt>0&&System.currentTimeMillis()>=stopAt){ stopAt=0; player.pause(); showOverlay("Stop timer: paused"); }
                     if(!seekDragging) seekBar.setProgress((int)(pos*1000/dur));
@@ -1808,6 +1831,10 @@ public class PlayerActivity extends Activity {
                 ? new DefaultLoadControl.Builder() // load up to 20 min ahead (capped at 150 MB of memory)
                     .setBufferDurationsMs(20*60_000,20*60_000,1000,2500)
                     .setTargetBufferBytes(150*1024*1024).setPrioritizeTimeOverSizeThresholds(false).build()
+                : isVod()&&!"Small".equals(store.pref("network_buffer","Default")) ? new DefaultLoadControl.Builder()
+                    // videos: what is loaded piles up (minutes ahead, within the memory of the phone), so a slow moment does not stop them
+                    .setBufferDurationsMs(onMobileData(this)?120_000:600_000,onMobileData(this)?120_000:600_000,1000,5000)
+                    .setTargetBufferBytes((int)Math.min(120L*1024*1024,Runtime.getRuntime().maxMemory()/3)).setPrioritizeTimeOverSizeThresholds(false).build()
                 : new DefaultLoadControl.Builder()
                 .setBufferDurationsMs(Core.bufferMillis(store.pref("network_buffer","Default")),
                     // on mobile data do not load far ahead: a closed video wastes less data
@@ -1864,6 +1891,10 @@ public class PlayerActivity extends Activity {
             public void onTracksChanged(Tracks t){ if(pickedHeight>0&&!qualityForced) applyQuality(); }
             public void onPlayerError(PlaybackException e){
                 if(isFinishing()||isDestroyed()) return;
+                if(localSrc){ // the saved file does not open: from the net then
+                    localSrc=false; localBad=true; savedPart=0;
+                    try{ player.setMediaItem(mediaItem(url),Math.max(0,player.getCurrentPosition())); applyQuality(); player.prepare(); return; }catch(Throwable ignored){}
+                }
                 // live fell behind its window: jump back to the live edge
                 if(e.errorCode==PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW){
                     try{ player.seekToDefaultPosition(); player.prepare(); player.setPlayWhenReady(true); return; }catch(Throwable ignored){}
@@ -2015,7 +2046,9 @@ public class PlayerActivity extends Activity {
             store.setResume(key,0,resumeDur); resume=0; // finished: start over
         }
         try{
-            if(resume>5000) player.setMediaItem(mediaItem(u),resume);
+            localBad=false; savedPart=0; String saved=savedFile(u); localSrc=saved!=null;
+            if(saved!=null) player.setMediaItem(mediaItem(saved),resume>5000?resume:0L);
+            else if(resume>5000) player.setMediaItem(mediaItem(u),resume);
             else if(isVod()) player.setMediaItem(mediaItem(u),0L); // from its start, also when the list has no end mark
             else player.setMediaItem(mediaItem(u));
             applyQuality(); applySpeed();

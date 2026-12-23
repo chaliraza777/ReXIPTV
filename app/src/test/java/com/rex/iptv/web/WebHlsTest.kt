@@ -243,4 +243,13 @@ v720/index.m3u8"""
         val live = Hls.media("#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:5\n#EXTINF:4,\n5.ts\n#EXTINF:4,\n6.ts\n#EXTINF:4,\n7.ts\n", "https://c.test/v/x.m3u8")
         assertTrue(!Hls.grown(a, live) && !Hls.sameStart(a, live))
     }
+
+    /** The last pieces are not on the site (303 pieces, 8 answer 404): after a new link the rest is finished. */
+    @Test fun theEndIsMissing() {
+        val d = tmp(); val done = AtomicInteger()
+        val sv = Hls.Saver({ u, _, to -> if (u.substringAfterLast('/').substringBefore('.').toInt() >= 295) 404 else { to.writeBytes(ByteArray(300)); 200 } }, 8, 5, pauseMs = 1)
+        try { sv.save(many(303), d, done); fail("expected expiry") } catch (x: Hls.ExpiredException) { assertEquals(295, done.get()) }
+        sv.lenient = true; done.set(0); sv.save(many(303), d, done)
+        assertEquals(295, done.get()); assertEquals(8, sv.missing.get()); d.deleteRecursively()
+    }
 }

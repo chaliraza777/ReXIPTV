@@ -66,7 +66,7 @@ public class Downloads {
         transient volatile java.util.function.LongSupplier live, raw;
         transient final MultiPart.Meter meter=new MultiPart.Meter();
         public transient int autoTries=0; // auto-resume after a network drop
-        transient long best=0; transient int missing=0; // most bytes so far; parts the site does not have
+        transient long best=0; transient int missing=0; transient boolean lenient=false; transient String oldUrl=null; // most bytes so far; parts the site does not have
         public transient boolean allowData=false; // user said "use mobile data" for this one
         public transient volatile boolean pauseFlag=false, cancelFlag=false;
         public transient volatile HttpURLConnection conn;
@@ -869,7 +869,7 @@ public class Downloads {
             }
             e.status=DOWNLOADING; e.running=true; e.finished=false; e.noRetry=false;
         }
-        e.meter.reset(); e.etaSec=-1; e.live=null; e.raw=null; e.batchBytes.set(0); e.missing=0; if(e.best<e.downloaded) e.best=e.downloaded;
+        e.meter.reset(); e.etaSec=-1; e.live=null; e.raw=null; e.batchBytes.set(0); e.missing=0; e.lenient=false; e.oldUrl=null; if(e.best<e.downloaded) e.best=e.downloaded;
         startTicker(); changed(); updateNotification();
         try{
             if(isDash(e.url)) downloadStream(e); else if(isHls(e.url)) downloadHls(e); else if(e.web()) downloadWebFile(e); else downloadFile(e);
@@ -1379,11 +1379,17 @@ public class Downloads {
             catch(com.rex.iptv.web.core.Hls.ExpiredException x){
                 if(e.pauseFlag||e.cancelFlag) return;
                 int have=e.segmentsDone;
-                stale=have>last?0:stale+1;
+                stale=have>last?0:stale+1; last=Math.max(last,have);
+                boolean near=e.segmentsTotal>0&&have*10>=e.segmentsTotal*9;
+                // nearly all of it is here and a new link brought nothing more: the site does not have the rest
+                if(near&&stale>0&&!e.lenient){ e.lenient=true; continue; }
                 if(stale>0) Thread.sleep(1500L*stale);
                 if(e.pauseFlag||e.cancelFlag) return;
-                if(stale>=3||!refreshLink(e,true)) throw new Exception("The video link expired. Open the video again and download it from the player");
-                last=have;
+                String old=e.url; e.oldUrl=near?old:null;
+                if(stale>=3||!refreshLink(e,true)){
+                    if(near&&!e.lenient){ e.url=old; e.lenient=true; continue; }
+                    throw new Exception("The video link expired. Open the video again and download it from the player");
+                }
                 if(isDash(e.url)){ downloadStream(e); return; }
                 if(!isHls(e.url)){ e.segmentsTotal=0; e.segmentsDone=0; downloadFile(e); return; }
             }
@@ -1442,6 +1448,8 @@ public class Downloads {
         // saved parts are kept only when this is still the same video in the same quality
         String sig=H.signature(v,a,height); File sf=new File(work,"sig");
         String had=null; try{ if(sf.exists()) had=new String(java.nio.file.Files.readAllBytes(sf.toPath()),java.nio.charset.StandardCharsets.UTF_8); }catch(Exception ignored){}
+        if(!sig.equals(had)&&had!=null&&e.oldUrl!=null){ // the new link is another cut of the video: the nearly finished one is not thrown away
+            e.url=e.oldUrl; e.oldUrl=null; e.lenient=true; saveHls(e); return; }
         if(!sig.equals(had)){ deleteTree(work); work.mkdirs(); try(FileOutputStream o=new FileOutputStream(sf)){ o.write(sig.getBytes(java.nio.charset.StandardCharsets.UTF_8)); } }
         final int[] cnt={v.getSegs().size(),a==null?0:a.getSegs().size()};
         e.segmentsTotal=cnt[0]+cnt[1];
@@ -1462,6 +1470,7 @@ public class Downloads {
             final int par=Math.max(1,threads());
             com.rex.iptv.web.core.Hls.Saver vs=new com.rex.iptv.web.core.Hls.Saver(fetcher(e),par,5,()->e.pauseFlag||e.cancelFlag,b->{ vGot.addAndGet(b); return kotlin.Unit.INSTANCE; },700L);
             com.rex.iptv.web.core.Hls.Saver as=a==null?null:new com.rex.iptv.web.core.Hls.Saver(fetcher(e),par,5,()->e.pauseFlag||e.cancelFlag,b->{ aGot.addAndGet(b); return kotlin.Unit.INSTANCE; },700L);
+            vs.lenient=e.lenient; if(as!=null) as.lenient=e.lenient;
             vs.save(v,vd,vDone);
             if(as!=null&&!e.pauseFlag&&!e.cancelFlag) as.save(a,ad,aDone);
             // no end mark: the site may still be adding parts while the video is watched
