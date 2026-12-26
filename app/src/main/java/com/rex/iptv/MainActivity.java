@@ -161,7 +161,8 @@ public class MainActivity extends Activity {
     @Override protected void onNewIntent(Intent i){ super.onNewIntent(i); setIntent(i); handleIntent(i); }
     void handleIntent(Intent i){
         if(i==null) return;
-
+        String to=i.getStringExtra("go"); // a tab tapped on the Websites tab
+        if(to!=null){ i.removeExtra("go"); if(!to.equals(tab)||stack.size()!=1||("downloads".equals(to)&&dlTab>0)){ go(to); View v=screenView(); if(v!=null){ v.animate().cancel(); still(v); } } }
         if(i.getBooleanExtra("openDownloads",false)){ dlTab=0; go("downloads"); }
         String pid=i.getStringExtra("playDownload");
         if(pid!=null){ Downloads.Entry e=Downloads.get(this).byId(pid); if(e!=null) playDownloaded(e); else go("downloads"); }
@@ -188,11 +189,15 @@ public class MainActivity extends Activity {
         if(stack.size()>1){ stack.remove(stack.size()-1); restore(stack.get(stack.size()-1)); return; }
         if("downloads".equals(tab)&&dlTab>0){ dlTab=0; showDownloads(); return; } // Websites, Favorites, Recent → Downloads
         if(!"home".equals(tab)){ go("home"); return; }
+        if(!isTaskRoot()){ moveTaskToBack(true); return; } // the Websites tab waits behind: leave the app, do not open it
         super.onBackPressed();
     }
 
     // ================= NAV =================
     void go(String t){
+        if("web".equals(t)){ // it stays open behind the other tabs, so it comes back at the same place
+            startActivity(new Intent(this,com.rex.iptv.web.SiteTabActivity.class).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT|Intent.FLAG_ACTIVITY_NO_ANIMATION));
+            overridePendingTransition(0,0); return; }
         int was=TABS.indexOf(tab), now=TABS.indexOf(t); tabDir=was<0||now<0||was==now?0:now>was?1:-1;
         tab=t; stack.clear(); drawNav();
         switch(t){
@@ -215,6 +220,9 @@ public class MainActivity extends Activity {
         onDataChanged=sc.onData;
         if(sc.ver!=dataVer&&onDataChanged!=null) onDataChanged.run();
     }
+    /** The bottom bar; "web" is a screen of its own (web/SiteTabActivity) that shows the same bar. */
+    public static final String[][] NAV={{"home","Home"},{"live","Live TV"},{"movie","Movies"},{"series","Series"},{"web","Websites"},{"downloads","Downloads"}};
+    public static final int[] NAV_ICONS={R.drawable.ic_home,R.drawable.ic_tv,R.drawable.ic_movie,R.drawable.ic_playlist,R.drawable.ic_l_globe,R.drawable.ic_l_download};
     String navLook="";
     void drawNav(){
         String look=GOLD+"|"+MUT+"|"+uiTextScale;
@@ -225,8 +233,7 @@ public class MainActivity extends Activity {
                 if(on&&tabDir!=0&&!LOW){ ic.setScaleX(0.7f); ic.setScaleY(0.7f); ic.animate().scaleX(1f).scaleY(1f).setDuration(260).setInterpolator(new android.view.animation.OvershootInterpolator(2.2f)).start(); } }
             return; }
         navLook=look; navBar.removeAllViews();
-        String[][] items={{"home","Home"},{"live","Live TV"},{"movie","Movies"},{"series","Series"},{"downloads","Downloads"}};
-        int[] icons={R.drawable.ic_home,R.drawable.ic_tv,R.drawable.ic_movie,R.drawable.ic_playlist,R.drawable.ic_l_download};
+        String[][] items=NAV; int[] icons=NAV_ICONS;
         for(int i=0;i<items.length;i++){
             final String k=items[i][0]; boolean on=k.equals(tab);
             LinearLayout b=new LinearLayout(this); b.setOrientation(LinearLayout.VERTICAL); b.setGravity(Gravity.CENTER);
@@ -1293,7 +1300,7 @@ public class MainActivity extends Activity {
         l.addView(g);
         l.addView(section("HELP & UPDATES")); g=group();
         g.addView(setRow(R.drawable.ic_help,"Help","",v->dialog().setTitle("Help").setMessage(
-            "• Tap a movie to play it, hold it for Details, Download, Favorites.\n• Hold a category to hide it or lock it with a PIN.\n• Downloads → Websites: add a website, its videos show in a grid; hold one for Favorites and Download.\n• The sort button orders categories and lists.\n• Downloads: Watch plays while it saves.\n• The playlist capsule on Home switches playlists.").setPositiveButton("OK",null).show()));
+            "• Tap a movie to play it, hold it for Details, Download, Favorites.\n• Hold a category to hide it or lock it with a PIN.\n• Websites: pick or add a website in the capsule at the top, its videos show in a grid; hold one for Favorites and Download.\n• The sort button orders categories and lists.\n• Downloads: Watch plays while it saves.\n• The playlist capsule on Home switches playlists.").setPositiveButton("OK",null).show()));
         g.addView(setRow(R.drawable.ic_download,"Check for updates","ReX IPTV "+Updater.myName(this)+" · build "+Updater.myCode(this),v->Updater.check(this,true)));
         g.addView(setRow(R.drawable.ic_rocket,"Test updates",store.pref("test_updates","Off"),v->pick("Test updates (beta)",new String[]{"Off","On"},store.pref("test_updates","Off"),x->{ store.setPref("test_updates",x); showSettings(); })));
         l.addView(g);

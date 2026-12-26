@@ -44,7 +44,11 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.resume
 
-class SiteActivity : AppCompatActivity() {
+/** The Websites tab: the same screen with the app's bottom bar and a capsule to pick the website. */
+class SiteTabActivity : SiteActivity() { override val tab get() = true }
+
+open class SiteActivity : AppCompatActivity() {
+    protected open val tab: Boolean get() = false
     private lateinit var grid: RecyclerView
     private lateinit var refresh: SwipeRefreshLayout
     private lateinit var statusBox: View
@@ -96,8 +100,10 @@ class SiteActivity : AppCompatActivity() {
         App.start(this)
         setContentView(R.layout.activity_site)
         Ui.setup(this, findViewById(R.id.root))
-        siteUrl = intent.getStringExtra("url").orEmpty()
-        SiteIcon.load(findViewById(R.id.favicon), siteUrl, intent.getStringExtra("name").orEmpty())
+        val first = if (tab) tabSite() else null
+        siteUrl = if (tab) first?.url.orEmpty() else intent.getStringExtra("url").orEmpty()
+        val siteName = if (tab) first?.name else intent.getStringExtra("name")
+        if (siteUrl.isNotEmpty()) SiteIcon.load(findViewById(R.id.favicon), siteUrl, siteName.orEmpty())
         grid = findViewById(R.id.grid)
         refresh = findViewById(R.id.refresh)
         statusBox = findViewById(R.id.statusBox)
@@ -109,7 +115,7 @@ class SiteActivity : AppCompatActivity() {
         webHost = findViewById(R.id.webHost)
         titleView = findViewById(R.id.title)
         query = findViewById(R.id.query)
-        titleView.text = intent.getStringExtra("name") ?: Scraper.host(siteUrl)
+        titleView.text = siteName ?: Scraper.host(siteUrl)
         provider = com.rex.iptv.web.core.Provider.of(siteUrl)
 
         val w = resources.configuration.screenWidthDp
@@ -139,7 +145,7 @@ class SiteActivity : AppCompatActivity() {
         })
         refresh.setColorSchemeColors(getColor(R.color.web_gold))
         refresh.setProgressBackgroundColorSchemeColor(getColor(R.color.web_card))
-        refresh.setOnRefreshListener { start(if (chosen.startsWith(SiteCats.WORD)) chosen else listUrl.ifEmpty { siteUrl }) }
+        refresh.setOnRefreshListener { if (siteUrl.isEmpty()) refresh.isRefreshing = false else start(if (chosen.startsWith(SiteCats.WORD)) chosen else listUrl.ifEmpty { siteUrl }) }
 
         findViewById<View>(R.id.back).setOnClickListener { onBackPressedDispatcher.onBackPressed() }
         findViewById<View>(R.id.search).setOnClickListener { toggleSearch() }
@@ -148,9 +154,138 @@ class SiteActivity : AppCompatActivity() {
         query.setOnEditorActionListener { _, id, ev ->
             if (id == EditorInfo.IME_ACTION_SEARCH || ev?.keyCode == KeyEvent.KEYCODE_ENTER) { search(query.text.toString()); true } else false
         }
+        if (tab) tabMode()
+        if (siteUrl.isEmpty()) { noSite(); return }
         mine = SiteCats.all(this, siteUrl)
         showCached()
         start(siteUrl)
+    }
+
+    // ---- the Websites tab ----
+    private val webPrefs get() = getSharedPreferences("rex_web", MODE_PRIVATE)
+    /** The website picked last, or the first one. */
+    private fun tabSite(): Site? { val l = Sites.all(this); val u = webPrefs.getString("tab_site", ""); return l.firstOrNull { it.url == u } ?: l.firstOrNull() }
+
+    private fun tabMode() {
+        window.navigationBarColor = 0xFF1A1C21.toInt()
+        findViewById<View>(R.id.back).visibility = View.GONE
+        val cap = findViewById<View>(R.id.capsule)
+        cap.background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = Ui.dp(this@SiteActivity, 20).toFloat(); setColor(0x33000000); setStroke(Ui.dp(this@SiteActivity, 1), 0x66F5B800) }
+        cap.setPadding(Ui.dp(this, 6), 0, Ui.dp(this, 4), 0)
+        (cap.layoutParams as android.widget.LinearLayout.LayoutParams).marginStart = Ui.dp(this, 10)
+        titleView.textSize = 15f
+        findViewById<View>(R.id.pick).visibility = View.VISIBLE
+        cap.contentDescription = "Choose website"
+        cap.setOnClickListener { pickSite() }
+        val bar = findViewById<android.widget.LinearLayout>(R.id.tabs)
+        bar.visibility = View.VISIBLE
+        val scale = try { com.rex.iptv.Core.textScale(com.rex.iptv.Core.Store(this).pref("text_size", "Default")) } catch (_: Throwable) { 1f }
+        com.rex.iptv.MainActivity.NAV.forEachIndexed { i, n ->
+            val on = n[0] == "web"; val color = getColor(if (on) R.color.web_gold else R.color.web_dim)
+            val b = android.widget.LinearLayout(this); b.orientation = android.widget.LinearLayout.VERTICAL; b.gravity = android.view.Gravity.CENTER
+            val iv = ImageView(this); iv.setImageResource(com.rex.iptv.MainActivity.NAV_ICONS[i]); iv.setColorFilter(color)
+            b.addView(iv, android.widget.LinearLayout.LayoutParams(Ui.dp(this, 22), Ui.dp(this, 22)))
+            val t = TextView(this); t.text = n[1]; t.textSize = 10f * scale; t.setTextColor(color); t.isSingleLine = true; t.setPadding(0, Ui.dp(this, 5), 0, 0)
+            t.typeface = if (on) Ui.boldFace(this) else Ui.regularFace(this)
+            b.addView(t, android.widget.LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            b.setOnClickListener { if (on) grid.smoothScrollToPosition(0) else openTab(n[0]) }
+            bar.addView(b, android.widget.LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+        }
+        onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (query.visibility == View.VISIBLE) toggleSearch()
+                else if (siteUrl.isNotEmpty() && chosen.isNotEmpty() && chosen.trimEnd('/') != siteUrl.trimEnd('/')) start(siteUrl)
+                else openTab("home")
+            }
+        })
+    }
+
+    @Suppress("DEPRECATION")
+    private fun openTab(t: String) {
+        startActivity(Intent(this, com.rex.iptv.MainActivity::class.java).putExtra("go", t).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_NO_ANIMATION))
+        overridePendingTransition(0, 0)
+    }
+
+    private fun siteButtons(on: Boolean) {
+        val v = if (on) View.VISIBLE else View.GONE
+        for (i in intArrayOf(R.id.search, R.id.browser, R.id.more, R.id.favicon)) findViewById<View>(i).visibility = v
+        if (!on) findViewById<View>(R.id.chipScroll).visibility = View.GONE
+    }
+
+    private fun noSite() {
+        titleView.text = "Websites"; siteButtons(false)
+        showStatus("Add a website and its videos show here.", false, "Add website") { addSite() }
+    }
+
+    /** The capsule: your websites, the open one ticked. */
+    private fun pickSite() {
+        val l = Sites.all(this)
+        if (l.isEmpty()) { addSite(); return }
+        val s = IconSheet(this, true).head("Websites", "Pick one, its videos open here", "", "")
+        for (x in l) s.add(if (x.url == siteUrl) R.drawable.ic_check else R.drawable.ic_l_globe, x.name, Scraper.host(x.url)) { if (x.url != siteUrl) openSite(x) }
+        s.add(R.drawable.ic_add, "Add website", "") { addSite() }.show()
+    }
+
+    /** Another website on the same screen: everything of the one before is let go. */
+    private fun openSite(s: Site?) {
+        job?.cancel(); catsJob?.cancel(); stopFinder()
+        webPrefs.edit().putString("tab_site", s?.url.orEmpty()).apply()
+        if (query.visibility == View.VISIBLE) toggleSearch()
+        query.setText(""); refresh.isRefreshing = false; loading = false; paused = false
+        all.clear(); shown.clear(); seen.clear(); visited.clear(); keys.clear()
+        cats = emptyList(); collections = emptyList(); numSpec = null; searchQuery = null
+        cursor = ""; listUrl = ""; nextUrl = ""; chosen = ""; finderDone = false; ended = false
+        grid.adapter?.notifyDataSetChanged(); grid.scrollToPosition(0)
+        siteUrl = s?.url.orEmpty()
+        if (s == null) { noSite(); return }
+        siteButtons(true); titleView.text = s.name
+        SiteIcon.load(findViewById(R.id.favicon), siteUrl, s.name)
+        provider = com.rex.iptv.web.core.Provider.of(siteUrl)
+        mine = SiteCats.all(this, siteUrl)
+        showStatus("Loading videos…", true)
+        showCached(); start(siteUrl)
+    }
+
+    /** Back on the tab: a website that was added, renamed or removed in Downloads → Websites. */
+    private fun syncTab() {
+        val l = Sites.all(this); val now = l.firstOrNull { it.url == siteUrl }
+        if (now == null) { if (siteUrl.isNotEmpty() || l.isNotEmpty()) openSite(l.firstOrNull()) }
+        else if (titleView.text.toString() != now.name) titleView.text = now.name
+    }
+
+    private fun addSite() {
+        val v = layoutInflater.inflate(R.layout.dialog_add, null)
+        Ui.font(v); v.setBackgroundResource(R.drawable.dialog_bg)
+        val url = v.findViewById<EditText>(R.id.url); val name = v.findViewById<EditText>(R.id.name)
+        val d = showForm(v, url)
+        val save = {
+            val u = Sites.normalize(url.text.toString()); val host = Scraper.host(u)
+            if (u.isEmpty() || !host.contains(".")) url.error = "Type a website address"
+            else {
+                val n = name.text.toString().trim().ifEmpty { host.substringBeforeLast('.').replaceFirstChar { it.uppercase() } }
+                val l = Sites.all(this); val old = l.firstOrNull { it.url == u }
+                val s = old ?: Site(n, u); if (old == null) { l.add(s); Sites.save(this, l) }
+                d.dismiss(); openSite(s)
+            }
+        }
+        v.findViewById<View>(R.id.save).setOnClickListener { save() }
+        v.findViewById<View>(R.id.cancel).setOnClickListener { d.dismiss() }
+        name.setOnEditorActionListener { _, id, _ -> if (id == EditorInfo.IME_ACTION_DONE) { save(); true } else false }
+        d.show(); url.requestFocus()
+    }
+
+    /** The add form as a dialog, with its Paste button. */
+    private fun showForm(v: View, url: EditText): android.app.Dialog {
+        val d = android.app.Dialog(this); d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE); d.setContentView(v)
+        d.window?.let { w ->
+            w.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0)); w.setLayout((resources.displayMetrics.widthPixels * 0.92).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+            w.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE or android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE) }
+        v.findViewById<View>(R.id.paste).setOnClickListener {
+            val t = getSystemService(android.content.ClipboardManager::class.java)?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
+            val u = Regex("https?://\\S+").find(t)?.value ?: t
+            if (u.isNotEmpty()) { url.setText(u); url.setSelection(url.text.length) }
+        }
+        return d
     }
 
     // ---- last list of this site, shown at once while the fresh one loads ----
@@ -248,15 +383,7 @@ class SiteActivity : AppCompatActivity() {
         v.findViewById<TextView>(R.id.dhint).text = "Paste a list page of this site, or type a word (like cricket). Its videos open here."
         url.hint = "Page address or a word"
         url.setText(old?.url?.removePrefix(SiteCats.WORD) ?: address); name.setText(old?.name.orEmpty())
-        val d = android.app.Dialog(this); d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE); d.setContentView(v)
-        d.window?.let { w ->
-            w.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0)); w.setLayout((resources.displayMetrics.widthPixels * 0.92).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
-            w.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE or android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE) }
-        v.findViewById<View>(R.id.paste).setOnClickListener {
-            val t = getSystemService(android.content.ClipboardManager::class.java)?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
-            val u = Regex("https?://\\S+").find(t)?.value ?: t
-            if (u.isNotEmpty()) { url.setText(u); url.setSelection(url.text.length) }
-        }
+        val d = showForm(v, url)
         val save = {
             val c = SiteCats.make(url.text.toString(), name.text.toString(), siteUrl)
             if (c == null) url.error = "Type an address or a word"
@@ -301,7 +428,7 @@ class SiteActivity : AppCompatActivity() {
     private fun toggleSearch() {
         val on = query.visibility != View.VISIBLE
         query.visibility = if (on) View.VISIBLE else View.GONE
-        titleView.visibility = if (on) View.GONE else View.VISIBLE
+        findViewById<View>(R.id.titleRow).visibility = if (on) View.GONE else View.VISIBLE
         val imm = getSystemService(InputMethodManager::class.java)
         if (on) { query.requestFocus(); imm.showSoftInput(query, 0) } else imm.hideSoftInputFromWindow(query.windowToken, 0)
     }
@@ -922,6 +1049,7 @@ class SiteActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         visible = true
+        if (tab && ::grid.isInitialized) syncTab()
         val f = Library.favourites(this).map { it.page }
         if (f.size != favs.size || !favs.containsAll(f)) { favs.clear(); favs.addAll(f); if (::grid.isInitialized) grid.adapter?.notifyDataSetChanged() }
         if (paused) { paused = false; if (!finderDone && !loading && listUrl.isNotEmpty()) runFinder() }

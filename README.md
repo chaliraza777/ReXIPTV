@@ -54,7 +54,7 @@
 - Playlists update in the background on your schedule: every 6 or 12 hours, daily, every 3 days, weekly or never.
 
 ### 🌐 Websites
-- Downloads → Websites: add a website and its videos show in a grid, with its categories, search and more as you scroll.
+- Websites has its own tab: pick the website in the capsule at the top and its videos show in a grid, with its categories, search and more as you scroll.
 - Add your own categories with **+**, from a list page of the site or a word to look for.
 - Hold a video for Favorites, Play, Download with quality, or its page. Recently watched is kept too.
 - Built-in browser with ad block. Protected (DRM) videos are not supported.

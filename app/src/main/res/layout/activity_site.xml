@@ -5,9 +5,15 @@
     <LinearLayout android:id="@+id/root" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:background="@color/web_bg">
         <LinearLayout android:layout_width="match_parent" android:layout_height="60dp" android:gravity="center_vertical" android:paddingStart="4dp" android:paddingEnd="4dp">
             <ImageView android:id="@+id/back" style="@style/WebIconBtn" android:src="@drawable/ic_back" android:contentDescription="Back"/>
-            <ImageView android:id="@+id/favicon" android:layout_width="26dp" android:layout_height="26dp" android:layout_marginStart="4dp" android:scaleType="fitCenter"/>
-            <TextView android:id="@+id/title" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="10dp"
-                android:maxLines="1" android:ellipsize="end" android:textColor="@color/web_text" android:textSize="18sp" android:textStyle="bold"/>
+            <LinearLayout android:id="@+id/titleRow" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:gravity="center_vertical">
+                <LinearLayout android:id="@+id/capsule" android:layout_width="wrap_content" android:layout_height="40dp" android:gravity="center_vertical">
+                    <ImageView android:id="@+id/favicon" android:layout_width="26dp" android:layout_height="26dp" android:layout_marginStart="4dp" android:scaleType="fitCenter"/>
+                    <TextView android:id="@+id/title" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="10dp"
+                        android:maxLines="1" android:ellipsize="end" android:textColor="@color/web_text" android:textSize="18sp" android:textStyle="bold"/>
+                    <ImageView android:id="@+id/pick" android:layout_width="20dp" android:layout_height="20dp" android:layout_marginStart="4dp" android:layout_marginEnd="8dp"
+                        android:src="@drawable/ic_chevron_down" android:tint="@color/web_gold" android:visibility="gone" android:importantForAccessibility="no"/>
+                </LinearLayout>
+            </LinearLayout>
             <EditText android:id="@+id/query" android:layout_width="0dp" android:layout_height="42dp" android:layout_weight="1" android:layout_marginStart="8dp" android:visibility="gone"
                 android:background="@drawable/web_pill_bg" android:hint="Search this site" android:imeOptions="actionSearch" android:inputType="text"
                 android:paddingStart="16dp" android:paddingEnd="16dp" android:singleLine="true" android:textColor="@color/web_text" android:textColorHint="@color/web_dim" android:textSize="15sp"/>
@@ -42,5 +48,6 @@
                     android:textColor="@color/web_text" android:textSize="12sp" android:textStyle="bold"/>
             </LinearLayout>
         </FrameLayout>
+        <LinearLayout android:id="@+id/tabs" android:layout_width="match_parent" android:layout_height="64dp" android:orientation="horizontal" android:background="#1A1C21" android:visibility="gone"/>
     </LinearLayout>
 </FrameLayout>
