@@ -893,13 +893,13 @@ public class PlayerActivity extends Activity {
             :"Zoom".equals(label)?AspectRatioFrameLayout.RESIZE_MODE_ZOOM
             :AspectRatioFrameLayout.RESIZE_MODE_FIT);
         zoomPicture();
-        if(announce){ showOverlay("Aspect: "+label); saveBound(fullscreen?"aspect_full":"aspect",label); }
+        if(announce){ showOverlay("Aspect: "+label); saveBound(tallFull?"aspect_tall":fullscreen?"aspect_full":"aspect",label); }
     }
     /** Zoom on a video that has the shape of its frame already would change nothing: it is enlarged a little then. */
     void zoomPicture(){
         View box=view==null?null:view.findViewById(androidx.media3.ui.R.id.exo_content_frame); if(box==null) return;
         float z=1f;
-        if("Zoom".equals(aspectLabel)&&player!=null&&videoFrame.getHeight()>0){
+        if("Zoom".equals(aspectLabel)&&!tallFull&&player!=null&&videoFrame.getHeight()>0){
             androidx.media3.common.VideoSize vs=player.getVideoSize();
             if(vs.width>0&&vs.height>0){
                 float a=vs.width*vs.pixelWidthHeightRatio/vs.height, b=videoFrame.getWidth()/(float)videoFrame.getHeight(), gain=Math.max(a/b,b/a);
@@ -1033,8 +1033,8 @@ public class PlayerActivity extends Activity {
         updateFsTime();
         // Rotate par additional settings wala default scaling lagega,
         // phir aspect button se kabhi bhi badal sakte ho
-        if(view!=null) applyAspect(boundPref(land?"aspect_full":"aspect",
-            store.pref(land?"scaling_fullscreen":"scaling_window","Fit")),false);
+        if(view!=null) applyAspect(tallFull?boundPref("aspect_tall","Zoom"):boundPref(land?"aspect_full":"aspect",
+            store.pref(land?"scaling_fullscreen":"scaling_window","Fit")),false); // upright full screen: no black edges
         if(land) root.setPadding(0,0,0,0);
         int w=getResources().getDisplayMetrics().widthPixels;
         int h=getResources().getDisplayMetrics().heightPixels;
@@ -1051,11 +1051,11 @@ public class PlayerActivity extends Activity {
             episodePanel.setVisibility(View.GONE);
             videoFrame.setLayoutParams(new FrameLayout.LayoutParams(-1,-1));
             // a floating rounded panel at the bottom middle (logo, name, programme, time, buttons)
-            int lw=Math.max(w,h);
-            placeEdgeItems(lw,Math.min(w,h));
-            int pw=Math.min(dp(760),(int)(lw*0.80f));
+            int lw=tallFull?Math.min(w,h):Math.max(w,h);
+            placeEdgeItems(lw,tallFull?Math.max(w,h):Math.min(w,h));
+            int pw=tallFull?lw-dp(16):Math.min(dp(760),(int)(lw*0.80f));
             FrameLayout.LayoutParams blp=new FrameLayout.LayoutParams(pw,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);
-            blp.bottomMargin=dp(12);
+            blp.bottomMargin=dp(tallFull?28:12);
             belowCol.setLayoutParams(blp);
             belowCol.setBackgroundColor(Color.TRANSPARENT);
             panel.setBackground(bg(0xE6262830,14));
@@ -1078,7 +1078,7 @@ public class PlayerActivity extends Activity {
             infoBar.setVisibility(View.VISIBLE);
             refreshBelow();
             int pw=Math.min(w,h), ph=Math.max(w,h);
-            int videoH=Math.min(pw*9/16,ph/2);
+            int videoH=tall?(int)(ph*0.56f):Math.min(pw*9/16,ph/2); // an upright video gets more room
             placeEdgeItems(pw,videoH);
             FrameLayout.LayoutParams vlp=new FrameLayout.LayoutParams(-1,videoH);
             vlp.topMargin=dp(46);
@@ -1115,10 +1115,27 @@ public class PlayerActivity extends Activity {
         if(!fullscreen||locked) return;
         controlsShown=true; belowCol.setVisibility(View.VISIBLE); scheduleHideControls();
     }
+    // tall = the video is higher than wide; tallFull = full screen without turning the phone
+    boolean tall=false, tallFull=false;
+    void videoShape(androidx.media3.common.VideoSize vs){
+        if(vs.width<=0||vs.height<=0) return;
+        boolean t=vs.height>vs.width*vs.pixelWidthHeightRatio*1.1f; if(t==tall) return;
+        tall=t;
+        if(fullscreen){ // the next video has the other shape: full screen follows it
+            tallFull=t;
+            setRequestedOrientation(t?ActivityInfo.SCREEN_ORIENTATION_PORTRAIT:ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        }
+        applyOrientation(fullscreen);
+    }
     void toggleFullscreen(){
         if(fullscreen){
+            tallFull=false;
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
             applyOrientation(false);
+        } else if(tall){ // an upright video fills the upright phone
+            tallFull=true;
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+            controlsShown=true; applyOrientation(true);
         } else {
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
             controlsShown=true; applyOrientation(true);
@@ -1126,7 +1143,7 @@ public class PlayerActivity extends Activity {
     }
     @Override public void onConfigurationChanged(Configuration c){
         super.onConfigurationChanged(c);
-        applyOrientation(c.orientation==Configuration.ORIENTATION_LANDSCAPE);
+        applyOrientation(tallFull||c.orientation==Configuration.ORIENTATION_LANDSCAPE);
     }
     @Override public void onBackPressed(){
         if(fullscreen){ toggleFullscreen(); return; }
@@ -1894,7 +1911,7 @@ public class PlayerActivity extends Activity {
                         if(!playing&&ready&&!locked&&(player==null||!player.getPlayWhenReady()||player.getPlaybackState()==Player.STATE_ENDED)&&errorBox.getVisibility()!=View.VISIBLE){ centerPlay.setAlpha(1f); centerPlay.setVisibility(View.VISIBLE); } else if(playing&&centerPlay.getVisibility()==View.VISIBLE) showCenter(); } }
             }
             public void onAudioSessionIdChanged(int sid){ applyBoost(); }
-            public void onVideoSizeChanged(androidx.media3.common.VideoSize vs){ updateBadges(); zoomPicture(); }
+            public void onVideoSizeChanged(androidx.media3.common.VideoSize vs){ videoShape(vs); updateBadges(); zoomPicture(); }
             public void onTracksChanged(Tracks t){ if(pickedHeight>0&&!qualityForced) applyQuality(); }
             public void onPlayerError(PlaybackException e){
                 if(isFinishing()||isDestroyed()) return;
@@ -3007,7 +3024,7 @@ public class PlayerActivity extends Activity {
     }
     /** Small window: just Play/Pause from us; Android adds full screen and close. */
     @android.annotation.TargetApi(26) PictureInPictureParams pipParams(){
-        PictureInPictureParams.Builder b=new PictureInPictureParams.Builder().setAspectRatio(new Rational(16,9));
+        PictureInPictureParams.Builder b=new PictureInPictureParams.Builder().setAspectRatio(tall?new Rational(9,16):new Rational(16,9));
         try{
             boolean playing=player!=null&&(player.isPlaying()||player.getPlayWhenReady());
             android.app.PendingIntent pi=android.app.PendingIntent.getBroadcast(this,77,new android.content.Intent(PIP_ACTION).setPackage(getPackageName()),

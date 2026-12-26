@@ -12,7 +12,7 @@ android {
         targetSdk = 35
         // CI build number + 100 (always above the old fixed codes); local builds 29
         versionCode = System.getenv("RX_VC")?.toIntOrNull()?.plus(100) ?: 200
-        versionName = "2.1.0"
+        versionName = "2.1.1"
     }
     signingConfigs {
         // The release key is never stored in the repo. CI rebuilds signing/release.jks
