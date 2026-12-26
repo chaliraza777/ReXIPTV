@@ -41,6 +41,7 @@
 ### ▶️ Player
 - Clean player in the style of Televizo: tap the centre to pause or play, double tap to turn the screen.
 - Live always plays at the newest point, and the stream refreshes when you come back to it.
+- Upright videos fill the whole screen without turning the phone.
 - Videos load minutes ahead, and the light line in the seek bar shows how much is loaded or saved.
 - Speed button from 0.25x to 2x, hold for fast speed, 🚀 Rocket fast buffer and 200% sound boost.
 - When a link runs out or the connection drops, a video goes on by itself from the same place.
